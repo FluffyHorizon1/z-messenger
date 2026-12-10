@@ -1,15 +1,13 @@
-# /etc/wireguard/wg-z.conf — Z's exit interface. Render with:
-#   set -a; . /etc/zexit/zexit.env; set +a
-#   envsubst < wg-z.conf.template > /etc/wireguard/wg-z.conf
-# then: umask 077; wg genkey > /etc/wireguard/wg-z.key   (never print it)
-#       systemctl enable --now wg-quick@wg-z
-#
-# Separate from the existing VPN interfaces: own name, port, subnet and key.
-# Peers are added at run time by add-peer.sh (not saved here).
+# /etc/wireguard/wg-z.conf — Z's exit interface (rendered by render.sh).
+# Separate from the existing VPN: own name, UDP port ${WGZ_PORT} (the VPN uses
+# ${EXISTING_VPN_PORT}), subnet ${WGZ_SUBNET} (no overlap with
+# ${EXISTING_VPN_SUBNET}), and its own key. No routes, no NAT: in mode A peers
+# only ever talk to the HAProxy listener on ${WGZ_ADDR}:${RELAY_PORT}.
 [Interface]
-Address = ${WGZ_ADDR}/22
+Address = ${WGZ_ADDR}/${WGZ_PREFIX}
 ListenPort = ${WGZ_PORT}
-PostUp = wg set %i private-key ${WGZ_KEY}
+MTU = ${WGZ_MTU}
 SaveConfig = false
-# The firewall (zexit.nft) is loaded by its own unit, before this one, so
-# wg-z never exists without its rules.
+PostUp = wg set %i private-key ${WGZ_KEY}
+# Peers live in their own file, written by add-peer.sh / prune-peers.sh.
+PostUp = wg addconf %i ${WGZ_PEERS_CONF}

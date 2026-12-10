@@ -1,58 +1,43 @@
 #!/usr/sbin/nft -f
-# Z exit firewall. Its own table, so it never edits the existing VPN rules.
-# Render: envsubst '${WGZ_IF} ${WGZ_ADDR} ${EGRESS_IF} ${RELAY_PORT} ${DNS_V4} ${OTHER_SET} ${SNAT}' \
-#           < zexit.nft.template > /etc/zexit/zexit.nft   (see render.sh)
+# Z exit firewall, mode A (rendered by render.sh). Its own table: it never
+# edits the existing VPN's rules, and removing it (nft delete table inet
+# zexit) leaves them exactly as they were.
 #
-# What a wg-z peer may do, and nothing else:
-#   mode A (forwarder): TCP ${RELAY_PORT} to the forwarder at ${WGZ_ADDR}
-#   mode B (direct):    TCP ${RELAY_PORT} to @relay_v4, DNS to @dns_v4
-# No peer-to-peer, no other host ports, no other VPN subnets, no logging.
+# Priority filter - 10 (= -10): runs before iptables-nft / iptables-legacy
+# filter chains (0), ufw (0) and firewalld (filter + 10). A drop here is
+# final for the packet; an accept only means "not dropped by this table".
 #
-# nftables evaluates every table: an accept here is not final, a drop is.
-# If the existing ruleset's forward policy is drop, it must also accept
-# wg-z traffic (iifname "wg-z" / oifname "wg-z"), or Z will not pass.
+# A wg-z peer may open exactly one thing: TCP ${RELAY_PORT} to the HAProxy
+# listener ${WGZ_ADDR}. Everything else from wg-z is dropped, including:
+#   - the host itself (its public address, SSH, any resolver, and the
+#     existing VPN's tunnel DNS 10.8.0.1:53 — mode A needs no DNS in-tunnel)
+#   - the existing VPN subnet ${EXISTING_VPN_SUBNET} and every other private net
+#   - other wg-z peers, and all forwarding (mode A forwards nothing)
+# and nothing outside wg-z (the internet, the existing VPN's peers) may
+# reach the wg-z addresses. No log statements, no counters.
 
-# Idempotent reload: create-if-missing, then delete, then define.
 table inet zexit
 delete table inet zexit
-table inet zexit {
-	set relay_v4 {
-		type ipv4_addr; flags interval
-		# filled by update-relay-allowlist.sh (mode B only)
-	}
-	set dns_v4 {
-		type ipv4_addr; flags interval
-		elements = { ${DNS_V4} }
-	}
-	set other_v4 {
-		type ipv4_addr; flags interval
-		elements = { ${OTHER_SET} }
-	}
 
+table inet zexit {
 	chain input {
 		type filter hook input priority filter - 10; policy accept;
-		# Mode A: the forwarder is the one host service peers may reach.
-		iifname "${WGZ_IF}" ip daddr ${WGZ_ADDR} tcp dport ${RELAY_PORT} ct state new,established accept
+		iifname "${WGZ_IF}" ip daddr ${WGZ_ADDR} tcp dport ${RELAY_PORT} accept
 		iifname "${WGZ_IF}" drop
+		iifname != { "${WGZ_IF}", "lo" } ip daddr ${WGZ_SUBNET} drop
 	}
 
 	chain forward {
 		type filter hook forward priority filter - 10; policy accept;
-		# Replies to connections a peer opened.
-		oifname "${WGZ_IF}" ct state established,related accept
-		oifname "${WGZ_IF}" drop
-		# Nothing between peers, nothing to other private/VPN networks.
-		iifname "${WGZ_IF}" oifname "${WGZ_IF}" drop
-		iifname "${WGZ_IF}" ip daddr @other_v4 drop
-		iifname "${WGZ_IF}" ip6 daddr ::/0 drop
-		# Mode B only (empty set in mode A): the relay and the resolver.
-		iifname "${WGZ_IF}" oifname "${EGRESS_IF}" ip daddr @relay_v4 tcp dport ${RELAY_PORT} accept
-		iifname "${WGZ_IF}" oifname "${EGRESS_IF}" ip daddr @dns_v4 meta l4proto { udp, tcp } th dport 53 accept
+		iifname "${WGZ_IF}" ip daddr ${EXISTING_VPN_SUBNET} drop
 		iifname "${WGZ_IF}" drop
+		oifname "${WGZ_IF}" drop
 	}
 
-	chain postrouting {
-		type nat hook postrouting priority srcnat; policy accept;
-		iifname "${WGZ_IF}" oifname "${EGRESS_IF}" ${SNAT}
+	chain output {
+		type filter hook output priority filter - 10; policy accept;
+		# The host only answers peers; it never opens connections to them.
+		oifname "${WGZ_IF}" ct state established,related accept
+		oifname "${WGZ_IF}" drop
 	}
 }

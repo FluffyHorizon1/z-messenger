@@ -1,0 +1,15 @@
+# /etc/systemd/system/zexit-nft.service — loads the zexit table before wg-z
+# comes up, removes only that table when stopped.
+[Unit]
+Description=Z exit firewall (nft table inet zexit)
+Before=wg-quick@wg-z.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/zexit/zexit.nft
+ExecStop=/usr/sbin/nft delete table inet zexit
+
+[Install]
+WantedBy=multi-user.target
