@@ -2,7 +2,8 @@
 // Pure Dart (needs only `cryptography`); run from app/ after `pub get`:
 //
 //   dart run tool/wg_dev_peer.dart --out /tmp/zwg --endpoint 192.168.1.10:51820 \
-//       [--client-pub <the device's WG public key from developer settings>]
+//       [--client-pub <the device's WG public key from developer settings>] \
+//       [--dns 9.9.9.9]
 //
 // Writes, mode 0600:
 //   server/wg_confs/wg0.conf  the exit's wg-quick config (linuxserver/wireguard
@@ -42,6 +43,9 @@ Future<void> main(List<String> args) async {
 
   final out = arg('--out') ?? 'wg-dev-peer';
   final endpoint = arg('--endpoint') ?? '127.0.0.1:51820';
+  // The exit forwards DNS like any other traffic; a public resolver keeps
+  // the demo free of a resolver on the exit itself.
+  final dns = arg('--dns') ?? '9.9.9.9';
   final listenPort = parseEndpoint(endpoint)?.port ?? 51820;
   var clientPub = arg('--client-pub');
   if (clientPub != null && !isWgKey(clientPub)) {
@@ -61,7 +65,7 @@ Future<void> main(List<String> args) async {
     endpoint: endpoint,
     serverPublicKey: serverPub,
     clientAddresses: const ['10.66.0.2/32'],
-    dns: const ['10.66.0.1'],
+    dns: [dns],
   );
 
   _write('$out/server/wg_confs/wg0.conf', '''
