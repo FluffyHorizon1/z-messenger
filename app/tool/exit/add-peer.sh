@@ -1,33 +1,57 @@
 #!/usr/bin/env bash
-# Provisioning stub: adds one device's WG public key to wg-z with the next
-# free /32 and prints the client JSON to paste into Z's developer settings.
-# Stores only pubkey -> tunnel address (no account, no Z identity, no
-# contact detail). Usage: add-peer.sh <device-public-key>
+# Adds one device's WG public key to wg-z with a free /32, persists it, and
+# prints the client JSON for Z's developer settings.
+# Stores only "pubkey ip added_epoch": no account, no Z identity, no contact.
+#   add-peer.sh [--dry-run] <device-public-key>
 set -euo pipefail
-set -a; . "${ZEXIT_ENV:-/etc/zexit/zexit.env}"; set +a
-pub="${1:?device WG public key}"
-[[ "$pub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "not a WG public key" >&2; exit 2; }
-db=/etc/zexit/peers   # "<pubkey> <ip>" lines, 0600
-touch "$db"; chmod 600 "$db"
-if ip=$(awk -v k="$pub" '$1==k{print $2}' "$db") && [ -n "$ip" ]; then :; else
-  base="${WGZ_ADDR%.*}"; prefix="${WGZ_ADDR%.*.*}"
-  used="$(awk '{print $2}' "$db")"
-  ip=""
-  for third in 0 1 2 3; do for last in $(seq 2 254); do
-    cand="$prefix.$(( ${base##*.} + third )).$last"
-    grep -qx "$cand" <<<"$used" || { ip="$cand"; break 2; }
-  done; done
-  [ -n "$ip" ] || { echo "subnet full" >&2; exit 1; }
-  echo "$pub $ip" >> "$db"
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=zexit-lib.sh
+. "$here/zexit-lib.sh"
+
+dry=0
+if [ "${1:-}" = "--dry-run" ]; then dry=1; shift; fi
+pub="${1:-}"
+if ! zexit_valid_key "$pub"; then
+  echo "usage: $0 [--dry-run] <WireGuard public key (base64, 32 bytes)>" >&2
+  exit 2
 fi
-wg set "$WGZ_IF" peer "$pub" allowed-ips "$ip/32"
-srvpub="$(wg show "$WGZ_IF" public-key)"
-host="${EXIT_PUBLIC_HOST:?set EXIT_PUBLIC_HOST (the exit's public name or IP)}"
-if [ "$MODE" = forwarder ]; then
-  via=", \"relayVia\": \"$WGZ_ADDR:$RELAY_PORT\""; dns="[]"
-else via=""; dns="[\"$DNS_V4\"]"; fi
+zexit_load_env
+zexit_lock
+
+ip="$(awk -v k="$pub" '$1==k {print $2; exit}' "$ZEXIT_DB")"
+if [ -z "$ip" ]; then
+  declare -A used=()
+  while read -r _ u _; do [ -n "${u:-}" ] && used[$u]=1; done < "$ZEXIT_DB"
+  # Also whatever the live interface already routes (peers added by hand).
+  while read -r _ ips; do
+    for a in $ips; do used[${a%/*}]=1; done
+  done < <(wg show "$WGZ_IF" allowed-ips 2>/dev/null || true)
+  used[$WGZ_ADDR]=1
+  net="$(ip2int "${WGZ_SUBNET%/*}")"
+  size=$(( 1 << (32 - ${WGZ_SUBNET#*/}) ))
+  for (( i = 1; i < size - 1; i++ )); do
+    cand="$(int2ip $(( net + i )))"
+    if [ -z "${used[$cand]:-}" ]; then ip="$cand"; break; fi
+  done
+  [ -n "$ip" ] || { echo "subnet $WGZ_SUBNET is full" >&2; exit 1; }
+  new=1
+else
+  new=0
+fi
+
+if [ "$dry" -eq 1 ]; then
+  echo "dry run: would $([ "$new" -eq 1 ] && echo add || echo keep) peer with $ip/32"
+else
+  if [ "$new" -eq 1 ]; then
+    printf '%s %s %s\n' "$pub" "$ip" "$(date +%s)" >> "$ZEXIT_DB"
+    zexit_write_peers_conf
+  fi
+  wg set "$WGZ_IF" peer "$pub" allowed-ips "$ip/32"
+fi
+
+srvpub="$(wg show "$WGZ_IF" public-key 2>/dev/null || echo '<EXIT_PUBLIC_KEY>')"
 cat <<JSON
-{"endpoint": "$host:$WGZ_PORT", "serverPublicKey": "$srvpub",
- "clientAddresses": ["$ip/32"], "dns": $dns, "allowedIps": ["0.0.0.0/0"],
- "persistentKeepalive": 25$via}
+{"endpoint": "${EXIT_PUBLIC_HOST:-<EXIT_PUBLIC_HOST>}:${WGZ_PORT:-51821}", "serverPublicKey": "$srvpub",
+ "clientAddresses": ["$ip/32"], "dns": [], "allowedIps": ["$WGZ_ADDR/32"],
+ "persistentKeepalive": 25, "relayVia": "$WGZ_ADDR:${RELAY_PORT:-443}"}
 JSON
