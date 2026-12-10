@@ -1,0 +1,33 @@
+# Mode A: the hostname-pinned forwarder. Listens only on the wg-z address;
+# reads the TLS ClientHello's SNI without decrypting anything, and forwards
+# only when it is the relay host. Everything else is closed. It resolves the
+# relay itself, so the firewall never needs the relay's (CDN) IPs, and the
+# exit cannot be used to reach any other site on the same CDN addresses.
+# The app points at it with "relayVia": "${WGZ_ADDR}:${RELAY_PORT}".
+#
+# Run as its own unit: haproxy -f /etc/zexit/haproxy-zexit.cfg
+global
+	# No logging: no "log" lines anywhere in this file.
+	maxconn 20000
+	user haproxy
+	group haproxy
+
+resolvers upstream
+	nameserver dns1 ${DNS_V4}:53
+	hold valid 60s
+
+defaults
+	mode tcp
+	timeout connect 10s
+	timeout client  15m   # long-lived WebSockets; the app pings well within
+	timeout server  15m
+
+frontend zexit_relay
+	bind ${WGZ_ADDR}:${RELAY_PORT}
+	tcp-request inspect-delay 5s
+	tcp-request content reject unless { req_ssl_hello_type 1 }
+	tcp-request content reject unless { req_ssl_sni -i ${RELAY_HOST} }
+	default_backend relay
+
+backend relay
+	server relay ${RELAY_HOST}:${RELAY_PORT} resolvers upstream init-addr libc,none
