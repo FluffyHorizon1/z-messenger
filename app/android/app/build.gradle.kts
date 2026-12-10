@@ -104,5 +104,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     // BioKey.kt (7.8b): BiometricPrompt with a CryptoObject for the
     // hardware-bound pass key. Same version local_auth_android ships.
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
 }
