@@ -210,6 +210,22 @@ void main() {
       );
     });
 
+    test('relayVia: pinned forwarder, no DNS needed, validated', () {
+      final c = WgConfig.fromJson(
+          _json(over: {'dns': <String>[], 'relayVia': '10.77.0.1:443'}));
+      final j = jsonDecode(c.toEngineJson(
+        clientPrivateKey: _priv,
+        allowHosts: ['www.zmessengers.com'],
+        allowPorts: [443],
+      )) as Map<String, Object?>;
+      expect(j['relayVia'], '10.77.0.1:443');
+      expect(WgConfig.fromJson(c.toJson()).relayVia, '10.77.0.1:443');
+      for (final bad in ['10.77.0.1', 'fwd.example:443', '127.0.0.1:443', 5]) {
+        expect(() => WgConfig.fromJson(_json(over: {'relayVia': bad})),
+            throwsA(isA<WgConfigError>()), reason: '$bad');
+      }
+    });
+
     test('relay target: wss host and port only', () {
       expect(relayTargetFor('wss://www.zmessengers.com'),
           (host: 'www.zmessengers.com', port: 443));

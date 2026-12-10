@@ -63,17 +63,19 @@ func TestParseConfig(t *testing.T) {
 		t.Fatalf("defaults/normalisation wrong: %+v", c.AllowHosts)
 	}
 	bad := map[string]func(m map[string]any){
-		"unknown field":   func(m map[string]any) { m["extra"] = 1 },
-		"bad private key": func(m map[string]any) { m["privateKey"] = "AAAA" },
-		"bad server key":  func(m map[string]any) { m["serverPublicKey"] = "x" },
-		"no port":         func(m map[string]any) { m["endpoint"] = "1.2.3.4" },
-		"no dns":          func(m map[string]any) { m["dns"] = []string{} },
-		"dns name":        func(m map[string]any) { m["dns"] = []string{"dns.test"} },
-		"no allow hosts":  func(m map[string]any) { m["allowHosts"] = []string{} },
-		"bad port":        func(m map[string]any) { m["allowPorts"] = []int{0} },
-		"bad address":     func(m map[string]any) { m["clientAddresses"] = []string{"10.66.0.2"} },
-		"tiny mtu":        func(m map[string]any) { m["mtu"] = 500 },
-		"not json":        nil,
+		"unknown field":     func(m map[string]any) { m["extra"] = 1 },
+		"bad private key":   func(m map[string]any) { m["privateKey"] = "AAAA" },
+		"bad server key":    func(m map[string]any) { m["serverPublicKey"] = "x" },
+		"no port":           func(m map[string]any) { m["endpoint"] = "1.2.3.4" },
+		"no dns":            func(m map[string]any) { m["dns"] = []string{} },
+		"dns name":          func(m map[string]any) { m["dns"] = []string{"dns.test"} },
+		"relayVia no port":  func(m map[string]any) { m["relayVia"] = "10.77.0.1" },
+		"relayVia loopback": func(m map[string]any) { m["relayVia"] = "127.0.0.1:443" },
+		"no allow hosts":    func(m map[string]any) { m["allowHosts"] = []string{} },
+		"bad port":          func(m map[string]any) { m["allowPorts"] = []int{0} },
+		"bad address":       func(m map[string]any) { m["clientAddresses"] = []string{"10.66.0.2"} },
+		"tiny mtu":          func(m map[string]any) { m["mtu"] = 500 },
+		"not json":          nil,
 	}
 	for name, mut := range bad {
 		var err error
@@ -217,6 +219,30 @@ func TestProxyAuthAndAllowlist(t *testing.T) {
 	line, _ := br.ReadString('\n')
 	if line != "ping\n" || len(d.dialed) != 1 || d.dialed[0] != "104.16.0.1:443" {
 		t.Fatalf("pipe: %q dialed=%v", line, d.dialed)
+	}
+}
+
+func TestRelayViaPinsTheDial(t *testing.T) {
+	m := baseConfig(t)
+	m["dns"] = []string{}
+	m["relayVia"] = "10.77.0.1:443"
+	c, err := parse(t, m)
+	if err != nil {
+		t.Fatal("relayVia without DNS must be valid: ", err)
+	}
+	d := &fakeDialer{}
+	p, _ := NewProxy(c, d)
+	defer p.Close()
+	good := "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("z:"+p.Token())) + "\r\n"
+	code, conn, _ := roundTrip(t, p, "CONNECT other.test:443 HTTP/1.1\r\nHost: other.test:443\r\n"+good+"\r\n")
+	conn.Close()
+	if code != 403 || len(d.dialed) != 0 {
+		t.Fatalf("allowlist must still apply with relayVia: %d %v", code, d.dialed)
+	}
+	code, conn, _ = roundTrip(t, p, "CONNECT relay.test:443 HTTP/1.1\r\nHost: relay.test:443\r\n"+good+"\r\n")
+	conn.Close()
+	if code != 200 || len(d.dialed) != 1 || d.dialed[0] != "10.77.0.1:443" {
+		t.Fatalf("relayVia dial: %d %v", code, d.dialed)
 	}
 }
 

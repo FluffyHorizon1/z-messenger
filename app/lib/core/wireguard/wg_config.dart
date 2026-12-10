@@ -98,6 +98,7 @@ class WgConfig {
     this.persistentKeepalive = 25,
     this.mtu,
     this.allowPrivateTargets = false,
+    this.relayVia,
   }) {
     _validate();
   }
@@ -125,7 +126,19 @@ class WgConfig {
   /// address inside the tunnel. Loopback and link-local stay refused.
   final bool allowPrivateTargets;
 
+  /// `ip:port` inside the tunnel of the exit's hostname-pinned forwarder.
+  /// When set, the engine dials it for the relay instead of resolving the
+  /// relay host, and no DNS is needed (docs/dev/wireguard-exit.md).
+  final String? relayVia;
+
   void _validate() {
+    final via = relayVia;
+    if (via != null) {
+      final ep = parseEndpoint(via);
+      if (ep == null || !isIpAddress(ep.host) || ep.host.startsWith('127.')) {
+        throw WgConfigError('relayVia', 'expected ip:port inside the tunnel');
+      }
+    }
     if (parseEndpoint(endpoint) == null) {
       throw WgConfigError('endpoint', 'expected host:port');
     }
@@ -176,6 +189,7 @@ class WgConfig {
       'persistentKeepalive',
       'mtu',
       'allowPrivateTargets',
+      'relayVia',
     };
     for (final k in j.keys) {
       if (!known.contains(k)) throw WgConfigError(k, 'unknown field');
@@ -190,6 +204,10 @@ class WgConfig {
     if (mtu != null && mtu is! int) throw WgConfigError('mtu', 'expected int');
     final lan = j['allowPrivateTargets'] ?? false;
     if (lan is! bool) throw WgConfigError('allowPrivateTargets', 'expected bool');
+    final via = j['relayVia'];
+    if (via != null && via is! String) {
+      throw WgConfigError('relayVia', 'expected ip:port');
+    }
     final allowed = _strings(j['allowedIps'], 'allowedIps');
     return WgConfig(
       endpoint: endpoint.trim(),
@@ -200,6 +218,7 @@ class WgConfig {
       persistentKeepalive: ka,
       mtu: mtu as int?,
       allowPrivateTargets: lan,
+      relayVia: (via as String?)?.trim(),
     );
   }
 
@@ -223,13 +242,14 @@ class WgConfig {
         'persistentKeepalive': persistentKeepalive,
         if (mtu != null) 'mtu': mtu,
         if (allowPrivateTargets) 'allowPrivateTargets': true,
+        if (relayVia != null) 'relayVia': relayVia,
       };
 
   /// The JSON the in-app engine (app/native/wgnet) starts from: this config,
   /// the device's private key, and the only destinations the engine's
   /// proxy may connect to. Contains [clientPrivateKey]: never log it, never
-  /// persist it. The engine needs a resolver inside the tunnel, so [dns]
-  /// must not be empty here.
+  /// persist it. Without [relayVia] the engine resolves the relay inside the
+  /// tunnel, so [dns] must not be empty then.
   String toEngineJson({
     required String clientPrivateKey,
     required List<String> allowHosts,
@@ -238,7 +258,9 @@ class WgConfig {
     if (!isWgKey(clientPrivateKey)) {
       throw WgConfigError('clientPrivateKey', 'expected a base64 32-byte key');
     }
-    if (dns.isEmpty) throw WgConfigError('dns', 'required for the engine');
+    if (dns.isEmpty && relayVia == null) {
+      throw WgConfigError('dns', 'required for the engine without relayVia');
+    }
     if (allowHosts.isEmpty || allowHosts.any((h) => h.trim().isEmpty)) {
       throw WgConfigError('allowHosts', 'expected the relay host');
     }
@@ -257,6 +279,7 @@ class WgConfig {
       'allowHosts': allowHosts,
       'allowPorts': allowPorts,
       'allowPrivateTargets': allowPrivateTargets,
+      if (relayVia != null) 'relayVia': relayVia,
     });
   }
 

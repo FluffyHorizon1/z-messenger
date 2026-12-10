@@ -1,8 +1,9 @@
 // dart:ffi binding to the in-app WireGuard engine (app/native/wgnet).
 // No Flutter imports, so it also runs under plain `dart`.
 //
-// Library names: libwgnet.so (Android, Linux), wgnet.dll (Windows),
-// libwgnet.dylib (macOS). Z_WGNET_LIB overrides the path in debug runs.
+// Library names: libwgnet.so (Android: jniLibs; Linux: the bundle's lib/,
+// on the runner's RPATH), wgnet.dll (Windows, next to the .exe),
+// libwgnet.dylib (macOS, Contents/Frameworks). Z_WGNET_LIB overrides the path in debug runs.
 // A missing library is not an error: [load] returns false and the app
 // dials the relay directly.
 
@@ -27,7 +28,11 @@ String defaultWgnetLibrary() {
   final override = Platform.environment['Z_WGNET_LIB'];
   if (override != null && override.isNotEmpty) return override;
   if (Platform.isWindows) return 'wgnet.dll';
-  if (Platform.isMacOS) return 'libwgnet.dylib';
+  if (Platform.isMacOS) {
+    // Bundled in Z.app/Contents/Frameworks; a bare name is not searched there.
+    final exe = File(Platform.resolvedExecutable).parent.path;
+    return '$exe/../Frameworks/libwgnet.dylib';
+  }
   return 'libwgnet.so';
 }
 

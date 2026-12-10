@@ -124,6 +124,29 @@ Future<void> main(List<String> args) async {
   await controller.stop();
   check(controller.status.reason == WgDirectReason.stopped, 'stop → direct');
 
+  // Pinned forwarder: no DNS in the tunnel, every allowed CONNECT goes to
+  // relayVia (here the test exit's own relay), TLS still names the relay.
+  final pinned = jsonDecode(clientJson) as Map<String, Object?>;
+  pinned['dns'] = <String>[];
+  pinned['relayVia'] = '10.66.0.1:443';
+  final cp = WgController(
+    engine: engine,
+    loadConfigJson: () async => jsonEncode(pinned),
+    keys: WgKeyManager(store),
+    enabled: () => true,
+    relayTarget: () => relayTargetFor('wss://$relay'),
+  );
+  final ps = await cp.start();
+  check(ps.viaExit, 'relayVia session up (${ps.summary})');
+  if (ps.viaExit) {
+    final d = cp.session!.proxyDirective;
+    check(await wsEcho(viaProxy(ctx, d), 'wss://$relay/') == 'hello relay',
+        'relayVia: TLS WebSocket to $relay via the pinned forwarder');
+    check(await wsEcho(viaProxy(ctx, d), 'wss://other.test/') == null,
+        'relayVia: non-relay destination still refused');
+  }
+  await cp.stop();
+
   // A dead exit: nothing listens on the endpoint → no handshake → direct.
   final dead = jsonDecode(clientJson) as Map<String, Object?>;
   dead['endpoint'] = '127.0.0.1:9';

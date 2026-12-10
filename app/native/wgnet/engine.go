@@ -58,6 +58,12 @@ type Config struct {
 	// address (LAN testing only). Loopback, link-local, multicast and
 	// unspecified addresses are refused regardless.
 	AllowPrivateTargets bool `json:"allowPrivateTargets"`
+	// RelayVia, when set (ip:port inside the tunnel), is where every allowed
+	// CONNECT is dialled instead of resolving the relay host: the exit's
+	// hostname-pinned forwarder (docs/dev/wireguard-exit.md). The host and
+	// port allowlist still applies, and TLS still names the relay host.
+	RelayVia string `json:"relayVia"`
+	relayVia netip.AddrPort
 }
 
 // Error codes returned to the app. Deliberately coarse: no details that
@@ -101,7 +107,16 @@ func (c *Config) validate() error {
 	if _, _, err := net.SplitHostPort(c.Endpoint); err != nil {
 		return ErrBadConfig
 	}
-	if len(c.ClientAddresses) == 0 || len(c.DNS) == 0 || len(c.AllowHosts) == 0 {
+	if c.RelayVia != "" {
+		ap, err := netip.ParseAddrPort(c.RelayVia)
+		if err != nil || ap.Port() == 0 || ap.Addr().IsLoopback() || ap.Addr().IsUnspecified() {
+			return ErrBadConfig
+		}
+		c.relayVia = ap
+	}
+	// A resolver is needed only when the relay host is resolved in-tunnel.
+	if len(c.ClientAddresses) == 0 || len(c.AllowHosts) == 0 ||
+		(len(c.DNS) == 0 && c.RelayVia == "") {
 		return ErrBadConfig
 	}
 	for _, a := range c.ClientAddresses {
@@ -410,12 +425,16 @@ func (p *Proxy) handle(c net.Conn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	target, ok := p.resolve(ctx, host)
-	if !ok {
-		reply(c, "403 Forbidden", "")
-		return
+	dialTo := p.cfg.relayVia
+	if !dialTo.IsValid() {
+		target, ok := p.resolve(ctx, host)
+		if !ok {
+			reply(c, "403 Forbidden", "")
+			return
+		}
+		dialTo = netip.AddrPortFrom(target, uint16(port))
 	}
-	up, err := p.dial.DialContext(ctx, "tcp", netip.AddrPortFrom(target, uint16(port)).String())
+	up, err := p.dial.DialContext(ctx, "tcp", dialTo.String())
 	if err != nil {
 		reply(c, "502 Bad Gateway", "")
 		return
