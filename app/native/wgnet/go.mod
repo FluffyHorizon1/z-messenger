@@ -1,6 +1,6 @@
 module zmessenger/wgnet
 
-go 1.27.3
+go 1.24.0
 
 require (
 	golang.org/x/crypto v0.37.0
