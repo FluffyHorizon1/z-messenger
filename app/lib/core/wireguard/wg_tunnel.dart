@@ -1,9 +1,14 @@
-// State machine for the WireGuard exit prototype. Pure Dart.
+// State machine for the in-app WireGuard exit. Pure Dart.
 //
-// The contract: messaging is never blocked by the tunnel. Every way the
-// tunnel can fail to come up (flag off, no config, unsupported platform,
-// consent denied, timeout, no handshake, platform error) ends in
-// [WgState.direct], where the app talks to the relay exactly as it does
+// The tunnel runs inside the app (userspace WireGuard, see
+// app/native/wgnet): no VpnService, no consent dialog, nothing system-wide.
+// The engine exposes a loopback proxy; while the tunnel is [WgState.up],
+// the relay WebSocket is dialled through it.
+//
+// The contract: messaging is never blocked by the tunnel. Every way it can
+// fail (flag off, no or bad config, engine library missing, start failure,
+// timeout, no handshake, proxy errors, stale handshake) ends in
+// [WgState.direct], where the app dials the relay exactly as it does
 // without this feature. [WgController.start] never throws.
 
 import 'dart:async';
@@ -15,26 +20,26 @@ enum WgState {
   /// Not started yet.
   idle,
 
-  /// Working on it: consent, bring-up, waiting for a handshake.
+  /// Working on it: engine start, waiting for a handshake.
   connecting,
 
-  /// Z's traffic goes through the exit.
+  /// The relay is dialled through the exit.
   up,
 
-  /// Z talks to the relay directly ([WgStatus.reason] says why).
+  /// The relay is dialled directly ([WgStatus.reason] says why).
   direct,
 }
 
 enum WgDirectReason {
   disabled,
-  unsupported,
   noConfig,
   badConfig,
-  consentDenied,
+  engineUnavailable,
+  startFailed,
   timeout,
   noHandshake,
+  proxyError,
   stale,
-  platformError,
   stopped,
 }
 
@@ -43,7 +48,7 @@ class WgStatus {
   final WgState state;
   final WgDirectReason? reason;
 
-  /// False when the config has keepalive 0: the tunnel came up, but the
+  /// False when the config has keepalive 0: the engine started, but the
   /// controller could not prove the exit answered.
   final bool handshakeVerified;
 
@@ -63,72 +68,123 @@ class WgStatus {
   String toString() => 'WgStatus(${state.name}, ${reason?.name})';
 }
 
-/// The platform half: Android implements it over the `z/wg` channel; every
-/// other platform gets [UnsupportedWgPlatform].
-abstract class WgPlatform {
-  Future<bool> isSupported();
+/// One running engine: its loopback proxy port and session token.
+class WgSession {
+  const WgSession(this.handle, this.port, this.token);
+  final int handle;
+  final int port;
 
-  /// Asks for VPN consent if the system needs it. True when granted.
-  Future<bool> prepare();
+  /// Secret for this session; never log it.
+  final String token;
 
-  /// Brings the tunnel up with wg-quick text (contains the private key).
-  Future<void> up(String wgQuick);
-  Future<void> down();
+  /// The `HttpClient.findProxy` directive for this session.
+  String get proxyDirective => 'PROXY z:$token@127.0.0.1:$port';
 
-  /// Latest handshake with the exit, epoch ms; null or 0 if none yet.
-  Future<int?> lastHandshakeMs();
+  @override
+  String toString() => 'WgSession(port: $port, token: <redacted>)';
 }
 
-class UnsupportedWgPlatform implements WgPlatform {
-  const UnsupportedWgPlatform();
+class WgEngineError implements Exception {
+  WgEngineError(this.code);
+
+  /// bad_config | endpoint | device | proxy | unavailable
+  final String code;
   @override
-  Future<bool> isSupported() async => false;
+  String toString() => 'WgEngineError($code)';
+}
+
+/// The engine: FFI over libwgnet on Android and desktop; [UnavailableWgEngine]
+/// where the library is absent.
+abstract class WgEngine {
+  /// Loads the native library; false when it is not there.
+  bool load();
+
+  /// Starts a tunnel from the engine JSON (holds the private key).
+  Future<WgSession> start(String engineConfigJson);
+
+  /// Latest handshake with the exit, epoch ms; 0 if none.
+  Future<int> lastHandshakeMs(WgSession session);
+  Future<void> stop(WgSession session);
+}
+
+class UnavailableWgEngine implements WgEngine {
+  const UnavailableWgEngine();
   @override
-  Future<bool> prepare() async => false;
+  bool load() => false;
   @override
-  Future<void> up(String wgQuick) async =>
-      throw UnsupportedError('WireGuard exit is Android-only for now');
+  Future<WgSession> start(String engineConfigJson) async =>
+      throw WgEngineError('unavailable');
   @override
-  Future<void> down() async {}
+  Future<int> lastHandshakeMs(WgSession session) async => 0;
   @override
-  Future<int?> lastHandshakeMs() async => null;
+  Future<void> stop(WgSession session) async {}
+}
+
+/// Where the relay is: the only destination the tunnel will carry.
+typedef RelayTarget = ({String host, int port});
+
+/// The relay the tunnel may carry: host and port of a `wss://` relay URL.
+/// Plain `ws://` relays are not tunnelled (the engine only CONNECTs).
+RelayTarget? relayTargetFor(String relayUrl) {
+  final u = Uri.tryParse(relayUrl);
+  if (u == null || u.scheme != 'wss' || u.host.isEmpty) return null;
+  return (host: u.host, port: u.hasPort ? u.port : 443);
 }
 
 class WgController {
   WgController({
-    required WgPlatform platform,
+    required WgEngine engine,
     required Future<String?> Function() loadConfigJson,
     required WgKeyManager keys,
     required bool Function() enabled,
+    required RelayTarget? Function() relayTarget,
     this.onRouteChanged,
-    this.upTimeout = const Duration(seconds: 10),
+    this.startTimeout = const Duration(seconds: 10),
     this.handshakeTimeout = const Duration(seconds: 8),
     this.pollInterval = const Duration(milliseconds: 500),
     this.staleAfter = const Duration(minutes: 3),
+    this.proxyErrorLimit = 3,
     int Function()? nowMs,
-  })  : _platform = platform,
+  })  : _engine = engine,
         _loadConfigJson = loadConfigJson,
         _keys = keys,
         _enabled = enabled,
+        _relayTarget = relayTarget,
         _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
 
-  final WgPlatform _platform;
+  final WgEngine _engine;
   final Future<String?> Function() _loadConfigJson;
   final WgKeyManager _keys;
   final bool Function() _enabled;
+  final RelayTarget? Function() _relayTarget;
   final int Function() _nowMs;
 
-  /// Called when Z's traffic switches between the exit and direct, so the
-  /// transport can re-dial the relay over the new route.
+  /// Called when the relay route switches between the exit and direct, so
+  /// the transport can re-dial over the new one.
   final void Function(WgStatus status)? onRouteChanged;
 
-  final Duration upTimeout;
+  final Duration startTimeout;
   final Duration handshakeTimeout;
   final Duration pollInterval;
   final Duration staleAfter;
 
+  /// Consecutive relay connection failures through the proxy before the
+  /// controller gives up on the exit and goes direct.
+  final int proxyErrorLimit;
+
   WgStatus _status = const WgStatus(WgState.idle);
   WgStatus get status => _status;
+
+  WgSession? _session;
+
+  /// The live session while [status] is up, else null.
+  WgSession? get session => _status.viaExit ? _session : null;
+
+  /// The relay host the running session is limited to.
+  String? get sessionHost => _sessionHost;
+  String? _sessionHost;
+
+  int _proxyErrors = 0;
 
   final _changes = StreamController<WgStatus>.broadcast();
   Stream<WgStatus> get changes => _changes.stream;
@@ -142,74 +198,101 @@ class WgController {
 
   Future<WgStatus> _start() async {
     final wasUp = _status.viaExit;
+    await _stopSession();
     try {
       if (!_enabled()) return _direct(WgDirectReason.disabled, wasUp);
-      if (!await _platform.isSupported()) {
-        return _direct(WgDirectReason.unsupported, wasUp);
-      }
       final json = await _loadConfigJson();
       if (json == null || json.trim().isEmpty) {
         return _direct(WgDirectReason.noConfig, wasUp);
       }
+      final target = _relayTarget();
       final WgConfig config;
+      final String engineJson;
+      final kp = await _keys.loadOrCreate();
       try {
         config = WgConfig.parse(json);
+        if (target == null) throw WgConfigError('relay', 'no relay host');
+        engineJson = config.toEngineJson(
+          clientPrivateKey: kp.privateKeyBase64,
+          allowHosts: [target.host],
+          allowPorts: [target.port],
+        );
       } on WgConfigError {
         return _direct(WgDirectReason.badConfig, wasUp);
       }
+      if (!_engine.load()) {
+        return _direct(WgDirectReason.engineUnavailable, wasUp);
+      }
       _set(const WgStatus(WgState.connecting));
-      if (!await _platform.prepare()) {
-        return _direct(WgDirectReason.consentDenied, wasUp);
-      }
-      final kp = await _keys.loadOrCreate();
       final startedMs = _nowMs();
+      final WgSession s;
+      final starting = _engine.start(engineJson);
       try {
-        await _platform
-            .up(config.toWgQuick(clientPrivateKey: kp.privateKeyBase64))
-            .timeout(upTimeout);
+        s = await starting.timeout(startTimeout);
       } on TimeoutException {
-        await _safeDown();
+        // A session that comes up after we gave up is stopped at once.
+        unawaited(starting.then(_engine.stop, onError: (Object _) {}));
         return _direct(WgDirectReason.timeout, wasUp);
+      } on WgEngineError {
+        return _direct(WgDirectReason.startFailed, wasUp);
       }
+      _session = s;
+      _sessionHost = target.host;
+      _proxyErrors = 0;
       if (config.persistentKeepalive == 0) {
-        // No keepalive: the exit is not contacted until Z sends something,
-        // so there is no handshake to wait for. Up, but unverified; the
-        // health check catches a dead exit later.
+        // No keepalive: the exit is not contacted until the relay is dialled,
+        // so there is no handshake to wait for. Up, but unverified; proxy
+        // errors and the health check catch a dead exit later.
         return _upNow(verified: false);
       }
       final deadline = startedMs + handshakeTimeout.inMilliseconds;
       while (_nowMs() <= deadline) {
-        final hs = await _platform.lastHandshakeMs();
-        if (hs != null && hs > 0) return _upNow(verified: true);
+        if (await _engine.lastHandshakeMs(s) > 0) {
+          return _upNow(verified: true);
+        }
         await Future<void>.delayed(pollInterval);
       }
-      await _safeDown();
+      await _stopSession();
       return _direct(WgDirectReason.noHandshake, wasUp);
     } catch (_) {
-      // Never block messaging, never surface details that might hold key
-      // material: the reason is enough.
-      await _safeDown();
-      return _direct(WgDirectReason.platformError, wasUp);
+      // Never block messaging, and never surface details that might hold
+      // key material: the reason is enough.
+      await _stopSession();
+      return _direct(WgDirectReason.startFailed, wasUp);
     }
   }
 
   /// Call periodically (and on resume). If the exit stopped answering, go
-  /// direct rather than leave Z's traffic in a dead tunnel.
+  /// direct rather than leave the relay link in a dead tunnel.
   Future<WgStatus> checkHealth() async {
-    if (!_status.viaExit || !_status.handshakeVerified) return _status;
+    final s = _session;
+    if (!_status.viaExit || !_status.handshakeVerified || s == null) {
+      return _status;
+    }
     try {
-      final hs = await _platform.lastHandshakeMs();
-      if (hs != null && hs > 0 && _nowMs() - hs <= staleAfter.inMilliseconds) {
-        return _status;
-      }
+      final hs = await _engine.lastHandshakeMs(s);
+      if (hs > 0 && _nowMs() - hs <= staleAfter.inMilliseconds) return _status;
     } catch (_) {/* treated as stale */}
-    await _safeDown();
+    await _stopSession();
     return _direct(WgDirectReason.stale, true);
+  }
+
+  /// The transport reports each relay connection attempt made through the
+  /// proxy. [proxyErrorLimit] failures in a row: go direct.
+  Future<void> reportRelayAttempt({required bool ok}) async {
+    if (!_status.viaExit) return;
+    if (ok) {
+      _proxyErrors = 0;
+      return;
+    }
+    if (++_proxyErrors < proxyErrorLimit) return;
+    await _stopSession();
+    _direct(WgDirectReason.proxyError, true);
   }
 
   Future<void> stop() async {
     final wasUp = _status.viaExit;
-    await _safeDown();
+    await _stopSession();
     _direct(WgDirectReason.stopped, wasUp);
   }
 
@@ -218,9 +301,13 @@ class WgController {
     await _changes.close();
   }
 
-  Future<void> _safeDown() async {
+  Future<void> _stopSession() async {
+    final s = _session;
+    _session = null;
+    _sessionHost = null;
+    if (s == null) return;
     try {
-      await _platform.down();
+      await _engine.stop(s);
     } catch (_) {}
   }
 

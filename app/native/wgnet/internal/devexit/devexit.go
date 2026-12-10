@@ -98,7 +98,12 @@ func Start(o Options) (*Exit, error) {
 	}
 	x.closers = append(x.closers, ln)
 	mux := http.NewServeMux()
-	mux.Handle("/", websocket.Handler(func(ws *websocket.Conn) { io.Copy(ws, ws) }))
+	// websocket.Server, not websocket.Handler: clients that are not browsers
+	// (the app) send no Origin header, and Handler refuses those.
+	mux.Handle("/", websocket.Server{
+		Handshake: func(*websocket.Config, *http.Request) error { return nil },
+		Handler:   func(ws *websocket.Conn) { io.Copy(ws, ws) },
+	})
 	srv := &http.Server{Handler: mux, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}}
 	go srv.Serve(tls.NewListener(ln, srv.TLSConfig))
 

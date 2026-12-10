@@ -136,11 +136,21 @@ class RelayClient {
   /// Connects, waits for the relay's `challenge` frame (which proves it really
   /// is a Z relay, not just any open socket), then disconnects. Throws a
   /// [RelayException] / [TimeoutException] / socket error on failure.
+  /// Supplies the [HttpClient] relay WebSockets are opened with; null (the
+  /// default) means dart:io's own. The app sets it while its in-app exit
+  /// tunnel is up, so the relay is dialled through the tunnel's loopback
+  /// proxy. TLS to the relay, and the check of its certificate against the
+  /// relay's host name, are unchanged either way.
+  static HttpClient? Function()? httpClientFactory;
+
+  static Future<WebSocket> _openSocket(String url) =>
+      WebSocket.connect(url, customClient: httpClientFactory?.call());
+
   static Future<void> probe(
     String url, {
     Duration timeout = const Duration(seconds: 10),
   }) async {
-    final ws = await WebSocket.connect(url).timeout(timeout);
+    final ws = await _openSocket(url).timeout(timeout);
     try {
       await for (final data in ws.timeout(
         timeout,
@@ -197,7 +207,7 @@ class RelayClient {
     Future<void>? abandon,
   }) async {
     if (abandon == null) {
-      final ws = await WebSocket.connect(url).timeout(timeout);
+      final ws = await _openSocket(url).timeout(timeout);
       final client = RelayClient._(ws, identity, onClosed, relayAuthority(url));
       try {
         await client._ready.future.timeout(timeout);
@@ -216,7 +226,7 @@ class RelayClient {
         if (!given.isCompleted) given.complete();
       }, onError: (Object _) {}),
     );
-    final socket = WebSocket.connect(url);
+    final socket = _openSocket(url);
     final WebSocket opened;
     try {
       opened = await _within(socket, timeout, given.future);
@@ -298,7 +308,7 @@ class RelayClient {
     Duration timeout = const Duration(seconds: 15),
     void Function()? onClosed,
   }) async {
-    final ws = await WebSocket.connect(url).timeout(timeout);
+    final ws = await _openSocket(url).timeout(timeout);
     final client = RelayClient._(
       ws,
       identity,

@@ -3,7 +3,7 @@
 //
 //   dart run tool/wg_dev_peer.dart --out /tmp/zwg --endpoint 192.168.1.10:51820 \
 //       [--client-pub <the device's WG public key from developer settings>] \
-//       [--dns 9.9.9.9]
+//       [--dns 9.9.9.9] [--lan]
 //
 // Writes, mode 0600:
 //   server/wg_confs/wg0.conf  the exit's wg-quick config (linuxserver/wireguard
@@ -66,6 +66,8 @@ Future<void> main(List<String> args) async {
     serverPublicKey: serverPub,
     clientAddresses: const ['10.66.0.2/32'],
     dns: [dns],
+    // --lan: the test relay sits on a private address behind the exit.
+    allowPrivateTargets: args.contains('--lan'),
   );
 
   _write('$out/server/wg_confs/wg0.conf', '''
@@ -85,7 +87,7 @@ AllowedIPs = 10.66.0.2/32
       const JsonEncoder.withIndent('  ').convert(config.toJson()));
   if (clientPriv != null) {
     _write('$out/client-test.conf',
-        config.toWgQuick(clientPrivateKey: clientPriv, includedApplications: []));
+        config.toWgQuick(clientPrivateKey: clientPriv));
   }
   stdout.writeln('exit public key: $serverPub');
   stdout.writeln('wrote $out/server/wg_confs/wg0.conf, $out/client.json'

@@ -3,7 +3,8 @@
 // independence of the WG keypair from the Z identity.
 //
 // Uses only lib/core/wireguard/{wg_config,wg_flag,wg_keys,wg_tunnel}.dart,
-// which are pure Dart, so the platform is a fake rather than a channel.
+// which are pure Dart, so the native engine is a fake. The engine itself
+// is tested in Go (app/native/wgnet) and end to end by tool/wg_e2e.dart.
 
 import 'dart:async';
 import 'dart:convert';
@@ -38,50 +39,42 @@ class MemStore implements WgSecretStore {
   Future<void> delete(String key) async => m.remove(key);
 }
 
-class FakePlatform implements WgPlatform {
-  bool supported = true;
-  bool consent = true;
-  Duration upDelay = Duration.zero;
-  Object? upError;
+class FakeEngine implements WgEngine {
+  bool loads = true;
+  Duration startDelay = Duration.zero;
+  String? startError;
+  Object? throwOther;
   int handshakeMs = 0;
-  int handshakeAfterPolls = 1;
-  int polls = 0;
   final calls = <String>[];
-  String? lastConfig;
+  String? lastJson;
+  int _next = 1;
 
   @override
-  Future<bool> isSupported() async {
-    calls.add('supported');
-    return supported;
+  bool load() {
+    calls.add('load');
+    return loads;
   }
 
   @override
-  Future<bool> prepare() async {
-    calls.add('prepare');
-    return consent;
+  Future<WgSession> start(String engineConfigJson) async {
+    calls.add('start');
+    lastJson = engineConfigJson;
+    await Future<void>.delayed(startDelay);
+    if (throwOther != null) throw throwOther!;
+    if (startError != null) throw WgEngineError(startError!);
+    return WgSession(_next++, 40000, 'f' * 64);
   }
 
   @override
-  Future<void> up(String wgQuick) async {
-    calls.add('up');
-    lastConfig = wgQuick;
-    await Future<void>.delayed(upDelay);
-    if (upError != null) throw upError!;
-  }
+  Future<int> lastHandshakeMs(WgSession session) async => handshakeMs;
 
   @override
-  Future<void> down() async => calls.add('down');
-
-  @override
-  Future<int?> lastHandshakeMs() async {
-    polls++;
-    return polls >= handshakeAfterPolls ? handshakeMs : 0;
-  }
+  Future<void> stop(WgSession session) async => calls.add('stop');
 }
 
 void main() {
   group('WgConfig', () {
-    test('parses a full config and renders wg-quick scoped to Z', () {
+    test('parses a full config and renders wg-quick', () {
       final c = WgConfig.parse(jsonEncode(_json()));
       expect(c.endpoint, '192.168.1.10:51820');
       final text = c.toWgQuick(clientPrivateKey: _priv);
@@ -89,7 +82,7 @@ void main() {
       expect(text, contains('PrivateKey = $_priv'));
       expect(text, contains('Address = 10.66.0.2/32'));
       expect(text, contains('DNS = 10.66.0.1'));
-      expect(text, contains('IncludedApplications = com.zmessenger.www'));
+      expect(text, isNot(contains('IncludedApplications')));
       expect(text, contains('PublicKey = $_pub'));
       expect(text, contains('AllowedIPs = 0.0.0.0/0, ::/0'));
       expect(text, contains('Endpoint = 192.168.1.10:51820'));
@@ -164,11 +157,66 @@ void main() {
       );
     });
 
-    test('keepalive 0 omits the line; no apps omits the scope', () {
+    test('keepalive 0 omits the line', () {
       final c = WgConfig.fromJson(_json(over: {'persistentKeepalive': 0}));
-      final t = c.toWgQuick(clientPrivateKey: _priv, includedApplications: []);
+      final t = c.toWgQuick(clientPrivateKey: _priv);
       expect(t, isNot(contains('PersistentKeepalive')));
-      expect(t, isNot(contains('IncludedApplications')));
+    });
+
+    test('engine JSON carries the relay allowlist and the key', () {
+      final c = WgConfig.fromJson(_json());
+      final j = jsonDecode(c.toEngineJson(
+        clientPrivateKey: _priv,
+        allowHosts: ['www.zmessengers.com'],
+        allowPorts: [443],
+      )) as Map<String, Object?>;
+      expect(j['privateKey'], _priv);
+      expect(j['allowHosts'], ['www.zmessengers.com']);
+      expect(j['allowPorts'], [443]);
+      expect(j['allowPrivateTargets'], false);
+      expect(j['dns'], ['10.66.0.1']);
+      expect(j['endpoint'], '192.168.1.10:51820');
+    });
+
+    test('engine JSON refuses: no DNS, no relay host, bad port, bad key', () {
+      final noDns = WgConfig.fromJson(_json(over: {'dns': <String>[]}));
+      expect(
+        () => noDns.toEngineJson(
+            clientPrivateKey: _priv, allowHosts: ['h'], allowPorts: [443]),
+        throwsA(isA<WgConfigError>()),
+      );
+      final c = WgConfig.fromJson(_json());
+      for (final call in [
+        () => c.toEngineJson(
+            clientPrivateKey: _priv, allowHosts: [], allowPorts: [443]),
+        () => c.toEngineJson(
+            clientPrivateKey: _priv, allowHosts: [' '], allowPorts: [443]),
+        () => c.toEngineJson(
+            clientPrivateKey: _priv, allowHosts: ['h'], allowPorts: [0]),
+        () => c.toEngineJson(
+            clientPrivateKey: 'x', allowHosts: ['h'], allowPorts: [443]),
+      ]) {
+        expect(call, throwsA(isA<WgConfigError>()));
+      }
+    });
+
+    test('allowPrivateTargets: bool only, round-trips', () {
+      final c = WgConfig.fromJson(_json(over: {'allowPrivateTargets': true}));
+      expect(c.allowPrivateTargets, isTrue);
+      expect(WgConfig.fromJson(c.toJson()).allowPrivateTargets, isTrue);
+      expect(
+        () => WgConfig.fromJson(_json(over: {'allowPrivateTargets': 'yes'})),
+        throwsA(isA<WgConfigError>()),
+      );
+    });
+
+    test('relay target: wss host and port only', () {
+      expect(relayTargetFor('wss://www.zmessengers.com'),
+          (host: 'www.zmessengers.com', port: 443));
+      expect(relayTargetFor('wss://relay.example:8443'),
+          (host: 'relay.example', port: 8443));
+      expect(relayTargetFor('ws://192.168.1.5:8080'), isNull);
+      expect(relayTargetFor('nonsense'), isNull);
     });
   });
 
@@ -248,50 +296,60 @@ void main() {
   });
 
   group('controller', () {
-    late FakePlatform p;
+    late FakeEngine p;
     late List<WgStatus> routes;
     String? configJson;
     var enabled = true;
     var now = 0;
+    RelayTarget? target;
 
     WgController make({
-      Duration upTimeout = const Duration(milliseconds: 200),
+      Duration startTimeout = const Duration(milliseconds: 200),
       Duration handshakeTimeout = const Duration(milliseconds: 50),
+      int Function()? nowMs,
     }) =>
         WgController(
-          platform: p,
+          engine: p,
           loadConfigJson: () async => configJson,
           keys: WgKeyManager(MemStore()),
           enabled: () => enabled,
+          relayTarget: () => target,
           onRouteChanged: routes.add,
-          upTimeout: upTimeout,
+          startTimeout: startTimeout,
           handshakeTimeout: handshakeTimeout,
           pollInterval: const Duration(milliseconds: 1),
           staleAfter: const Duration(minutes: 3),
-          nowMs: () => now,
+          nowMs: nowMs ?? () => now,
         );
 
     setUp(() {
-      p = FakePlatform();
+      p = FakeEngine();
       routes = [];
       configJson = jsonEncode(_json());
       enabled = true;
       now = 1000000;
       p.handshakeMs = now;
+      target = (host: 'www.zmessengers.com', port: 443);
     });
 
-    test('happy path: consent, up with Z-only config, handshake → up',
+    test('happy path: engine started for the relay only, handshake → up',
         () async {
       final c = make();
       final s = await c.start();
       expect(s.state, WgState.up);
       expect(s.handshakeVerified, isTrue);
-      expect(p.calls, ['supported', 'prepare', 'up']);
-      expect(p.lastConfig, contains('IncludedApplications = com.zmessenger.www'));
+      expect(p.calls, ['load', 'start']);
+      final j = jsonDecode(p.lastJson!) as Map<String, Object?>;
+      expect(j['allowHosts'], ['www.zmessengers.com']);
+      expect(j['allowPorts'], [443]);
+      expect(c.session!.proxyDirective, startsWith('PROXY z:'));
+      expect(c.session!.proxyDirective, endsWith('@127.0.0.1:40000'));
+      expect(c.session.toString(), isNot(contains('f' * 64)));
+      expect(c.sessionHost, 'www.zmessengers.com');
       expect(routes.map((r) => r.state), [WgState.up]);
     });
 
-    test('flag off → direct(disabled), platform never touched', () async {
+    test('flag off → direct(disabled), engine never touched', () async {
       enabled = false;
       final s = await make().start();
       expect(s.state, WgState.direct);
@@ -300,15 +358,23 @@ void main() {
       expect(routes, isEmpty);
     });
 
-    test('desktop stub → direct(unsupported)', () async {
+    test('engine library missing → direct(engineUnavailable)', () async {
+      p.loads = false;
+      final s = await make().start();
+      expect(s.reason, WgDirectReason.engineUnavailable);
+      expect(p.calls, ['load']);
+    });
+
+    test('UnavailableWgEngine (no library on this platform) → direct',
+        () async {
       final c = WgController(
-        platform: const UnsupportedWgPlatform(),
+        engine: const UnavailableWgEngine(),
         loadConfigJson: () async => configJson,
         keys: WgKeyManager(MemStore()),
         enabled: () => true,
+        relayTarget: () => target,
       );
-      final s = await c.start();
-      expect(s.reason, WgDirectReason.unsupported);
+      expect((await c.start()).reason, WgDirectReason.engineUnavailable);
     });
 
     test('no config → direct(noConfig)', () async {
@@ -318,51 +384,45 @@ void main() {
       expect((await make().start()).reason, WgDirectReason.noConfig);
     });
 
-    test('bad config → direct(badConfig), no consent asked', () async {
+    test('bad config, no DNS, or a ws:// relay → direct(badConfig)', () async {
       configJson = '{"endpoint":"x"}';
-      final s = await make().start();
-      expect(s.reason, WgDirectReason.badConfig);
-      expect(p.calls, ['supported']);
+      expect((await make().start()).reason, WgDirectReason.badConfig);
+      configJson = jsonEncode(_json(over: {'dns': <String>[]}));
+      expect((await make().start()).reason, WgDirectReason.badConfig);
+      configJson = jsonEncode(_json());
+      target = relayTargetFor('ws://192.168.1.5:8080');
+      expect((await make().start()).reason, WgDirectReason.badConfig);
+      expect(p.calls, isEmpty);
     });
 
-    test('consent denied → direct(consentDenied), never brought up',
+    test('engine start error → direct(startFailed)', () async {
+      p.startError = 'endpoint';
+      final s = await make().start();
+      expect(s.reason, WgDirectReason.startFailed);
+    });
+
+    test('unexpected engine exception → direct(startFailed), never throws',
         () async {
-      p.consent = false;
-      final s = await make().start();
-      expect(s.reason, WgDirectReason.consentDenied);
-      expect(p.calls, isNot(contains('up')));
+      p.throwOther = StateError('boom');
+      expect((await make().start()).reason, WgDirectReason.startFailed);
     });
 
-    test('bring-up timeout → down, direct(timeout)', () async {
-      p.upDelay = const Duration(milliseconds: 500);
-      final s = await make(upTimeout: const Duration(milliseconds: 20)).start();
+    test('start timeout → direct(timeout)', () async {
+      p.startDelay = const Duration(milliseconds: 500);
+      final s =
+          await make(startTimeout: const Duration(milliseconds: 20)).start();
       expect(s.reason, WgDirectReason.timeout);
-      expect(p.calls.last, 'down');
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(p.calls.last, 'stop'); // the late session is not leaked
     });
 
-    test('no handshake in time → down, direct(noHandshake)', () async {
+    test('no handshake in time → engine stopped, direct(noHandshake)',
+        () async {
       p.handshakeMs = 0;
       var t = now;
-      final c = WgController(
-        platform: p,
-        loadConfigJson: () async => configJson,
-        keys: WgKeyManager(MemStore()),
-        enabled: () => true,
-        handshakeTimeout: const Duration(milliseconds: 50),
-        pollInterval: const Duration(milliseconds: 1),
-        nowMs: () => t += 5,
-      );
-      final s = await c.start();
+      final s = await make(nowMs: () => t += 5).start();
       expect(s.reason, WgDirectReason.noHandshake);
-      expect(p.calls.last, 'down');
-    });
-
-    test('platform error → down, direct(platformError), never throws',
-        () async {
-      p.upError = StateError('backend exploded');
-      final s = await make().start();
-      expect(s.reason, WgDirectReason.platformError);
-      expect(p.calls.last, 'down');
+      expect(p.calls.last, 'stop');
     });
 
     test('keepalive 0 → up but unverified', () async {
@@ -379,6 +439,8 @@ void main() {
       now += const Duration(minutes: 4).inMilliseconds;
       final s = await c.checkHealth();
       expect(s.reason, WgDirectReason.stale);
+      expect(c.session, isNull);
+      expect(p.calls.last, 'stop');
       expect(routes.map((r) => r.state), [WgState.up, WgState.direct]);
     });
 
@@ -390,13 +452,46 @@ void main() {
       expect((await c.checkHealth()).state, WgState.up);
     });
 
+    test('proxy errors: 3 failed relay dials in a row → direct(proxyError)',
+        () async {
+      final c = make();
+      await c.start();
+      await c.reportRelayAttempt(ok: false);
+      await c.reportRelayAttempt(ok: false);
+      await c.reportRelayAttempt(ok: true); // resets the count
+      await c.reportRelayAttempt(ok: false);
+      await c.reportRelayAttempt(ok: false);
+      expect(c.status.state, WgState.up);
+      await c.reportRelayAttempt(ok: false);
+      expect(c.status.reason, WgDirectReason.proxyError);
+      expect(routes.last.state, WgState.direct);
+      expect(p.calls.last, 'stop');
+    });
+
+    test('relay attempts while direct are ignored', () async {
+      enabled = false;
+      final c = make();
+      await c.start();
+      for (var i = 0; i < 5; i++) {
+        await c.reportRelayAttempt(ok: false);
+      }
+      expect(c.status.reason, WgDirectReason.disabled);
+    });
+
     test('concurrent starts share one attempt', () async {
       final c = make();
       final a = c.start();
       final b = c.start();
       expect(identical(a, b), isTrue);
       await a;
-      expect(p.calls.where((x) => x == 'up'), hasLength(1));
+      expect(p.calls.where((x) => x == 'start'), hasLength(1));
+    });
+
+    test('restart stops the old session first', () async {
+      final c = make();
+      await c.start();
+      await c.start();
+      expect(p.calls, ['load', 'start', 'stop', 'load', 'start']);
     });
 
     test('stop after up reports the route change back to direct', () async {
@@ -416,8 +511,8 @@ void main() {
       expect(seen, [WgState.connecting, WgState.up]);
       expect(c.status.summary, contains('handshake'));
       await sub.cancel();
-      p.consent = false;
-      expect((await make().start()).summary, contains('consentDenied'));
+      p.loads = false;
+      expect((await make().start()).summary, contains('engineUnavailable'));
     });
   });
 }

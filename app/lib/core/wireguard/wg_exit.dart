@@ -1,19 +1,21 @@
-// App wiring for the WireGuard exit prototype: the `z/wg` channel, the
-// vault-backed key store and dev settings, and a ChangeNotifier the
-// developer settings tile listens to.
+// App wiring for the in-app WireGuard exit: the FFI engine, the vault-backed
+// key store and dev settings, routing the relay WebSocket through the
+// engine's loopback proxy, and a ChangeNotifier for the developer tile.
 //
 // Off in release builds (wg_flag.dart). When on, the tunnel is tried in the
-// background after the transport has started; Z keeps talking to the relay
+// background after the transport has started. Z keeps dialling the relay
 // directly until (and unless) the tunnel is up, so messaging never waits.
 
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:z_protocol/z_protocol.dart' show RelayClient;
 
+import '../models.dart' show LinkStatus;
 import '../transport.dart';
 import '../vault.dart';
+import 'wg_ffi.dart';
 import 'wg_flag.dart';
 import 'wg_keys.dart';
 import 'wg_tunnel.dart';
@@ -33,46 +35,25 @@ class WgVaultStore implements WgSecretStore {
   Future<void> delete(String key) => _vault.kvDelete(key);
 }
 
-/// Android: `WgTunnel.kt` behind channel `z/wg`.
-///   supported() -> bool
-///   prepare() -> bool            (may show the system VPN consent dialog)
-///   up({config: String}) -> null (wg-quick text; never logged)
-///   down() -> null
-///   lastHandshake() -> int        (epoch ms, 0 if none)
-class MethodChannelWgPlatform implements WgPlatform {
-  MethodChannelWgPlatform([MethodChannel? channel])
-      : _ch = channel ?? const MethodChannel('z/wg');
-  final MethodChannel _ch;
-
-  @override
-  Future<bool> isSupported() async =>
-      await _ch.invokeMethod<bool>('supported') ?? false;
-  @override
-  Future<bool> prepare() async =>
-      await _ch.invokeMethod<bool>('prepare') ?? false;
-  @override
-  Future<void> up(String wgQuick) =>
-      _ch.invokeMethod<void>('up', {'config': wgQuick});
-  @override
-  Future<void> down() => _ch.invokeMethod<void>('down');
-  @override
-  Future<int?> lastHandshakeMs() => _ch.invokeMethod<int>('lastHandshake');
-}
-
-/// Desktop (Windows, Linux, macOS) and anything else: unsupported, direct.
-WgPlatform wgPlatformForThisDevice() =>
-    Platform.isAndroid ? MethodChannelWgPlatform() : const UnsupportedWgPlatform();
+/// An HttpClient that sends [host]'s connections through the session's
+/// loopback proxy. TLS to the relay, and its certificate check, are the
+/// HttpClient's usual ones.
+HttpClient tunnelHttpClient(WgSession s, String host) => HttpClient()
+  ..connectionTimeout = const Duration(seconds: 15)
+  ..findProxy = (uri) => uri.host == host ? s.proxyDirective : 'DIRECT';
 
 class WgExit extends ChangeNotifier {
-  WgExit._(this._vault, this._transport, WgPlatform platform) {
+  WgExit._(this._vault, this._transport, WgEngine engine) {
     controller = WgController(
-      platform: platform,
+      engine: engine,
       loadConfigJson: () => _vault.kvGet(wgDevConfigKey),
       keys: keys,
       enabled: () => wgPrototypeEnabled(devSetting: _devEnabled),
+      relayTarget: () => relayTargetFor(_transport.serverUrl),
       onRouteChanged: (_) => unawaited(_reroute()),
     );
     _sub = controller.changes.listen((_) => notifyListeners());
+    _transport.addListener(_onTransport);
   }
 
   /// The running instance, for the developer settings tile. Null in release
@@ -86,6 +67,9 @@ class WgExit extends ChangeNotifier {
   StreamSubscription<WgStatus>? _sub;
   Timer? _health;
   bool _devEnabled = false;
+  HttpClient? _client;
+  LinkStatus? _lastLink;
+  bool _attemptViaExit = false;
 
   bool get devEnabled => _devEnabled;
   WgStatus get status => controller.status;
@@ -95,7 +79,7 @@ class WgExit extends ChangeNotifier {
   static Future<WgExit?> start(Vault vault, Transport transport) async {
     if (kWgIsRelease) return null;
     current?.dispose();
-    final exit = WgExit._(vault, transport, wgPlatformForThisDevice());
+    final exit = WgExit._(vault, transport, FfiWgEngine());
     exit._devEnabled = await vault.kvGet(wgDevEnabledKey) == '1';
     current = exit;
     unawaited(exit.controller.start());
@@ -124,18 +108,56 @@ class WgExit extends ChangeNotifier {
     } else {
       await _vault.kvPut(wgDevConfigKey, json.trim());
     }
-    await controller.stop();
     await controller.start();
   }
 
-  /// Sockets opened before a route change keep the old route (or die with
-  /// it): re-dial the relay so it goes over the new one.
-  Future<void> _reroute() => _transport.setServer(_transport.serverUrl);
+  /// Points relay WebSockets at the tunnel (or back to direct), then
+  /// re-dials, since open sockets keep the route they were opened on.
+  Future<void> _reroute() async {
+    final s = controller.session;
+    final host = controller.sessionHost;
+    _client?.close(force: true);
+    _client = null;
+    if (s != null && host != null) {
+      final c = tunnelHttpClient(s, host);
+      _client = c;
+      RelayClient.httpClientFactory = () => c;
+    } else {
+      RelayClient.httpClientFactory = null;
+    }
+    await _transport.setServer(_transport.serverUrl);
+  }
+
+  /// Feeds relay connection results made through the tunnel to the
+  /// controller (repeated failures: go direct), and restarts the tunnel
+  /// when the relay address changes.
+  void _onTransport() {
+    final now = _transport.status;
+    if (now == _lastLink) return;
+    final was = _lastLink;
+    _lastLink = now;
+    if (now == LinkStatus.connecting) {
+      _attemptViaExit = controller.status.viaExit;
+      final host = relayTargetFor(_transport.serverUrl)?.host;
+      if (_attemptViaExit && host != controller.sessionHost) {
+        unawaited(controller.start());
+      }
+      return;
+    }
+    if (was == LinkStatus.connecting && _attemptViaExit) {
+      unawaited(
+        controller.reportRelayAttempt(ok: now == LinkStatus.connected),
+      );
+    }
+  }
 
   @override
   void dispose() {
     _health?.cancel();
     _sub?.cancel();
+    _transport.removeListener(_onTransport);
+    RelayClient.httpClientFactory = null;
+    _client?.close(force: true);
     unawaited(controller.dispose());
     if (identical(current, this)) current = null;
     super.dispose();

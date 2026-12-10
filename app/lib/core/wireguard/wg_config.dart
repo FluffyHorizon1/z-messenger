@@ -6,15 +6,12 @@
 // A [WgConfig] describes ONE exit: the client's tunnel address, the exit's
 // public key and endpoint, and what to route. It never contains the
 // client's private key; that lives in the vault (see wg_keys.dart) and is
-// only joined to the config at the moment the tunnel is brought up
-// ([toWgQuick]). Nothing in here is derived from, or linked to, the Z
+// only joined to the config at the moment the engine is started
+// ([toEngineJson]). Nothing in here is derived from, or linked to, the Z
 // identity.
 
 import 'dart:convert';
 
-/// The only application the tunnel may carry. The exit tunnel is per-app
-/// (VpnService allowed-application list), never device-wide.
-const String zAndroidPackage = 'com.zmessenger.www';
 
 class WgConfigError implements Exception {
   WgConfigError(this.field, this.message);
@@ -100,6 +97,7 @@ class WgConfig {
     this.allowedIps = const ['0.0.0.0/0', '::/0'],
     this.persistentKeepalive = 25,
     this.mtu,
+    this.allowPrivateTargets = false,
   }) {
     _validate();
   }
@@ -122,6 +120,10 @@ class WgConfig {
   /// Seconds; 0 disables. Keeps NAT bindings alive, and costs battery.
   final int persistentKeepalive;
   final int? mtu;
+
+  /// LAN testing only: lets the relay resolve to a private (RFC 1918 / ULA)
+  /// address inside the tunnel. Loopback and link-local stay refused.
+  final bool allowPrivateTargets;
 
   void _validate() {
     if (parseEndpoint(endpoint) == null) {
@@ -173,6 +175,7 @@ class WgConfig {
       'allowedIps',
       'persistentKeepalive',
       'mtu',
+      'allowPrivateTargets',
     };
     for (final k in j.keys) {
       if (!known.contains(k)) throw WgConfigError(k, 'unknown field');
@@ -185,6 +188,8 @@ class WgConfig {
     final mtu = j['mtu'];
     if (ka is! int) throw WgConfigError('persistentKeepalive', 'expected int');
     if (mtu != null && mtu is! int) throw WgConfigError('mtu', 'expected int');
+    final lan = j['allowPrivateTargets'] ?? false;
+    if (lan is! bool) throw WgConfigError('allowPrivateTargets', 'expected bool');
     final allowed = _strings(j['allowedIps'], 'allowedIps');
     return WgConfig(
       endpoint: endpoint.trim(),
@@ -194,6 +199,7 @@ class WgConfig {
       allowedIps: allowed.isEmpty ? const ['0.0.0.0/0', '::/0'] : allowed,
       persistentKeepalive: ka,
       mtu: mtu as int?,
+      allowPrivateTargets: lan,
     );
   }
 
@@ -216,16 +222,50 @@ class WgConfig {
         'allowedIps': allowedIps,
         'persistentKeepalive': persistentKeepalive,
         if (mtu != null) 'mtu': mtu,
+        if (allowPrivateTargets) 'allowPrivateTargets': true,
       };
 
-  /// The wg-quick text that the Android library (`Config.parse`) and the wg
-  /// tools read. [includedApplications] scopes the tunnel to Z alone; pass
-  /// an empty list only for desktop or peer tooling, where it does not apply.
+  /// The JSON the in-app engine (app/native/wgnet) starts from: this config,
+  /// the device's private key, and the only destinations the engine's
+  /// proxy may connect to. Contains [clientPrivateKey]: never log it, never
+  /// persist it. The engine needs a resolver inside the tunnel, so [dns]
+  /// must not be empty here.
+  String toEngineJson({
+    required String clientPrivateKey,
+    required List<String> allowHosts,
+    required List<int> allowPorts,
+  }) {
+    if (!isWgKey(clientPrivateKey)) {
+      throw WgConfigError('clientPrivateKey', 'expected a base64 32-byte key');
+    }
+    if (dns.isEmpty) throw WgConfigError('dns', 'required for the engine');
+    if (allowHosts.isEmpty || allowHosts.any((h) => h.trim().isEmpty)) {
+      throw WgConfigError('allowHosts', 'expected the relay host');
+    }
+    if (allowPorts.isEmpty || allowPorts.any((p) => p < 1 || p > 65535)) {
+      throw WgConfigError('allowPorts', 'expected the relay port');
+    }
+    return jsonEncode({
+      'privateKey': clientPrivateKey,
+      'endpoint': endpoint,
+      'serverPublicKey': serverPublicKey,
+      'clientAddresses': clientAddresses,
+      'dns': dns,
+      'allowedIps': allowedIps,
+      'persistentKeepalive': persistentKeepalive,
+      if (mtu != null) 'mtu': mtu,
+      'allowHosts': allowHosts,
+      'allowPorts': allowPorts,
+      'allowPrivateTargets': allowPrivateTargets,
+    });
+  }
+
+  /// wg-quick text, for tooling (a desktop test client). The app itself
+  /// uses [toEngineJson].
   ///
   /// The result contains [clientPrivateKey]: never log it, never persist it.
   String toWgQuick({
     required String clientPrivateKey,
-    List<String> includedApplications = const [zAndroidPackage],
   }) {
     if (!isWgKey(clientPrivateKey)) {
       throw WgConfigError('clientPrivateKey', 'expected a base64 32-byte key');
@@ -236,9 +276,6 @@ class WgConfig {
       ..writeln('Address = ${clientAddresses.join(', ')}');
     if (dns.isNotEmpty) b.writeln('DNS = ${dns.join(', ')}');
     if (mtu != null) b.writeln('MTU = $mtu');
-    if (includedApplications.isNotEmpty) {
-      b.writeln('IncludedApplications = ${includedApplications.join(', ')}');
-    }
     b
       ..writeln()
       ..writeln('[Peer]')
