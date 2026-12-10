@@ -15,6 +15,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private val deeplink = Deeplink()
+    private var wgTunnel: WgTunnel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -31,6 +32,13 @@ class MainActivity : FlutterFragmentActivity() {
         val share = ShareText(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ShareText.CHANNEL)
             .setMethodCallHandler { call, result -> share.handle(call, result) }
+
+        // WireGuard exit prototype (see WgTunnel.kt). The Dart side keeps it
+        // off in release builds and unless enabled in developer settings.
+        val wg = WgTunnel(this)
+        wgTunnel = wg
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WgTunnel.CHANNEL)
+            .setMethodCallHandler { call, result -> wg.handle(call, result) }
 
         deeplink.remember(intent)
         deeplink.attach(
@@ -66,7 +74,16 @@ class MainActivity : FlutterFragmentActivity() {
         deeplink.push(intent)
     }
 
+    @Deprecated("VpnService.prepare() hands back an Intent for startActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (wgTunnel?.onActivityResult(requestCode, resultCode) == true) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        wgTunnel?.close()
+        wgTunnel = null
         deeplink.detach()
         super.cleanUpFlutterEngine(flutterEngine)
     }

@@ -76,6 +76,18 @@
                       android:path="/i"/>
             </intent-filter>
         </activity>
+        <!-- WireGuard exit prototype (WgTunnel.kt). The library declares
+             this service too; it is restated here so the BIND_VPN_SERVICE
+             guard is visible in Z's own manifest. Only the system may bind
+             it, and it is not exported. -->
+        <service
+            android:name="com.wireguard.android.backend.GoBackend$VpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService"/>
+            </intent-filter>
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

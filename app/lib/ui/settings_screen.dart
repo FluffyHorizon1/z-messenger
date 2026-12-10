@@ -28,6 +28,8 @@ import '../core/transport.dart';
 import '../core/vault.dart';
 import 'backup_screen.dart';
 import 'crypto_bench_screen.dart';
+import 'wg_dev_tile.dart';
+import '../core/wireguard/wg_exit.dart';
 import 'handle_screen.dart';
 import 'intro_link_screen.dart';
 import 'link_device_screen.dart';
@@ -770,6 +772,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
+          if (svc.devMode && WgExit.current != null)
+            WgDevTile(exit: WgExit.current!),
           _SectionHeader(l.stDangerZone),
           ListTile(
             leading: Icon(Icons.delete_forever, color: context.z.danger),

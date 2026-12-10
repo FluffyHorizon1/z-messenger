@@ -105,4 +105,7 @@ dependencies {
     // BioKey.kt (7.8b): BiometricPrompt with a CryptoObject for the
     // hardware-bound pass key. Same version local_auth_android ships.
     implementation("androidx.biometric:biometric:1.1.0")
+    // WireGuard exit prototype (WgTunnel.kt): the official userspace
+    // backend, Apache-2.0. Its native libraries are 16 KB-page aligned.
+    implementation("com.wireguard.android:tunnel:1.0.20260102")
 }
