@@ -78,6 +78,9 @@ MIGRATED = {
     # a link someone published opens on. Localised from the start.
     "intro_link_screen.dart",
     "open_link_screen.dart",
+    # Developer settings › the WireGuard exit prototype (debug builds only).
+    # Never shown in a release build; localised anyway, like every screen.
+    "wg_dev_tile.dart",
 }
 
 # Literals that look user-visible and are not.
@@ -99,6 +102,14 @@ ALLOWED = {
 # all fifteen screens, which is too much reach for a word as ordinary as
 # "Unknown": it would stop being flagged in the one place it IS a label.
 ALLOWED_IN = {
+    "wg_dev_tile.dart": {
+        # The shape of the exit configuration, shown as a hint in the
+        # developer field. JSON is JSON in every locale.
+        '{"endpoint":"192.168.1.10:51820", ...}',
+        # A config field's name and the parser's reason, joined. Both come
+        # from WgConfig, are developer-facing, and appear only in debug builds.
+        "${e.field}: ${e.message}",
+    },
     "settings_screen.dart": {
         # The shape of a relay URL, shown as a hint in the developer field.
         # A URL is a URL in every locale.

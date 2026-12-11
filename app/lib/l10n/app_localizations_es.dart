@@ -3681,4 +3681,26 @@ class AppLocalizationsEs extends AppLocalizations {
   String chatFileReceiving(int got, int total) {
     return 'Recibiendo $got de $total…';
   }
+
+  @override
+  String get wgTileTitle => 'Túnel de salida (prototipo)';
+
+  @override
+  String get wgConfigTitle => 'Configuración del túnel de salida';
+
+  @override
+  String get wgConfigSubtitle =>
+      'Pega el JSON de la salida; copia la clave pública WG de este dispositivo';
+
+  @override
+  String get wgPublicKeyLabel => 'Clave pública WG de este dispositivo:';
+
+  @override
+  String get wgCopyPublicKey => 'Copiar clave pública';
+
+  @override
+  String get wgClear => 'Borrar';
+
+  @override
+  String get wgSave => 'Guardar';
 }

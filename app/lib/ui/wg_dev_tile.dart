@@ -1,11 +1,13 @@
 // Developer settings: the WireGuard exit prototype (debug builds only).
-// English-only on purpose: this tile never ships in a release build.
+// Never shown in a release build; its words still come from the ARB, like
+// every other screen's.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/wireguard/wg_config.dart';
 import '../core/wireguard/wg_exit.dart';
+import '../l10n/app_localizations.dart';
 
 class WgDevTile extends StatelessWidget {
   const WgDevTile({super.key, required this.exit});
@@ -13,6 +15,7 @@ class WgDevTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     return ListenableBuilder(
       listenable: exit,
       builder: (context, _) => Column(
@@ -20,7 +23,7 @@ class WgDevTile extends StatelessWidget {
         children: [
           SwitchListTile(
             secondary: const Icon(Icons.vpn_lock_outlined),
-            title: const Text('Exit tunnel (prototype)'),
+            title: Text(l.wgTileTitle),
             subtitle: Text(
               exit.status.summary,
               style: const TextStyle(fontSize: 12),
@@ -30,10 +33,10 @@ class WgDevTile extends StatelessWidget {
           ),
           ListTile(
             leading: const Icon(Icons.settings_ethernet),
-            title: const Text('Exit tunnel config'),
-            subtitle: const Text(
-              'Paste the exit JSON; copy this device\'s WG public key',
-              style: TextStyle(fontSize: 12),
+            title: Text(l.wgConfigTitle),
+            subtitle: Text(
+              l.wgConfigSubtitle,
+              style: const TextStyle(fontSize: 12),
             ),
             onTap: () => _edit(context),
           ),
@@ -45,22 +48,23 @@ class WgDevTile extends StatelessWidget {
   Future<void> _edit(BuildContext context) async {
     final pub = (await exit.keys.loadOrCreate()).publicKeyBase64;
     if (!context.mounted) return;
+    final l = AppLocalizations.of(context);
     final ctrl = TextEditingController();
     String? error;
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
-          title: const Text('Exit tunnel config'),
+          title: Text(l.wgConfigTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('This device\'s WG public key:'),
+              Text(l.wgPublicKeyLabel),
               SelectableText(pub, style: const TextStyle(fontSize: 12)),
               TextButton(
                 onPressed: () => Clipboard.setData(ClipboardData(text: pub)),
-                child: const Text('Copy public key'),
+                child: Text(l.wgCopyPublicKey),
               ),
               TextField(
                 controller: ctrl,
@@ -78,7 +82,7 @@ class WgDevTile extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, ''),
-              child: const Text('Clear'),
+              child: Text(l.wgClear),
             ),
             FilledButton(
               onPressed: () {
@@ -89,7 +93,7 @@ class WgDevTile extends StatelessWidget {
                   setState(() => error = '${e.field}: ${e.message}');
                 }
               },
-              child: const Text('Save'),
+              child: Text(l.wgSave),
             ),
           ],
         ),
