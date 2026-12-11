@@ -44,6 +44,10 @@ UNCITED_OK = {
         "one Play assesses separately; not a claim about secrecy",
     "app/test/edge_to_edge_test.dart":
         "system-bar insets on Android 15+; a layout property, not a secret-carrying path",
+    "app/test/backup_exclusion_test.dart":
+        "iOS keeps the vault out of iCloud backup; the iOS build is an unsigned "
+        "scaffold that ships nowhere (#16), so there is no public claim to back "
+        "until it does",
     "app/test/paging_test.dart":
         "that a 50,000-message thread opens by loading one page — a performance "
         "property; the sealing of those rows is C11's, not this test's",

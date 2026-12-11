@@ -508,6 +508,48 @@ jobs:
           name: z-macos
           path: app/build/macos/Build/Products/Release/z-macos.zip
 
+  # iOS scaffold (#16). Unsigned and not shipped: this proves the Swift
+  # sources, the plugins' Swift packages (Firebase needs iOS 15) and the
+  # Xcode project still build, long before there is an Apple account to sign
+  # with. Nothing is uploaded and `release` does not need it. Signing,
+  # TestFlight, APNs and GoogleService-Info.plist come with the Apple
+  # Developer account.
+  ios:
+    name: iOS (unsigned)
+    needs: test
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          # Without this every job downloads the SDK afresh, and a failed
+          # download fails the job before a line of code has run. That is
+          # what exit 35 (curl, SSL connect) was.
+          cache: true
+      - working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+      # iOS takes its version from pubspec.yaml, as Android does
+      # (Info.plist reads FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER), so the
+      # two can never carry different numbers. This says so on every build.
+      - name: The app carries pubspec's version
+        working-directory: app
+        run: |
+          set -eu
+          want=$(sed -n 's/^version: *//p' pubspec.yaml)
+          plist=build/ios/iphoneos/Runner.app/Info.plist
+          name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
+          echo "pubspec $want, Info.plist $name+$number"
+          if [ "$name+$number" != "$want" ]; then
+            echo "Info.plist says $name+$number but pubspec.yaml says $want" >&2
+            exit 1
+          fi
+
   # 14.1 established that two builds on the SAME machine in the SAME directory
   # are byte-identical. This job was meant to extend that across machines and
   # paths — and its first real run (2026-09-09) FAILED, which is a finding and

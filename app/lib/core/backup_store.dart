@@ -20,8 +20,8 @@
 //
 // The folder sits beside the vault, and everything in it is already sealed
 // under the recovery code — the archive key never touches this class. On
-// iOS this directory must be excluded from iCloud backup along with the
-// vault itself; see the iOS brief.
+// iOS this directory is excluded from iCloud backup along with the vault
+// itself (`backup_exclusion.dart`).
 
 import 'dart:async';
 import 'dart:io';
@@ -29,6 +29,7 @@ import 'dart:io';
 import 'package:z_protocol/z_protocol.dart';
 
 import 'archive.dart';
+import 'backup_exclusion.dart';
 import 'file_export.dart';
 import 'vault.dart';
 
@@ -98,6 +99,9 @@ class BackupStore {
   static Future<BackupStore> open(Vault vault) async {
     final d = Directory('${vault.root.path}${Platform.pathSeparator}backups');
     if (!await d.exists()) await d.create(recursive: true);
+    // iOS: the vault root is already excluded; marking the folder itself
+    // keeps it out of backup even if that flag was lost.
+    await BackupExclusion.exclude(d);
     return BackupStore._(vault, d);
   }
 
