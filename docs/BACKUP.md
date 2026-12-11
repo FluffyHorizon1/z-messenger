@@ -601,9 +601,13 @@ the unified restore path (9.4), and the optional schedule (9.5).
 
 Still open, and deliberately so:
 
-* **iOS.** The backup folder and the vault must both be excluded from iCloud
-  backup, and `flutter_secure_storage` must not let the device secret sync to
-  iCloud Keychain. Tracked with the rest of the iOS work.
+* **iOS.** The vault and the backup folder are excluded from iCloud and
+  device backup (`isExcludedFromBackup`, set by `ios/Runner/AppDelegate.swift`
+  at launch and through `app/lib/core/backup_exclusion.dart` as each is
+  created). Not yet checked on a device. The device secret is stored with
+  `flutter_secure_storage`'s default, which is not synchronizable, so it does
+  not sync to iCloud Keychain; whether to pin it to this device only
+  (`*_this_device`) is still open. Tracked with the rest of the iOS work.
 * **A cloud destination** remains user-supplied storage the client writes
   finished ciphertext into. The relay never stores or proxies a backup; that
   is an anti-goal, not an omission.

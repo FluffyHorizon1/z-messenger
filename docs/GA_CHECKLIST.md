@@ -25,7 +25,7 @@ nobody outside the project.
 | G4 | Encrypted backup and restore | ✅ |
 | G5 | Multi-device | ✅ |
 | G6 | Published threat model | ✅ |
-| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS does not exist** |
+| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS builds unsigned in CI; not signed or shipped** |
 | G8 | Accessibility | ✅ for the checks that exist; see the caveat |
 | G9 | Localization | ✅ English and Spanish; see the caveat |
 
@@ -167,10 +167,12 @@ for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 
 ### G7 — Platform completion ❌
 
-Android, Windows, macOS and Linux build and ship. **iOS does not exist** —
-there is no `app/ios/` directory. It is separate work with its own file
-ownership (`app/ios/**`, `app/macos/**`, push and app‑lock native code),
-and 1.0 "on iOS" is blocked on it.
+Android, Windows, macOS and Linux build and ship. **iOS builds but does not
+ship.** `app/ios/` exists (bundle `com.zmessenger.www`, iOS 15 or later), and
+the `iOS (unsigned)` job in `build.yml` builds it on every run without a
+signature, so nothing installs on a phone. Signing, TestFlight, push (APNs and
+`GoogleService-Info.plist`) and the platform gaps listed in #16 wait on the
+Apple Developer account, and 1.0 "on iOS" is blocked on them.
 
 Android ships on Google Play (`com.zmessenger.www`), but Play lags: it served
 3.9.1 on 2026-10-03, ten tagged releases behind `main`, and promoting a

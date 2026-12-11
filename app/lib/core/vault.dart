@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:z_protocol/z_protocol.dart' as zp;
 
+import 'backup_exclusion.dart';
+
 /// The encrypted local vault.
 ///
 /// - A random 256-bit master key lives in the OS keystore (Android Keystore,
@@ -448,6 +450,8 @@ class Vault {
     final root = rootOverride ?? await defaultRoot();
     final filesDir = Directory(p.join(root.path, 'files'));
     await filesDir.create(recursive: true);
+    // iOS: keep the vault (and backups/ inside it) out of iCloud backup.
+    await BackupExclusion.exclude(root);
 
     final (deviceSecret, fallback) = await _loadOrCreateDeviceSecret(root);
     final cfg = _configFile(root);
