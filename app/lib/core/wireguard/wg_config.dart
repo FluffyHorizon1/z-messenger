@@ -12,7 +12,6 @@
 
 import 'dart:convert';
 
-
 class WgConfigError implements Exception {
   WgConfigError(this.field, this.message);
   final String field;
@@ -203,7 +202,8 @@ class WgConfig {
     if (ka is! int) throw WgConfigError('persistentKeepalive', 'expected int');
     if (mtu != null && mtu is! int) throw WgConfigError('mtu', 'expected int');
     final lan = j['allowPrivateTargets'] ?? false;
-    if (lan is! bool) throw WgConfigError('allowPrivateTargets', 'expected bool');
+    if (lan is! bool)
+      throw WgConfigError('allowPrivateTargets', 'expected bool');
     final via = j['relayVia'];
     if (via != null && via is! String) {
       throw WgConfigError('relayVia', 'expected ip:port');

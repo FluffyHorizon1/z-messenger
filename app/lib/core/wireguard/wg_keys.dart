@@ -35,7 +35,8 @@ class WgKeyPair {
   final String publicKeyBase64;
 
   @override
-  String toString() => 'WgKeyPair(public: $publicKeyBase64, private: <redacted>)';
+  String toString() =>
+      'WgKeyPair(public: $publicKeyBase64, private: <redacted>)';
 }
 
 class WgKeyManager {

@@ -40,7 +40,8 @@ class _Lib {
   _Lib(String path) : lib = DynamicLibrary.open(path) {
     start = lib.lookupFunction<_StartN, _StartN>('wg_start');
     free = lib.lookupFunction<_FreeN, _FreeD>('wg_free');
-    handshake = lib.lookupFunction<_HandshakeN, _HandshakeD>('wg_last_handshake');
+    handshake =
+        lib.lookupFunction<_HandshakeN, _HandshakeD>('wg_last_handshake');
     stop = lib.lookupFunction<_StopN, _StopD>('wg_stop');
   }
   final DynamicLibrary lib;

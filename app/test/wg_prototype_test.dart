@@ -118,10 +118,18 @@ void main() {
       'short key': {'serverPublicKey': 'AAAA'},
       'not base64': {'serverPublicKey': '!' * 43 + '='},
       'no address': {'clientAddresses': <String>[]},
-      'address not cidr': {'clientAddresses': ['10.66.0.2']},
-      'v4 prefix 33': {'clientAddresses': ['10.66.0.2/33']},
-      'octet 256': {'allowedIps': ['256.0.0.0/8']},
-      'dns name': {'dns': ['dns.example']},
+      'address not cidr': {
+        'clientAddresses': ['10.66.0.2']
+      },
+      'v4 prefix 33': {
+        'clientAddresses': ['10.66.0.2/33']
+      },
+      'octet 256': {
+        'allowedIps': ['256.0.0.0/8']
+      },
+      'dns name': {
+        'dns': ['dns.example']
+      },
       'negative keepalive': {'persistentKeepalive': -1},
       'string keepalive': {'persistentKeepalive': '25'},
       'mtu too small': {'mtu': 1000},
@@ -222,7 +230,8 @@ void main() {
       expect(WgConfig.fromJson(c.toJson()).relayVia, '10.77.0.1:443');
       for (final bad in ['10.77.0.1', 'fwd.example:443', '127.0.0.1:443', 5]) {
         expect(() => WgConfig.fromJson(_json(over: {'relayVia': bad})),
-            throwsA(isA<WgConfigError>()), reason: '$bad');
+            throwsA(isA<WgConfigError>()),
+            reason: '$bad');
       }
     });
 
@@ -239,7 +248,8 @@ void main() {
   group('flag', () {
     test('release forces it off whatever else says on', () {
       expect(
-        wgPrototypeEnabled(isRelease: true, compileFlag: true, devSetting: true),
+        wgPrototypeEnabled(
+            isRelease: true, compileFlag: true, devSetting: true),
         isFalse,
       );
     });
@@ -250,11 +260,13 @@ void main() {
         isFalse,
       );
       expect(
-        wgPrototypeEnabled(isRelease: false, compileFlag: true, devSetting: false),
+        wgPrototypeEnabled(
+            isRelease: false, compileFlag: true, devSetting: false),
         isTrue,
       );
       expect(
-        wgPrototypeEnabled(isRelease: false, compileFlag: false, devSetting: true),
+        wgPrototypeEnabled(
+            isRelease: false, compileFlag: false, devSetting: true),
         isTrue,
       );
     });
@@ -292,9 +304,8 @@ void main() {
 
     test('independent of the Z identity', () async {
       final id = await ZIdentity.generate();
-      final idBytes = [id.edSeed, id.xSeed, id.edPub, id.xPub]
-          .map(base64.encode)
-          .toSet();
+      final idBytes =
+          [id.edSeed, id.xSeed, id.edPub, id.xPub].map(base64.encode).toSet();
       final idJson = jsonEncode(id.toJson());
       final seen = <String>{};
       for (var i = 0; i < 4; i++) {

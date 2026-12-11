@@ -94,20 +94,20 @@ Future<void> main(List<String> args) async {
       'tunnel up with a handshake (${s.summary})');
   final session = controller.session!;
 
-  final echo = await wsEcho(
-      viaProxy(ctx, session.proxyDirective), 'wss://$relay/');
+  final echo =
+      await wsEcho(viaProxy(ctx, session.proxyDirective), 'wss://$relay/');
   check(echo == 'hello relay',
       'TLS WebSocket to $relay through the in-app tunnel echoes');
 
   final direct = await wsEcho(HttpClient(context: ctx), 'wss://$relay/');
   check(direct == null, '$relay is unreachable without the tunnel');
 
-  final other = await wsEcho(
-      viaProxy(ctx, session.proxyDirective), 'wss://other.test/');
+  final other =
+      await wsEcho(viaProxy(ctx, session.proxyDirective), 'wss://other.test/');
   check(other == null, 'non-relay destination (other.test) refused');
 
-  final otherPort = await wsEcho(
-      viaProxy(ctx, session.proxyDirective), 'wss://$relay:8443/');
+  final otherPort =
+      await wsEcho(viaProxy(ctx, session.proxyDirective), 'wss://$relay:8443/');
   check(otherPort == null, 'relay host on another port refused');
 
   final badToken = await wsEcho(
@@ -115,9 +115,8 @@ Future<void> main(List<String> args) async {
       'wss://$relay/');
   check(badToken == null, 'wrong proxy token refused');
 
-  final wrongName = await wsEcho(
-      viaProxy(ctx, session.proxyDirective), 'wss://$relay/'.replaceFirst(
-          relay, relay.toUpperCase()));
+  final wrongName = await wsEcho(viaProxy(ctx, session.proxyDirective),
+      'wss://$relay/'.replaceFirst(relay, relay.toUpperCase()));
   check(wrongName == 'hello relay',
       'host match is case-insensitive (same certificate name)');
 
