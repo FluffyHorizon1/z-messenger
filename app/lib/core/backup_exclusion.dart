@@ -40,8 +40,8 @@ class BackupExclusion {
       return ok ?? false;
     } on MissingPluginException {
       return false;
-    } on PlatformException catch (e) {
-      debugPrint('backup exclusion failed for ${dir.path}: ${e.message}');
+    } on PlatformException {
+      // Not logged: a path in the system log is a fact about this install.
       return false;
     }
   }
