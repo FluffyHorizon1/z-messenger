@@ -630,7 +630,7 @@ jobs:
       # Caching those would make a hit disagree with a miss, and could make
       # slot c agree with slot a.
       - name: Cache Gradle modules
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-modules-${{ hashFiles(format('{0}/app/android/gradle/wrapper/gradle-wrapper.properties', matrix.dir), format('{0}/app/android/build.gradle.kts', matrix.dir), format('{0}/app/android/settings.gradle.kts', matrix.dir), format('{0}/app/android/app/build.gradle.kts', matrix.dir), format('{0}/app/android/gradle.properties', matrix.dir), format('{0}/app/pubspec.lock', matrix.dir)) }}
