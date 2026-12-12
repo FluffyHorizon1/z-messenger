@@ -5671,6 +5671,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Receiving {got} of {total}…'**
   String chatFileReceiving(int got, int total);
+
+  /// Developer settings, debug builds only: the switch for the in-app WireGuard exit prototype. Never shown in a release build.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit tunnel (prototype)'**
+  String get wgTileTitle;
+
+  /// Developer settings, debug builds only: the row, and the dialog title, for pasting the WireGuard exit's configuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit tunnel config'**
+  String get wgConfigTitle;
+
+  /// Developer settings, debug builds only: under the exit tunnel config row. WG is WireGuard; JSON is the configuration format.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the exit JSON; copy this device\'s WG public key'**
+  String get wgConfigSubtitle;
+
+  /// Developer settings, debug builds only: above this device's WireGuard public key in the exit config dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s WG public key:'**
+  String get wgPublicKeyLabel;
+
+  /// Developer settings, debug builds only: button that copies this device's WireGuard public key.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy public key'**
+  String get wgCopyPublicKey;
+
+  /// Developer settings, debug builds only: button that removes the saved exit configuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get wgClear;
+
+  /// Developer settings, debug builds only: button that saves the pasted exit configuration after it parses.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get wgSave;
 }
 
 class _AppLocalizationsDelegate

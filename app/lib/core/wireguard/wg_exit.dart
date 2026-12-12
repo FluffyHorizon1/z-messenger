@@ -1,0 +1,165 @@
+// App wiring for the in-app WireGuard exit: the FFI engine, the vault-backed
+// key store and dev settings, routing the relay WebSocket through the
+// engine's loopback proxy, and a ChangeNotifier for the developer tile.
+//
+// Off in release builds (wg_flag.dart). When on, the tunnel is tried in the
+// background after the transport has started. Z keeps dialling the relay
+// directly until (and unless) the tunnel is up, so messaging never waits.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:z_protocol/z_protocol.dart' show RelayClient;
+
+import '../models.dart' show LinkStatus;
+import '../transport.dart';
+import '../vault.dart';
+import 'wg_ffi.dart';
+import 'wg_flag.dart';
+import 'wg_keys.dart';
+import 'wg_tunnel.dart';
+
+/// Developer-settings keys. Both sealed (not on `Vault.plainKeys`).
+const String wgDevEnabledKey = 'wg_dev_enabled';
+const String wgDevConfigKey = 'wg_dev_config_json';
+
+class WgVaultStore implements WgSecretStore {
+  WgVaultStore(this._vault);
+  final Vault _vault;
+  @override
+  Future<String?> read(String key) => _vault.kvGet(key);
+  @override
+  Future<void> write(String key, String value) => _vault.kvPut(key, value);
+  @override
+  Future<void> delete(String key) => _vault.kvDelete(key);
+}
+
+/// An HttpClient that sends [host]'s connections through the session's
+/// loopback proxy. TLS to the relay, and its certificate check, are the
+/// HttpClient's usual ones.
+HttpClient tunnelHttpClient(WgSession s, String host) => HttpClient()
+  ..connectionTimeout = const Duration(seconds: 15)
+  ..findProxy = (uri) => uri.host == host ? s.proxyDirective : 'DIRECT';
+
+class WgExit extends ChangeNotifier {
+  WgExit._(this._vault, this._transport, WgEngine engine) {
+    controller = WgController(
+      engine: engine,
+      loadConfigJson: () => _vault.kvGet(wgDevConfigKey),
+      keys: keys,
+      enabled: () => wgPrototypeEnabled(devSetting: _devEnabled),
+      relayTarget: () => relayTargetFor(_transport.serverUrl),
+      onRouteChanged: (_) => unawaited(_reroute()),
+    );
+    _sub = controller.changes.listen((_) => notifyListeners());
+    _transport.addListener(_onTransport);
+  }
+
+  /// The running instance, for the developer settings tile. Null in release
+  /// builds and before the vault is open.
+  static WgExit? current;
+
+  final Vault _vault;
+  final Transport _transport;
+  late final WgController controller;
+  late final WgKeyManager keys = WgKeyManager(WgVaultStore(_vault));
+  StreamSubscription<WgStatus>? _sub;
+  Timer? _health;
+  bool _devEnabled = false;
+  HttpClient? _client;
+  LinkStatus? _lastLink;
+  bool _attemptViaExit = false;
+
+  bool get devEnabled => _devEnabled;
+  WgStatus get status => controller.status;
+
+  /// Starts the prototype in the background. Returns null (and does
+  /// nothing) in release builds.
+  static Future<WgExit?> start(Vault vault, Transport transport) async {
+    if (kWgIsRelease) return null;
+    current?.dispose();
+    final exit = WgExit._(vault, transport, FfiWgEngine());
+    exit._devEnabled = await vault.kvGet(wgDevEnabledKey) == '1';
+    current = exit;
+    unawaited(exit.controller.start());
+    exit._health = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => unawaited(exit.controller.checkHealth()),
+    );
+    return exit;
+  }
+
+  Future<void> setDevEnabled(bool on) async {
+    _devEnabled = on;
+    await _vault.kvPut(wgDevEnabledKey, on ? '1' : '0');
+    notifyListeners();
+    if (on) {
+      await controller.start();
+    } else {
+      await controller.stop();
+    }
+  }
+
+  /// Stores (or clears, with null) the provisioning JSON and retries.
+  Future<void> setConfigJson(String? json) async {
+    if (json == null || json.trim().isEmpty) {
+      await _vault.kvDelete(wgDevConfigKey);
+    } else {
+      await _vault.kvPut(wgDevConfigKey, json.trim());
+    }
+    await controller.start();
+  }
+
+  /// Points relay WebSockets at the tunnel (or back to direct), then
+  /// re-dials, since open sockets keep the route they were opened on.
+  Future<void> _reroute() async {
+    final s = controller.session;
+    final host = controller.sessionHost;
+    _client?.close(force: true);
+    _client = null;
+    if (s != null && host != null) {
+      final c = tunnelHttpClient(s, host);
+      _client = c;
+      RelayClient.httpClientFactory = () => c;
+    } else {
+      RelayClient.httpClientFactory = null;
+    }
+    await _transport.setServer(_transport.serverUrl);
+  }
+
+  /// Feeds relay connection results made through the tunnel to the
+  /// controller (repeated failures: go direct), and restarts the tunnel
+  /// when the relay address changes.
+  void _onTransport() {
+    final now = _transport.status;
+    if (now == _lastLink) return;
+    final was = _lastLink;
+    _lastLink = now;
+    if (now == LinkStatus.connecting) {
+      _attemptViaExit = controller.status.viaExit;
+      final host = relayTargetFor(_transport.serverUrl)?.host;
+      if (_attemptViaExit && host != controller.sessionHost) {
+        unawaited(controller.start());
+      }
+      return;
+    }
+    if (was == LinkStatus.connecting && _attemptViaExit) {
+      unawaited(
+        controller.reportRelayAttempt(ok: now == LinkStatus.connected),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _health?.cancel();
+    _sub?.cancel();
+    _transport.removeListener(_onTransport);
+    RelayClient.httpClientFactory = null;
+    _client?.close(force: true);
+    unawaited(controller.dispose());
+    if (identical(current, this)) current = null;
+    super.dispose();
+  }
+}

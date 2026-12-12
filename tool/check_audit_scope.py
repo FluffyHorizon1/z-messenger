@@ -36,6 +36,14 @@ BRIEF = ROOT / "docs" / "AUDIT_SCOPE.md"
 # Test files that deliberately back no public claim. Each needs a reason: an
 # exemption without one is how this check gets hollowed out.
 UNCITED_OK = {
+    "app/test/wg_prototype_test.dart":
+        "the optional in-app WireGuard exit, which is forced off in release "
+        "builds (wg_flag.dart); the brief makes no claim about it, so there "
+        "is nothing for this test to back until the feature ships",
+    "protocol/test/relay_http_client_hook_test.dart":
+        "that RelayClient's optional httpClientFactory hook is used when set "
+        "and the default client otherwise; a plumbing seam for the WireGuard "
+        "exit, not a security claim",
     "app/test/screenshots_test.dart":
         "renders theme screenshots for the README; asserts no security property",
     "app/test/a11y_test.dart":

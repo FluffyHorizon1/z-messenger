@@ -3585,5 +3585,19 @@
   "chatPickReadFailed": "The file you chose could not be read, so nothing was sent. Try again.",
   "@chatPickReadFailed": {"description": "Shown in a chat when a file was chosen in the file browser but the copy it handed over could not be read. Nothing was sent; no detail of the failure is shown, and the person can try again."},
   "chatFileReceiving": "Receiving {got} of {total}…",
-  "@chatFileReceiving": {"description": "Under the name of a file in a chat while it is still arriving: how many of its parts have come so far, and how many it has. {got} and {total} are those two numbers. Replaced by the file's size once every part has come.", "placeholders": {"got": {"type": "int"}, "total": {"type": "int"}}}
+  "@chatFileReceiving": {"description": "Under the name of a file in a chat while it is still arriving: how many of its parts have come so far, and how many it has. {got} and {total} are those two numbers. Replaced by the file's size once every part has come.", "placeholders": {"got": {"type": "int"}, "total": {"type": "int"}}},
+  "wgTileTitle": "Exit tunnel (prototype)",
+  "@wgTileTitle": {"description": "Developer settings, debug builds only: the switch for the in-app WireGuard exit prototype. Never shown in a release build."},
+  "wgConfigTitle": "Exit tunnel config",
+  "@wgConfigTitle": {"description": "Developer settings, debug builds only: the row, and the dialog title, for pasting the WireGuard exit's configuration."},
+  "wgConfigSubtitle": "Paste the exit JSON; copy this device's WG public key",
+  "@wgConfigSubtitle": {"description": "Developer settings, debug builds only: under the exit tunnel config row. WG is WireGuard; JSON is the configuration format."},
+  "wgPublicKeyLabel": "This device's WG public key:",
+  "@wgPublicKeyLabel": {"description": "Developer settings, debug builds only: above this device's WireGuard public key in the exit config dialog."},
+  "wgCopyPublicKey": "Copy public key",
+  "@wgCopyPublicKey": {"description": "Developer settings, debug builds only: button that copies this device's WireGuard public key."},
+  "wgClear": "Clear",
+  "@wgClear": {"description": "Developer settings, debug builds only: button that removes the saved exit configuration."},
+  "wgSave": "Save",
+  "@wgSave": {"description": "Developer settings, debug builds only: button that saves the pasted exit configuration after it parses."}
 }

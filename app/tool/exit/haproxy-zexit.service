@@ -1,0 +1,21 @@
+# /etc/systemd/system/haproxy-zexit.service — Z's TLS-SNI forwarder only.
+[Unit]
+Description=Z exit TLS-SNI forwarder (wg-z)
+After=wg-quick@wg-z.service zexit-nft.service
+Requires=wg-quick@wg-z.service zexit-nft.service
+
+[Service]
+Type=notify
+ExecStartPre=/usr/sbin/haproxy -c -q -f /etc/zexit/haproxy-zexit.cfg
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/zexit/haproxy-zexit.cfg -p /run/haproxy-zexit.pid
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

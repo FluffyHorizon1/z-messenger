@@ -3646,4 +3646,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String chatFileReceiving(int got, int total) {
     return 'Receiving $got of $total…';
   }
+
+  @override
+  String get wgTileTitle => 'Exit tunnel (prototype)';
+
+  @override
+  String get wgConfigTitle => 'Exit tunnel config';
+
+  @override
+  String get wgConfigSubtitle =>
+      'Paste the exit JSON; copy this device\'s WG public key';
+
+  @override
+  String get wgPublicKeyLabel => 'This device\'s WG public key:';
+
+  @override
+  String get wgCopyPublicKey => 'Copy public key';
+
+  @override
+  String get wgClear => 'Clear';
+
+  @override
+  String get wgSave => 'Save';
 }

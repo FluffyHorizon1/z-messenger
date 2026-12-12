@@ -1,0 +1,224 @@
+# WireGuard exit tunnel: prototype (in-app, userspace)
+
+Status: **prototype, debug builds only.** It is off in every release build
+(`kReleaseMode`, read as `dart.vm.product`, forces it off). Not for
+distribution. Exit-side design: [wireguard-exit.md](wireguard-exit.md).
+
+## What it does
+
+When enabled, Z dials its relay through a single-hop WireGuard tunnel to a
+configurable exit. The tunnel runs **inside the app process**: userspace
+WireGuard (wireguard-go on gVisor netstack) in a small native library,
+`app/native/wgnet`, loaded with `dart:ffi`.
+
+- **No VpnService, no consent dialog, nothing system-wide.** Other apps are
+  unaffected, and so is the user's own VPN. There is no Play VPN
+  declaration.
+- **Android and desktop** (Linux, Windows, macOS) share the same engine.
+  iOS isn't done yet (see "Gaps").
+- **Relay only.** The engine exposes an HTTP CONNECT proxy on
+  `127.0.0.1:<random port>` that needs this session's random 32-byte token,
+  so other local apps can't use it. It only connects to the relay host and
+  port. Other hosts, other ports, IP literals, and loopback or link-local
+  targets are refused. Private targets are refused too unless
+  `allowPrivateTargets` is set for LAN tests. The exit firewall enforces the
+  same limit independently.
+- **TLS unchanged.** The relay WebSocket is opened with an `HttpClient` whose
+  `findProxy` points at the engine (`RelayClient.httpClientFactory`). TLS
+  runs end to end from the app to the relay host inside the CONNECT, and the
+  certificate is checked against the real host name as before. Relay auth
+  (the device-key signature bound to the relay authority) is untouched.
+- **Automatic, never blocking.** With the flag on and a config present, the
+  tunnel is tried at every unlock in the background, and the relay link does
+  not wait for it. Any of these failures leaves Z dialling the relay
+  directly, as today, with the reason in developer settings:
+  - the engine library is missing (`engineUnavailable`);
+  - a start error (`startFailed`) or a start timeout of 10 s (`timeout`);
+  - no handshake within 8 s (`noHandshake`);
+  - three failed relay dials in a row through the proxy (`proxyError`);
+  - a handshake older than 3 minutes, checked every 60 s (`stale`).
+
+  On each route change the transport re-dials the relay.
+- **Keys independent of identity.** The WG keypair is a fresh random X25519
+  key made on the device. It is never derived from the Z identity, never
+  sent to the relay, and never logged. It is stored sealed in the vault
+  (`wg_client_private_key_v1`). The native buffer holding the engine config
+  is zeroed after use. The exit learns the WG public key and the device's
+  IP. The relay learns neither, so it stays account-free.
+
+### Flag
+
+| Build | Result |
+|---|---|
+| release | off, always |
+| debug/profile, `--dart-define=Z_WG_PROTOTYPE=true` | on |
+| debug/profile, developer settings → "Exit tunnel (prototype)" | on |
+| debug/profile otherwise | off |
+
+### Provisioning stub
+
+Developer settings → "Exit tunnel config" shows the device's WG public key and
+takes a JSON config, which is stored sealed:
+
+```json
+{
+  "endpoint": "exit.example:51821",
+  "serverPublicKey": "<exit public key, base64>",
+  "clientAddresses": ["10.77.0.2/32"],
+  "dns": [],
+  "allowedIps": ["0.0.0.0/0"],
+  "persistentKeepalive": 25,
+  "relayVia": "10.77.0.1:443"
+}
+```
+
+- `relayVia` points at the exit's hostname-pinned forwarder (mode A in
+  wireguard-exit.md). With it, no in-tunnel DNS is needed. Without it, the
+  relay host is resolved through `dns`, which must then be non-empty.
+- Unknown fields are rejected, including `privateKey`.
+- No server is built in.
+- Only `wss://` relays are tunnelled. A `ws://` dev relay goes direct.
+
+### Code
+
+| Path | What |
+|---|---|
+| `app/native/wgnet/engine.go` | engine: WG device, loopback CONNECT proxy, allowlist |
+| `app/native/wgnet/capi/main.go` | C API: `wg_start`, `wg_last_handshake`, `wg_stop`, `wg_free` |
+| `app/native/wgnet/internal/devexit`, `cmd/devexit` | userspace test exit (DNS, TLS WebSocket echo) |
+| `app/native/wgnet/build_host.sh`, `build_android.sh` | builds the library |
+| `app/lib/core/wireguard/wg_config.dart` | strict config parsing, engine JSON |
+| `app/lib/core/wireguard/wg_flag.dart` | the gate |
+| `app/lib/core/wireguard/wg_keys.dart` | device WG keypair |
+| `app/lib/core/wireguard/wg_tunnel.dart` | state machine and fallback, engine interface |
+| `app/lib/core/wireguard/wg_ffi.dart` | `dart:ffi` engine |
+| `app/lib/core/wireguard/wg_exit.dart` | app wiring, relay routing |
+| `protocol/lib/src/relay_client.dart` | `RelayClient.httpClientFactory` hook |
+| `app/lib/ui/wg_dev_tile.dart` | developer settings tile |
+| `app/tool/wg_dev_peer.dart` | generates a test exit config and client JSON |
+| `app/tool/wg_e2e.dart` | desktop end-to-end check |
+| `app/tool/exit/` | production exit templates (wireguard-exit.md) |
+
+## Building the engine
+
+You need Go 1.24+ and a C toolchain (cgo).
+
+- **Linux/macOS/Windows host:** `app/native/wgnet/build_host.sh <out>`
+  writes `libwgnet.so`, `libwgnet.dylib` or `wgnet.dll`.
+  - Linux: copy it to `build/linux/x64/<mode>/bundle/lib/`, which is on the
+    runner's RPATH.
+  - Windows: put it next to `z.exe`.
+  - macOS: put it in `Z.app/Contents/Frameworks/` (it must be signed with
+    the app).
+  - In debug runs, `Z_WGNET_LIB=/path/to/lib` overrides the path.
+  - Not yet automated in the CMake or Xcode projects.
+- **Android:** set `ANDROID_NDK_HOME` (NDK r27+), then run
+  `app/native/wgnet/build_android.sh`. It writes
+  `app/android/app/src/main/jniLibs/{arm64-v8a,x86_64,armeabi-v7a}/libwgnet.so`
+  (git-ignored), and Gradle packages them. The 64-bit libraries are linked
+  for 16 KB pages; check with `tool/check_16k.sh` on the APK.
+  - A missing library means `engineUnavailable` and direct connection. The
+    app still runs.
+
+## Verifying on a desktop (no root, no Docker)
+
+From `app/`:
+
+```sh
+dart run tool/wg_dev_peer.dart --out /tmp/zwg --endpoint 127.0.0.1:51830 --dns 10.66.0.1 --lan
+(cd native/wgnet && ./build_host.sh /tmp/zwg/lib && go build -o /tmp/zwg/devexit ./cmd/devexit)
+/tmp/zwg/devexit -conf /tmp/zwg/server/wg_confs/wg0.conf -ca /tmp/zwg/relay-ca.pem &
+dart run tool/wg_e2e.dart --dir /tmp/zwg --lib /tmp/zwg/lib/libwgnet.so
+kill %1
+```
+
+`wg_e2e.dart` runs the real controller and the FFI engine. It checks:
+
+- the tunnel comes up with a handshake;
+- a TLS WebSocket echo to `relay.test` works through the tunnel, and fails
+  without it;
+- `other.test`, another port and a wrong token are refused;
+- `relayVia` mode works;
+- a dead exit falls back to direct.
+
+Go unit tests: `cd app/native/wgnet && go test ./...`.
+
+## Demo on a real Android device
+
+1. Build the engine for Android (above), then
+   `flutter run --debug --dart-define=Z_WG_PROTOTYPE=true`.
+2. In Z, go to Settings → Developer mode → "Exit tunnel config" → "Copy
+   public key".
+3. On a LAN Linux machine with Docker:
+   ```sh
+   dart run tool/wg_dev_peer.dart --out /tmp/zwg --endpoint <LAN-IP>:51820 --client-pub '<key>'
+   docker run -d --name zwg-exit --cap-add=NET_ADMIN -p 51820:51820/udp \
+     -v /tmp/zwg/server:/config --sysctl net.ipv4.ip_forward=1 \
+     --sysctl net.ipv4.conf.all.src_valid_mark=1 lscr.io/linuxserver/wireguard:latest
+   ```
+   With no `PEERS` set, the image brings up `/config/wg_confs/wg0.conf`. The
+   generated config uses a public resolver (`--dns`), so the exit needs no
+   resolver of its own.
+4. Paste `/tmp/zwg/client.json` into Z, save, and turn the prototype on. The
+   status should read "Exit tunnel: up (handshake seen)". No system dialog
+   or key icon appears; that is expected.
+5. Check that only Z's relay traffic uses it:
+   - `docker exec zwg-exit wg show`: the handshake is recent and the
+     transfer counters rise as you send a message.
+   - A browser on the phone shows your normal IP.
+   - `adb shell dumpsys connectivity | grep -i vpn` shows no VPN.
+   - The relay's connection comes from the exit's IP.
+6. See the fallback:
+   - `docker stop zwg-exit`, then toggle the prototype: `noHandshake` and
+     direct.
+   - Stop the exit while the tunnel is up: within a few dials you get
+     `proxyError`, or `stale` at the next health check, and Z re-dials
+     directly.
+7. Clean up with `docker rm -f zwg-exit`.
+
+## Google Play
+
+- **No VpnService means no VpnService declaration.** The policy and the
+  declaration form apply to apps that use `VpnService`
+  ([policy](https://support.google.com/googleplay/android-developer/answer/12564964),
+  [permissions policy](https://support.google.com/googleplay/android-developer/answer/9888170)).
+  An app that runs WireGuard in-process, for its own connection to its own
+  server, is ordinary app networking.
+- **Data safety**
+  ([guide](https://support.google.com/googleplay/android-developer/answer/10787469)).
+  The exit sees the device IP, and Play counts approximate location inferred
+  from an IP as data to declare. If SCS runs the exit, or a contractor
+  processes on SCS's instructions (a service provider, not sharing), say so
+  in the form. If nothing is retained, the processing is ephemeral: it is
+  declared, but not shown on the listing.
+- Describe the feature honestly in the listing: "routes your connection to
+  Z's relay through a Swiss server". Make no anonymity claims beyond that
+  (see "Metadata" in wireguard-exit.md) and no audit claims.
+
+## Gaps and risks
+
+- **iOS:** not done. The same Go engine can be built as an XCFramework
+  (gomobile or `-buildmode=c-archive`) and loaded through `dart:ffi` with no
+  NetworkExtension. It has not been built or tested.
+- **Desktop packaging:** the library has to be copied into each bundle by
+  hand. It is not yet wired into CMake, Xcode or the Windows runner, and
+  macOS signing and notarisation of the dylib is still needed.
+- **Only the relay WebSockets are tunnelled.** Key-transparency lookups and
+  the update check use their own `HttpClient` and go direct.
+- **The exit's own name is resolved outside the tunnel** (normal device
+  DNS), so the local network can see that the device uses the exit.
+- **No kill switch, by design.** Fallback means the relay can see the real
+  IP when the tunnel fails. It's a privacy improvement, not a guarantee.
+- **Battery:** the engine runs only while the app process runs. In the
+  background, Android Doze and desktop sleep suspend it. The tunnel goes
+  stale and comes back on resume, and push stays the wake-up path. The 25 s
+  keepalive while active hasn't been measured.
+- **Lifecycle:** the tunnel isn't stopped on app lock or wipe, only when
+  developer settings turn it off or the process ends.
+- **Not run here:** `flutter test` (the Dart tests were run with plain
+  `dart test` through a harness), an Android build, and an on-device run.
+  `wg_exit.dart` and the tile use Flutter and were not analysed on this box.
+- **Binary size:** about 9 MB per ABI for the Go engine (stripped). APK size
+  goes up accordingly; per-ABI splits reduce what users download.
+- **Supply chain:** wireguard-go and gVisor are new dependencies, pinned in
+  `go.sum`. Adding them to OSV scanning and Dependabot is a follow-up.

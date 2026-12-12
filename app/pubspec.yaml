@@ -1,7 +1,7 @@
 name: zapp
 description: "Z — zero-trust end-to-end encrypted messenger. Messages live only on your devices."
 publish_to: 'none'
-version: 4.11.1+255
+version: 5.0.0+256
 
 environment:
   sdk: ^3.5.0
@@ -17,6 +17,8 @@ dependencies:
     path: ../protocol
 
   cryptography: ^2.7.0
+  # dart:ffi helpers for the in-app WireGuard engine (core/wireguard/wg_ffi.dart).
+  ffi: ^2.1.0
   provider: ^6.1.2
 
   # Encrypted local vault.
