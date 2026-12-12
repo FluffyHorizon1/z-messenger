@@ -27,7 +27,7 @@ dependencies:
   sqlite3_flutter_libs: ^0.6.0+eol
   path_provider: ^2.1.4
   path: ^1.9.0
-  flutter_secure_storage: ^10.3.4
+  flutter_secure_storage: ^11.2.0
 
   # Contact exchange. mobile_scanner 7.x brings ML Kit 17.3 / CameraX 1.6,
   # whose native libraries are 16 KB-page aligned — a Play requirement for
@@ -36,7 +36,7 @@ dependencies:
   mobile_scanner: ^7.5.0
 
   # Attachments.
-  file_picker: ^10.2.4
+  file_picker: ^13.6.1
   # Richer media (continuous-b): a camera + photo/video gallery picker, so
   # attaching a photo is not a trip through the generic file browser. Camera
   # capture is mobile-only (Android/iOS); on desktop image_picker falls back to
@@ -77,7 +77,7 @@ dependencies:
   # (AndroidManifest / Info.plist), for the "you're behind" check. Reads what
   # the build already carries, so it cannot drift the way a hardcoded string
   # did ("1.0.0 for eighteen releases").
-  package_info_plus: ^9.0.1
+  package_info_plus: ^10.2.2
 
   intl: ^0.20.2
   firebase_core: ^4.13.0
