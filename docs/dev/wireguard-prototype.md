@@ -14,8 +14,8 @@ WireGuard (wireguard-go on gVisor netstack) in a small native library,
 - **No VpnService, no consent dialog, nothing system-wide.** Other apps are
   unaffected, and so is the user's own VPN. There is no Play VPN
   declaration.
-- **Android and desktop** (Linux, Windows, macOS) share the same engine.
-  iOS isn't done yet (see "Gaps").
+- **Android, iOS and desktop** (Linux, Windows, macOS) share the same engine.
+  On iOS it is linked statically (see "iOS" below).
 - **Relay only.** The engine exposes an HTTP CONNECT proxy on
   `127.0.0.1:<random port>` that needs this session's random 32-byte token,
   so other local apps can't use it. It only connects to the relay host and
@@ -195,11 +195,48 @@ Go unit tests: `cd app/native/wgnet && go test ./...`.
   Z's relay through a Swiss server". Make no anonymity claims beyond that
   (see "Metadata" in wireguard-exit.md) and no audit claims.
 
+## iOS
+
+iOS does not let an app `dlopen` a library it ships, so there is no
+`libwgnet.so`/`.dylib` there. Instead:
+
+- `app/native/wgnet/build_ios.sh` (macOS + Xcode + Go) builds the same
+  `./capi` package with `-buildmode=c-archive` for `iphoneos` arm64 and the
+  simulator (arm64 + x86_64), iOS 15+, and packages the archives as
+  `app/ios/Frameworks/wgnet.xcframework`. Like Android's `jniLibs`, it is
+  git-ignored: no binary is committed.
+- The script also writes `app/ios/Flutter/Wgnet.xcconfig` (git-ignored), which
+  `Debug.xcconfig` and `Release.xcconfig` pull in with `#include?`. It
+  force-loads the archive into Runner, keeps `wg_start`, `wg_free`,
+  `wg_last_handshake` and `wg_stop` as linker roots (`-Wl,-u,…`), links the
+  system frameworks the Go runtime needs, and sets `STRIP_STYLE = non-global`
+  so an archive build keeps those symbols too.
+- `wg_ffi.dart` opens `DynamicLibrary.process()` on iOS and looks the
+  symbols up there. A build made without the script has no symbols, `load()`
+  returns false, and the app dials the relay directly, as on other platforms.
+- The `iOS app (unsigned IPA)` CI job runs the script before
+  `flutter build ios --no-codesign` and fails unless `nm -gU` shows all four
+  symbols in `Runner.app/Runner` and no separate engine library or
+  `GoogleService-Info.plist` is in the bundle.
+
+**Why not a `NEPacketTunnelProvider`.** A Packet Tunnel extension is how iOS
+VPN apps route the whole device. Z deliberately does not do that: the engine
+runs inside the app and carries only the app's own relay connection, exactly
+as on Android, where `VpnService` was dropped for the same reason. An
+extension would add a second target, the Network Extension entitlement and its
+provisioning, a system VPN consent prompt, and App Store review as a VPN app
+(Guideline 5.4), all for a capability Z does not want. The in-process engine
+needs none of that and builds with `--no-codesign`.
+
+Release builds keep the prototype off on iOS too (`kWgIsRelease`). Not yet
+done: a run on a real device and a measurement of the engine's memory and
+battery cost in the iOS app lifecycle (the engine stops when iOS suspends the
+app, and the tunnel comes back on resume, as on Android).
+
 ## Gaps and risks
 
-- **iOS:** not done. The same Go engine can be built as an XCFramework
-  (gomobile or `-buildmode=c-archive`) and loaded through `dart:ffi` with no
-  NetworkExtension. It has not been built or tested.
+- **iOS:** built and linked in CI, not yet run on a device (that waits for
+  signing). See "iOS" below.
 - **Desktop packaging:** the library has to be copied into each bundle by
   hand. It is not yet wired into CMake, Xcode or the Windows runner, and
   macOS signing and notarisation of the dylib is still needed.

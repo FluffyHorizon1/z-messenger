@@ -1,1 +1,4 @@
 #include "Generated.xcconfig"
+// Written by app/native/wgnet/build_ios.sh when the WireGuard engine is built;
+// absent otherwise, and then Runner links without it.
+#include? "Wgnet.xcconfig"
