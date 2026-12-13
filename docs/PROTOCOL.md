@@ -2934,10 +2934,11 @@ relay cannot make.
 
 ### 12.3 Push
 
-`push-register` stores an opaque token (≤ 4096 chars) for the routing id for
+`push-register` stores an opaque token (≤ 4096 chars) and a platform name (≤ 16 chars) for the routing id for
 `PUSH_TTL_DAYS` (30) days from its last registration, in every coordinator. When a `send` is queued because the
-recipient is offline, the relay sends the token a **content‑free** wake signal
-("you have mail"): no sender, no id, no payload. Retired tokens are deleted.
+recipient is offline, the relay sends the token a **content‑free** wake:
+a data message whose only field is `type` = `z-wake`. No sender, no message
+id, no message text. Retired tokens are deleted.
 An introduction mailbox (§21.6) holds no token and is never woken.
 
 The relay answers both push frames with the same `push-ok` and may handle

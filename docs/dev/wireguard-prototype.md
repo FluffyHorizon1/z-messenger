@@ -191,9 +191,10 @@ Go unit tests: `cd app/native/wgnet && go test ./...`.
   processes on SCS's instructions (a service provider, not sharing), say so
   in the form. If nothing is retained, the processing is ephemeral: it is
   declared, but not shown on the listing.
-- Describe the feature honestly in the listing: "routes your connection to
-  Z's relay through a Swiss server". Make no anonymity claims beyond that
-  (see "Metadata" in wireguard-exit.md) and no audit claims.
+- Do not describe this prototype in a store listing. It stays switched off
+  in every release build, so release 5.0.0 does not ship it. Do not claim
+  that it routes a connection, that it is hosted in Switzerland, or that
+  Swiss law applies, and make no audit claims.
 
 ## Gaps and risks
 
