@@ -28,6 +28,7 @@ const http = require('http');
 const https = require('https');
 const { WebSocketServer } = require('ws');
 const { PushSender } = require('./push.js');
+const { ApnsSender, PushRouter } = require('./apns.js');
 const {
   ROUTES,
   androidAssetLinks,
@@ -478,6 +479,24 @@ function log(...args) {
   if (CFG.logLevel !== 'silent') {
     console.log(new Date().toISOString(), `[${CFG.instanceId}]`, ...args);
   }
+}
+
+// Said once per process, however many servers it creates: whether each push
+// provider is on, and — when one is half-configured — which part is missing.
+// Never a value: the key, key id and team id stay out of the log.
+let pushStateLogged = false;
+
+/** The relay's push sender from the environment: FCM and/or APNs, or null
+ * when neither is configured (push off, the relay otherwise unchanged). */
+function pushFromEnv(env = process.env) {
+  const fcm = PushSender.fromEnv(env);
+  const { sender: apns, reason } = ApnsSender.fromEnv(env);
+  if (!pushStateLogged) {
+    pushStateLogged = true;
+    log(`push: fcm ${fcm ? 'enabled' : 'disabled'}, apns ${apns ? 'enabled (' + apns.env + ' default)' : 'disabled' + (reason && reason !== 'unset' ? ' — ' + reason : '')}`);
+  }
+  if (!fcm && !apns) return null;
+  return new PushRouter({ fcm, apns });
 }
 
 /**
@@ -3780,9 +3799,10 @@ function createServer(opts = {}) {
     _internal.online = coord.online;
   }
 
-  // Optional push: enabled only when a valid FCM service account is configured.
-  // Tests can inject a fake via opts.pushSender; pass null to force-disable.
-  const pushSender = 'pushSender' in opts ? opts.pushSender : PushSender.fromEnv();
+  // Optional push: FCM when a valid service account is configured, APNs when
+  // an APNs signing key is (apns.js); either, both or neither. Tests can
+  // inject a fake via opts.pushSender; pass null to force-disable.
+  const pushSender = 'pushSender' in opts ? opts.pushSender : pushFromEnv();
 
   let wssRef = null; // set once the WebSocket server exists, below
   const requestListener = (req, res) => {
@@ -4486,7 +4506,7 @@ async function handleFrame(ws, state, coord, frame, pushSender, limits) {
         const rec = await coord.getPush(to);
         if (rec && rec.token) {
           pushSender
-            .sendWake(rec.token)
+            .sendWake(rec.token, rec.platform)
             .then((r) => {
               if (r && r.retiredToken) Promise.resolve(coord.unregisterPush(to)).catch(() => {});
             })
@@ -4748,5 +4768,8 @@ module.exports = {
   MemoryCoordinator,
   RedisCoordinator,
   PushSender,
+  ApnsSender,
+  PushRouter,
+  pushFromEnv,
   _internal,
 };

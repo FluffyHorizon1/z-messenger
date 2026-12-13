@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- APNs push (PushBridge.swift). "development" here; Xcode's export
+	     for App Store / TestFlight / ad hoc rewrites it to "production" from
+	     the distribution profile. Signing needs an App ID and provisioning
+	     profile with the Push Notifications capability; the unsigned CI
+	     build (flutter build ios with no code signing) applies no entitlements at all. -->
+	<key>aps-environment</key>
+	<string>development</string>
 	<!-- Universal links for invites (https://<host>/i#<code>), the hosts
 	     Android's App Link filter names. Needs apple-app-site-association on
 	     each host (the website's, once the Apple Team ID is known) and a

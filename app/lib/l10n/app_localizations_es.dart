@@ -1550,6 +1550,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Cuando te espera un mensaje con Z cerrada, el relay pide a Firebase Cloud Messaging de Google que despierte este dispositivo, usando un token que este dispositivo le dio. El aviso no lleva ningún mensaje ni remitente: Google solo sabe que este dispositivo fue despertado, y cuándo. El relay guarda el token hasta 30 días después de la última conexión de este dispositivo, o hasta que desactives las notificaciones push.';
 
   @override
+  String get stPushOnHelpApple =>
+      'Cuando te espera un mensaje con Z cerrada, el relay pide al servicio de notificaciones push de Apple que muestre en este dispositivo un aviso genérico de mensaje nuevo, usando un token que este dispositivo le dio. El aviso no lleva ningún mensaje ni remitente: Apple solo sabe que este dispositivo recibió un aviso, y cuándo. El relay guarda el token hasta 30 días después de la última conexión de este dispositivo, o hasta que desactives las notificaciones push.';
+
+  @override
   String get stPushOffHelp =>
       'Desactivadas. El relay no guarda ningún token push de este dispositivo y nada lo despierta: Z descarga tus mensajes cuando la abres.';
 

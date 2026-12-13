@@ -69,6 +69,9 @@ class FakePushPlatform implements PushPlatform {
   FakePushPlatform({required this.allowed, required this.fcmToken});
 
   @override
+  String get relayPlatform => 'android';
+
+  @override
   Future<bool> requestPermission() async {
     asked++;
     return allowed;

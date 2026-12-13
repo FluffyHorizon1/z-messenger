@@ -2940,6 +2940,15 @@ recipient is offline, the relay sends the token a **content‑free** wake signal
 ("you have mail"): no sender, no id, no payload. Retired tokens are deleted.
 An introduction mailbox (§21.6) holds no token and is never woken.
 
+`platform` (≤ 16 chars kept) picks the service: `apns-production` or
+`apns-sandbox` (Apple, and which APNs environment the token belongs to;
+`apns` or `ios` take the relay's `APNS_ENV`) or anything else, `android`
+in practice, for FCM. Over APNs the wake is one fixed alert — the same bytes
+for every recipient, generic text, `content-available`, a fixed collapse id —
+because iOS gives no background handler the guarantee Android's data-only
+wake gets; it still names no sender, message or conversation. A token whose
+service the relay has not configured is kept and not woken.
+
 The relay answers both push frames with the same `push-ok` and may handle
 frames concurrently, so a client SHOULD keep one push frame in flight at a
 time and count it done only on that answer; a withdrawal not yet answered is

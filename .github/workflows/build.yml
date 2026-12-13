@@ -511,7 +511,8 @@ jobs:
   # iOS: an UNSIGNED IPA only — a build check and a sideload/inspection
   # artifact, never a release asset (the release jobs do not download it).
   # No Apple certificate, provisioning profile or GoogleService-Info.plist is
-  # read: push is Android-only, so iOS links Firebase but never starts it.
+  # read: iOS push is APNs through z/push (PushBridge.swift), so iOS links
+  # Firebase but never starts it; an unsigned build applies no entitlements.
   # The WireGuard engine is built as wgnet.xcframework (a static archive) and
   # linked into Runner, where dart:ffi finds it with DynamicLibrary.process();
   # it is the same in-process engine as Android's, so there is no
