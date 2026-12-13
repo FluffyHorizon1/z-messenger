@@ -25,7 +25,7 @@ nobody outside the project.
 | G4 | Encrypted backup and restore | ✅ |
 | G5 | Multi-device | ✅ |
 | G6 | Published threat model | ✅ |
-| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS does not exist** |
+| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS is scaffolded, not shipped** |
 | G8 | Accessibility | ✅ for the checks that exist; see the caveat |
 | G9 | Localization | ✅ English and Spanish; see the caveat |
 
@@ -167,10 +167,16 @@ for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 
 ### G7 — Platform completion ❌
 
-Android, Windows, macOS and Linux build and ship. **iOS does not exist** —
-there is no `app/ios/` directory. It is separate work with its own file
-ownership (`app/ios/**`, `app/macos/**`, push and app‑lock native code),
-and 1.0 "on iOS" is blocked on it.
+Android, Windows, macOS and Linux build and ship. **iOS is scaffolded, not
+shipped.** `app/ios/` exists (bundle ID `com.zmessenger.www`, iOS 15+) and CI
+builds an unsigned IPA (`z-ios-unsigned`, never a release asset), but nothing
+is signed, on TestFlight or in the App Store. Still open before 1.0 "on iOS":
+signing and App Store Connect (the maintainer's), APNs push (push is
+Android-only today, so iOS links Firebase but never starts it and needs no
+`GoogleService-Info.plist`), universal links for invites (needs the
+Associated Domains entitlement, so a signed build), screenshot protection
+(the `z/screen` channel has no iOS side yet), and the WireGuard engine
+(off on iOS until it has its own XCFramework build).
 
 Android ships on Google Play (`com.zmessenger.www`), but Play lags: it served
 3.9.1 on 2026-10-03, ten tagged releases behind `main`, and promoting a

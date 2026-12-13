@@ -4,6 +4,7 @@
 // Library names: libwgnet.so (Android: jniLibs; Linux: the bundle's lib/,
 // on the runner's RPATH), wgnet.dll (Windows, next to the .exe),
 // libwgnet.dylib (macOS, Contents/Frameworks). Z_WGNET_LIB overrides the path in debug runs.
+// iOS: none yet (wgPlatformSupported keeps the prototype off there).
 // A missing library is not an error: [load] returns false and the app
 // dials the relay directly.
 

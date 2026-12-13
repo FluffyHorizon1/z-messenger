@@ -270,6 +270,12 @@ void main() {
         isTrue,
       );
     });
+    test('off on iOS until it has its own engine build', () {
+      expect(wgPlatformSupported('ios'), isFalse);
+      for (final os in ['android', 'linux', 'macos', 'windows']) {
+        expect(wgPlatformSupported(os), isTrue, reason: os);
+      }
+    });
     test('this test build is not a release build', () {
       expect(kWgIsRelease, isFalse);
     });
