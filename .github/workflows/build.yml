@@ -563,7 +563,7 @@ jobs:
           # Runner binary, so no separate wgnet library or framework (and
           # no Android .so) may be in the bundle.
           test ! -e Runner.app/GoogleService-Info.plist
-          if find Runner.app ( -iname '*wgnet*' -o -name '*.so' ) | grep -q .; then
+          if find Runner.app \( -iname '*wgnet*' -o -name '*.so' \) | grep -q .; then
             echo "a separate engine library found in the iOS bundle" >&2; exit 1
           fi
           rm -rf Payload z-ios-unsigned.ipa
