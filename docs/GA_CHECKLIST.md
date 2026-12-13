@@ -170,13 +170,20 @@ for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 Android, Windows, macOS and Linux build and ship. **iOS is scaffolded, not
 shipped.** `app/ios/` exists (bundle ID `com.zmessenger.www`, iOS 15+) and CI
 builds an unsigned IPA (`z-ios-unsigned`, never a release asset), but nothing
-is signed, on TestFlight or in the App Store. Still open before 1.0 "on iOS":
-signing and App Store Connect (the maintainer's), APNs push (push is
-Android-only today, so iOS links Firebase but never starts it and needs no
-`GoogleService-Info.plist`), universal links for invites (needs the
-Associated Domains entitlement, so a signed build), screenshot protection
-(the `z/screen` channel has no iOS side yet), and the WireGuard engine
-(off on iOS until it has its own XCFramework build).
+is signed, on TestFlight or in the App Store. The iOS app now carries a
+1024 px App Store icon (opaque, drawn from vector geometry by
+`tool/ios_icon/render_ios_icon.py`), the `z/screen` channel (the window is
+hosted in a secure canvas so screenshots and recordings leave it out, and an
+opaque cover hides it in the app switcher; `ScreenGuard.swift`), and the
+client side of universal links for invites (`DeepLinkBridge.swift` answers
+`z/deeplink`, and `Runner.entitlements` names the Associated Domains of the
+two hosts Android's App Link filter names). CI compiles all of it; none has
+yet run on a device, and universal links also need the
+`apple-app-site-association` file on each host, which waits for the Apple Team
+ID. Still open before 1.0 "on iOS": signing and App Store Connect (the
+maintainer's), APNs push (push is Android-only today, so iOS links Firebase but
+never starts it and needs no `GoogleService-Info.plist`), and the WireGuard
+engine (off on iOS until it has its own XCFramework build).
 
 Android ships on Google Play (`com.zmessenger.www`), but Play lags: it served
 3.9.1 on 2026-10-03, ten tagged releases behind `main`, and promoting a
