@@ -536,6 +536,13 @@ jobs:
           cache-dependency-path: app/native/wgnet/go.sum
       - name: WireGuard engine (wgnet.xcframework)
         run: |
+          # Fetch modules first, with retries: one TLS timeout from the
+          # module proxy failed this step once, and it is not a build error.
+          for i in 1 2 3; do
+            (cd app/native/wgnet && go mod download) && break
+            [ "$i" = 3 ] && exit 1
+            sleep 15
+          done
           app/native/wgnet/build_ios.sh
           cat app/ios/Flutter/Wgnet.xcconfig
       - working-directory: app
