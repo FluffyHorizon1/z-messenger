@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Universal links for invites (https://<host>/i#<code>), the hosts
+	     Android's App Link filter names. Needs apple-app-site-association on
+	     each host (the website's, once the Apple Team ID is known) and a
+	     signed build; an unsigned build ignores it. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:www.zmessengers.com</string>
+		<string>applinks:zmessengers.com</string>
+	</array>
+</dict>
+</plist>
