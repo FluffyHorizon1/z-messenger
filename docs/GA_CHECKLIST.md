@@ -182,8 +182,14 @@ yet run on a device, and universal links also need the
 `apple-app-site-association` file on each host, which waits for the Apple Team
 ID. Still open before 1.0 "on iOS": signing and App Store Connect (the
 maintainer's), APNs push (push is Android-only today, so iOS links Firebase but
-never starts it and needs no `GoogleService-Info.plist`), and the WireGuard
-engine (off on iOS until it has its own XCFramework build).
+never starts it and needs no `GoogleService-Info.plist`), and a device run of
+the WireGuard engine. That engine is now built for iOS: `build_ios.sh` in
+`app/native/wgnet` packages it as `wgnet.xcframework` (a static archive,
+git-ignored), Runner links it in, and `dart:ffi` finds the `wg_*` symbols with
+`DynamicLibrary.process()`. CI builds it on every iOS run and checks that the
+Runner binary exports all four. It is the same in-process engine as Android's,
+so iOS needs no NetworkExtension, no `NEPacketTunnelProvider` target and no VPN
+entitlement, and release builds keep it switched off as on every platform.
 
 Android ships on Google Play (`com.zmessenger.www`), but Play lags: it served
 3.9.1 on 2026-10-03, ten tagged releases behind `main`, and promoting a

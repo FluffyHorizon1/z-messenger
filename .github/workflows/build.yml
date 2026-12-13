@@ -511,8 +511,12 @@ jobs:
   # iOS: an UNSIGNED IPA only — a build check and a sideload/inspection
   # artifact, never a release asset (the release jobs do not download it).
   # No Apple certificate, provisioning profile or GoogleService-Info.plist is
-  # read: push is Android-only, so iOS links Firebase but never starts it, and
-  # the WireGuard prototype is off on iOS (no libwgnet there yet). It does not
+  # read: push is Android-only, so iOS links Firebase but never starts it.
+  # The WireGuard engine is built as wgnet.xcframework (a static archive) and
+  # linked into Runner, where dart:ffi finds it with DynamicLibrary.process();
+  # it is the same in-process engine as Android's, so there is no
+  # NetworkExtension target and no VPN entitlement. Release builds, this one
+  # included, still keep the prototype switched off (kWgIsRelease). It does not
   # wait for `test`, so a broken iOS project shows up in minutes rather than
   # after the ~90-minute test job.
   ios:
@@ -526,19 +530,41 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: app/native/wgnet/go.mod
+          cache-dependency-path: app/native/wgnet/go.sum
+      - name: WireGuard engine (wgnet.xcframework)
+        run: |
+          # Fetch modules first, with retries: one TLS timeout from the
+          # module proxy failed this step once, and it is not a build error.
+          for i in 1 2 3; do
+            (cd app/native/wgnet && go mod download) && break
+            [ "$i" = 3 ] && exit 1
+            sleep 15
+          done
+          app/native/wgnet/build_ios.sh
+          cat app/ios/Flutter/Wgnet.xcconfig
       - working-directory: app
         run: |
           flutter pub get
           flutter build ios --release --no-codesign
+      - name: Runner links the WireGuard engine's C API
+        working-directory: app/build/ios/iphoneos
+        run: |
+          nm -gU Runner.app/Runner | grep -E ' _wg_(start|free|last_handshake|stop)$' | tee wg-symbols.txt
+          test "$(wc -l < wg-symbols.txt)" -eq 4
+          rm wg-symbols.txt
       - name: Package unsigned IPA
         working-directory: app/build/ios/iphoneos
         run: |
           test -d Runner.app
-          # Neither may be in the bundle: Firebase is not configured on iOS
-          # and the WireGuard engine is not built for it.
+          # Firebase is not configured on iOS. The engine is linked into the
+          # Runner binary, so no separate wgnet library or framework (and
+          # no Android .so) may be in the bundle.
           test ! -e Runner.app/GoogleService-Info.plist
-          if find Runner.app -iname '*wgnet*' | grep -q .; then
-            echo "libwgnet found in the iOS bundle" >&2; exit 1
+          if find Runner.app \( -iname '*wgnet*' -o -name '*.so' \) | grep -q .; then
+            echo "a separate engine library found in the iOS bundle" >&2; exit 1
           fi
           rm -rf Payload z-ios-unsigned.ipa
           mkdir Payload

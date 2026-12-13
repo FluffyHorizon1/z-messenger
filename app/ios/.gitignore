@@ -26,6 +26,9 @@ Flutter/flutter_assets/
 Flutter/flutter_export_environment.sh
 ServiceDefinitions.json
 Runner/GeneratedPluginRegistrant.*
+# WireGuard engine, built by app/native/wgnet/build_ios.sh
+Frameworks/wgnet.xcframework/
+Flutter/Wgnet.xcconfig
 
 # Exceptions to above rules.
 !default.mode1v3

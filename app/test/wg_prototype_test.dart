@@ -270,11 +270,18 @@ void main() {
         isTrue,
       );
     });
-    test('off on iOS until it has its own engine build', () {
-      expect(wgPlatformSupported('ios'), isFalse);
-      for (final os in ['android', 'linux', 'macos', 'windows']) {
+    test('the engine is supported on every platform, iOS included', () {
+      for (final os in ['android', 'ios', 'linux', 'macos', 'windows']) {
         expect(wgPlatformSupported(os), isTrue, reason: os);
       }
+    });
+    test('iOS is still off in a release build', () {
+      expect(wgPlatformSupported('ios'), isTrue);
+      expect(
+        wgPrototypeEnabled(
+            isRelease: true, compileFlag: true, devSetting: true),
+        isFalse,
+      );
     });
     test('this test build is not a release build', () {
       expect(kWgIsRelease, isFalse);

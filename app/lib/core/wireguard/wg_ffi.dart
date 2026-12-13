@@ -4,7 +4,10 @@
 // Library names: libwgnet.so (Android: jniLibs; Linux: the bundle's lib/,
 // on the runner's RPATH), wgnet.dll (Windows, next to the .exe),
 // libwgnet.dylib (macOS, Contents/Frameworks). Z_WGNET_LIB overrides the path in debug runs.
-// iOS: none yet (wgPlatformSupported keeps the prototype off there).
+// iOS: no library file at all. An app may not dlopen its own code there, so
+// app/native/wgnet/build_ios.sh builds wgnet.xcframework (a static archive)
+// and Runner links it in; the wg_* symbols are then looked up in the process
+// itself (DynamicLibrary.process()). No NetworkExtension is involved.
 // A missing library is not an error: [load] returns false and the app
 // dials the relay directly.
 
@@ -25,9 +28,11 @@ typedef _HandshakeD = int Function(int);
 typedef _StopN = Int Function(LongLong);
 typedef _StopD = int Function(int);
 
-String defaultWgnetLibrary() {
+/// The library to open, or null for symbols linked into the process (iOS).
+String? defaultWgnetLibrary() {
   final override = Platform.environment['Z_WGNET_LIB'];
   if (override != null && override.isNotEmpty) return override;
+  if (Platform.isIOS) return null;
   if (Platform.isWindows) return 'wgnet.dll';
   if (Platform.isMacOS) {
     // Bundled in Z.app/Contents/Frameworks; a bare name is not searched there.
@@ -38,7 +43,10 @@ String defaultWgnetLibrary() {
 }
 
 class _Lib {
-  _Lib(String path) : lib = DynamicLibrary.open(path) {
+  _Lib(String? path)
+      : lib = path == null
+            ? DynamicLibrary.process()
+            : DynamicLibrary.open(path) {
     start = lib.lookupFunction<_StartN, _StartN>('wg_start');
     free = lib.lookupFunction<_FreeN, _FreeD>('wg_free');
     handshake =
@@ -72,7 +80,7 @@ class FfiWgEngine implements WgEngine {
   FfiWgEngine({String? libraryPath})
       : _path = libraryPath ?? defaultWgnetLibrary();
 
-  final String _path;
+  final String? _path;
   _Lib? _lib;
 
   @override

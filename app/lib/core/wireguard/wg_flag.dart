@@ -20,8 +20,11 @@ bool wgPrototypeEnabled({
   return compileFlag || devSetting;
 }
 
-/// Platforms the in-app engine ships on. iOS has no engine yet: a dlopen'd
-/// libwgnet is not allowed there, and it needs its own XCFramework build, so
-/// the prototype stays off on iOS whatever the flag or the dev setting say.
+/// Platforms the in-app engine ships on: all of them. On iOS the engine is
+/// the same in-process library, linked statically into Runner from
+/// wgnet.xcframework (app/native/wgnet/build_ios.sh) and found with
+/// DynamicLibrary.process(); no NetworkExtension is involved. A build
+/// without it simply has no symbols, and the app dials the relay directly.
+/// The release gate above still holds everywhere.
 /// [operatingSystem] is Platform.operatingSystem.
-bool wgPlatformSupported(String operatingSystem) => operatingSystem != 'ios';
+bool wgPlatformSupported(String operatingSystem) => true;
