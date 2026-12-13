@@ -213,11 +213,12 @@ rm -f /etc/wireguard/wg-z.conf /etc/wireguard/wg-z.peers.conf
 
 The exit hides a user's IP from network observers on the relay side and from
 the relay's own logs. It does **not** hide anything from SCS: one company
-runs the exit (which sees the device's real IP, timing and volume), the
-relay (which sees the exit's IP and the same timing) and the VPN product on
-the same machine. That company can correlate the two sides by timing.
+runs the exit (which sees the device's real IP, timing and volume) and the
+relay (which sees the exit's IP and the same timing). That company can
+correlate the two sides by timing.
 
-So the honest claim is "Z can route your connection through a exit so
-the relay never sees your IP", not "nobody can link you to your traffic".
-Message content stays end-to-end encrypted either way. Public wording should
-make no claims beyond this, and no audit claims.
+Do not say, in public wording, that Z routes a connection or hides an IP
+this way. Release builds leave the in-app tunnel switched off, and these
+notes are not a feature of release 5.0.0. Message content stays end-to-end
+encrypted either way. Make no Swiss-hosting or Swiss-law claim, and no
+audit claim.

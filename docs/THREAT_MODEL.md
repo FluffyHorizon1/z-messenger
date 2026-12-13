@@ -477,9 +477,11 @@ each of them had produced a plausible table (`ROADMAP_8_15.md`, revision
   cannot have it.
 - **Per‑device sessions, one trust root.** Each of a contact's devices gets
   its own ratchet; the account key is the only thing you verify by hand.
-- **Contentless push.** A push notification carries no content and no
-  sender — only "you have mail"; the device then connects and drains its
-  mailbox as usual. Push tokens live in relay RAM and expire.
+- **Contentless push.** On Android, a wake carries no message and no
+  sender — a data message whose only field is `type` = `z-wake`; the device
+  then connects and drains its mailbox as usual. The relay stores the token
+  and the platform name in memory, and they expire 30 days after the last
+  registration. Desktop does not register. There is no iOS release.
 - **Local encryption at rest.** The on‑device store is encrypted with
   XChaCha20‑Poly1305 under a key held in the OS keystore (Android Keystore,
   macOS/iOS Keychain, Windows credential store, Linux Secret Service),
