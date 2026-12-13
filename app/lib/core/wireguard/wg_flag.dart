@@ -19,3 +19,9 @@ bool wgPrototypeEnabled({
   if (isRelease) return false;
   return compileFlag || devSetting;
 }
+
+/// Platforms the in-app engine ships on. iOS has no engine yet: a dlopen'd
+/// libwgnet is not allowed there, and it needs its own XCFramework build, so
+/// the prototype stays off on iOS whatever the flag or the dev setting say.
+/// [operatingSystem] is Platform.operatingSystem.
+bool wgPlatformSupported(String operatingSystem) => operatingSystem != 'ios';

@@ -75,9 +75,11 @@ class WgExit extends ChangeNotifier {
   WgStatus get status => controller.status;
 
   /// Starts the prototype in the background. Returns null (and does
-  /// nothing) in release builds.
+  /// nothing) in release builds and on iOS, which has no engine yet.
   static Future<WgExit?> start(Vault vault, Transport transport) async {
-    if (kWgIsRelease) return null;
+    if (kWgIsRelease || !wgPlatformSupported(Platform.operatingSystem)) {
+      return null;
+    }
     current?.dispose();
     final exit = WgExit._(vault, transport, FfiWgEngine());
     exit._devEnabled = await vault.kvGet(wgDevEnabledKey) == '1';
