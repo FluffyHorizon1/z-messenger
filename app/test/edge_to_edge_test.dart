@@ -95,6 +95,37 @@ void main() {
       dir.deleteSync(recursive: true);
     },
   );
+
+  // The native side: the activity declares edge-to-edge before the window
+  // exists, so Android 14 and below draw like Android 15 and Play sees it.
+  test('MainActivity enables edge-to-edge before super.onCreate', () {
+    final src = File(
+      'android/app/src/main/kotlin/com/zmessenger/www/MainActivity.kt',
+    ).readAsStringSync();
+    final call = src.indexOf('enableEdgeToEdge()');
+    final sup = src.indexOf('super.onCreate(');
+    expect(call, isNonNegative);
+    expect(sup, greaterThan(call));
+  });
+
+  // These lists set their own padding, which replaces the automatic inset.
+  test('lists that set their own padding keep the navigation-bar inset', () {
+    const files = <String>[
+      'lib/ui/add_contact_screen.dart',
+      'lib/ui/backup_screen.dart',
+      'lib/ui/group_screens.dart',
+      'lib/ui/handle_screen.dart',
+      'lib/ui/intro_link_screen.dart',
+      'lib/ui/requests_screen.dart',
+    ];
+    for (final path in files) {
+      expect(
+        File(path).readAsStringSync(),
+        contains('MediaQuery.paddingOf(context).bottom'),
+        reason: path,
+      );
+    }
+  });
 }
 
 class _NoGate implements BiometricGate {
