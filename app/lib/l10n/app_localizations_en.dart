@@ -1535,6 +1535,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'When a message waits for you while Z is closed, the relay asks Google\'s Firebase Cloud Messaging to wake this device, using a token this device gave it. The wake carries no message and no sender: Google learns that this device was woken, and when. The relay keeps the token until 30 days after this device was last online, or until you turn push off.';
 
   @override
+  String get stPushOnHelpApple =>
+      'When a message waits for you while Z is closed, the relay asks Apple\'s Push Notification service to show this device a generic “New message” alert, using a token this device gave it. The alert carries no message and no sender: Apple learns that this device was alerted, and when. The relay keeps the token until 30 days after this device was last online, or until you turn push off.';
+
+  @override
   String get stPushOffHelp =>
       'Off. The relay holds no push token for this device and nothing wakes it: Z fetches your messages when you open it.';
 
