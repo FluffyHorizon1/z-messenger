@@ -95,7 +95,7 @@ final class BioKey: NSObject {
       SecKeyIsAlgorithmSupported(publicKey, .encrypt, BioKey.algorithm)
     else {
       forget()
-      result(error("unavailable", error?.takeRetainedValue()))
+      result(flutterError("unavailable", error?.takeRetainedValue()))
       return
     }
     error = nil
@@ -103,7 +103,7 @@ final class BioKey: NSObject {
       publicKey, BioKey.algorithm, secret as CFData, &error) as Data?
     else {
       forget()
-      result(error("unavailable", error?.takeRetainedValue()))
+      result(flutterError("unavailable", error?.takeRetainedValue()))
       return
     }
     // The public-key encrypt does not prompt. Decrypting once does, so seal
@@ -217,7 +217,9 @@ final class BioKey: NSObject {
     return nil
   }
 
-  private func error(_ code: String, _ cf: CFError?) -> FlutterError {
+  // Not named `error`: that is the Unmanaged<CFError>? the callers already
+  // hold, and Swift then treats the call as invoking that value.
+  private func flutterError(_ code: String, _ cf: CFError?) -> FlutterError {
     FlutterError(code: code, message: cf.map { String(describing: $0) } ?? code, details: nil)
   }
 

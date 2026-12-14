@@ -392,7 +392,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               // heard yet, which until then it can still act on.
               subtitle: Text(
                   switch (push.status) {
-                    PushStatus.on => l.stPushOnHelp,
+                    PushStatus.on =>
+                      push.viaApple ? l.stPushOnHelpApple : l.stPushOnHelp,
                     PushStatus.notAllowed => push.withdrawalPending
                         ? l.stPushNotAllowedPendingHelp
                         : l.stPushNotAllowedHelp,

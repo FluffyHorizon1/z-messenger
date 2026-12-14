@@ -180,9 +180,17 @@ client side of universal links for invites (`DeepLinkBridge.swift` answers
 two hosts Android's App Link filter names). CI compiles all of it; none has
 yet run on a device, and universal links also need the
 `apple-app-site-association` file on each host, which waits for the Apple Team
-ID. Still open before 1.0 "on iOS": signing and App Store Connect (the
-maintainer's), APNs push (push is Android-only today, so iOS links Firebase but
-never starts it and needs no `GoogleService-Info.plist`), and a device run of
+ID. APNs push is built and switched off until a key is supplied: the app
+registers with Apple through `z/push` (`PushBridge.swift`; no Firebase on
+iOS, so it still links Firebase but never starts it and needs no
+`GoogleService-Info.plist`) and hands the relay its token as
+`apns-production` or `apns-sandbox`; the relay sends one fixed, content-free
+"New message" alert over HTTP/2 with an ES256 provider token
+(`server/apns.js`, no new dependency) and stays off until `APNS_KEY_P8` or
+`APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` are set
+(`docs/dev/apns.md`). Still open before 1.0 "on iOS": signing and App Store
+Connect (the maintainer's), the APNs key and a provisioning profile with the
+Push Notifications capability, a device run of push, and a device run of
 the WireGuard engine. That engine is now built for iOS: `build_ios.sh` in
 `app/native/wgnet` packages it as `wgnet.xcframework` (a static archive,
 git-ignored), Runner links it in, and `dart:ffi` finds the `wg_*` symbols with

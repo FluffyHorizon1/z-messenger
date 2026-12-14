@@ -186,3 +186,43 @@ test('a dead token (FCM 404) is reported for retirement', async () => {
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.retiredToken, true);
 });
+
+test('an iOS registration hands the sender its platform, and a retired APNs token is dropped', async () => {
+  const port = await freePort();
+  const calls = [];
+  const fakePush = {
+    sendWake: async (token, platform) => {
+      calls.push([token, platform]);
+      // Apple's 410 Unregistered, as the router reports it.
+      return { ok: false, status: 410, retiredToken: true };
+    },
+  };
+  const httpServer = await startServer(port, fakePush);
+  try {
+    const alice = makeIdentity();
+    const bob = makeIdentity();
+    const a = new Client(port, alice);
+    await a.waitFor((f) => f.t === 'ready');
+    const b = new Client(port, bob);
+    await b.waitFor((f) => f.t === 'ready');
+    const apnsToken = 'ab'.repeat(32);
+    b.send({ t: 'push-register', token: apnsToken, platform: 'apns-sandbox' });
+    await b.waitFor((f) => f.t === 'push-ok');
+    b.close();
+    await sleep(300);
+
+    a.send({ t: 'send', to: bob.rid, id: 'i1', payload: 'opaque' });
+    await a.waitFor((f) => f.t === 'sent' && f.id === 'i1');
+    await sleep(300);
+    assert.deepStrictEqual(calls, [[apnsToken, 'apns-sandbox']]);
+
+    // Retired: the next message for the offline device wakes nothing.
+    a.send({ t: 'send', to: bob.rid, id: 'i2', payload: 'opaque' });
+    await a.waitFor((f) => f.t === 'sent' && f.id === 'i2');
+    await sleep(300);
+    assert.strictEqual(calls.length, 1, 'a token Apple called dead is not used again');
+    a.close();
+  } finally {
+    httpServer.close();
+  }
+});

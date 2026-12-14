@@ -18,6 +18,7 @@
 		7A0000012F0000010000A001 /* ScreenGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000A002 /* ScreenGuard.swift */; };
 		7A0000012F0000010000A003 /* DeepLinkBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000A004 /* DeepLinkBridge.swift */; };
 		7A0000012F0000010000B001 /* BioKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000B002 /* BioKey.swift */; };
+		7A0000012F0000010000A006 /* PushBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000A007 /* PushBridge.swift */; };
 /* End PBXBuildFile section */
 /* Begin PBXContainerItemProxy section */
 		331C8085294A63A400263BE5 /* PBXContainerItemProxy */ = {
@@ -51,6 +52,7 @@
 		7A0000012F0000010000A002 /* ScreenGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenGuard.swift; sourceTree = "<group>"; };
 		7A0000012F0000010000A004 /* DeepLinkBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkBridge.swift; sourceTree = "<group>"; };
 		7A0000012F0000010000B002 /* BioKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BioKey.swift; sourceTree = "<group>"; };
+		7A0000012F0000010000A007 /* PushBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushBridge.swift; sourceTree = "<group>"; };
 		7A0000012F0000010000A005 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 				7A0000012F0000010000A002 /* ScreenGuard.swift */,
 				7A0000012F0000010000A004 /* DeepLinkBridge.swift */,
 				7A0000012F0000010000B002 /* BioKey.swift */,
+				7A0000012F0000010000A007 /* PushBridge.swift */,
 				7A0000012F0000010000A005 /* Runner.entitlements */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -289,6 +292,7 @@
 				7A0000012F0000010000A001 /* ScreenGuard.swift in Sources */,
 				7A0000012F0000010000A003 /* DeepLinkBridge.swift in Sources */,
 				7A0000012F0000010000B001 /* BioKey.swift in Sources */,
+				7A0000012F0000010000A006 /* PushBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
