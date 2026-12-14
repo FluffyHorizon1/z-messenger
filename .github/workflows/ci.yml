@@ -18,9 +18,14 @@ on:
 permissions:
   contents: read
 
+# Cancel a superseded run of a branch or pull request, never one on main or a
+# tag. `cancel-in-progress: false` is not enough on its own: GitHub keeps one
+# running run and one pending run per group, and a newly queued run replaces
+# the pending one, so a burst of merges still drops the middle runs. Main and
+# tags therefore get their own group per run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   # Same SDK as build.yml, so format and analyze see the toolchain that ships.
@@ -79,6 +84,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Android and iOS version numbers match
+        run: |
+          python3 tool/test_check_version_parity.py
+          python3 tool/check_version_parity.py
+      - name: iOS Secure Enclave and macOS keychain are wired
+        run: python3 tool/check_ios_readiness.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'

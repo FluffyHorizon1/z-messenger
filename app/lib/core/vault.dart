@@ -912,17 +912,27 @@ class Vault {
   ) async {
     const storage = FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true),
+      mOptions: MacOsOptions(),
     );
+    final file = File(p.join(root.path, '.device'));
     try {
       final existing = await storage.read(key: 'z_device_secret');
       if (existing != null) return (zp.unb64(existing), false);
-      final fresh = zp.randomBytes(32);
+      // macOS builds before the keychain-access-groups entitlement could
+      // not write the keychain, so this secret lived in .device. Copy those
+      // bytes in. A new random secret would not unwrap the master key.
+      final Uint8List fresh;
+      if (Platform.isMacOS && await file.exists()) {
+        fresh = zp.unb64((await file.readAsString()).trim());
+      } else {
+        fresh = zp.randomBytes(32);
+      }
       await storage.write(key: 'z_device_secret', value: zp.b64(fresh));
       final readBack = await storage.read(key: 'z_device_secret');
       if (readBack == zp.b64(fresh)) return (fresh, false);
       throw Exception('keystore write not persisted');
     } catch (_) {
-      final f = File(p.join(root.path, '.device'));
+      final f = file;
       if (await f.exists()) {
         return (zp.unb64((await f.readAsString()).trim()), true);
       }
@@ -945,6 +955,7 @@ class Vault {
   }) async {
     const storage = FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true),
+      mOptions: MacOsOptions(),
     );
     try {
       final existing = await storage.read(key: 'z_master_key');
@@ -1298,6 +1309,7 @@ class Vault {
     // backing store removes nothing and reports no error.
     const storage = FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true),
+      mOptions: MacOsOptions(),
     );
     for (final k in secretStorageKeys) {
       try {

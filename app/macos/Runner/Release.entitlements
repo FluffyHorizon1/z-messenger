@@ -12,5 +12,9 @@
 	<true/>
 	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
+	<!-- Same keychain entitlement as the debug profile. A release build
+	     that lacks it stores the device secret in a file instead. -->
+	<key>keychain-access-groups</key>
+	<array/>
 </dict>
 </plist>

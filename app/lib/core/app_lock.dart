@@ -12,14 +12,15 @@
 //    opened with the OS prompt instead of typing the passphrase. What is
 //    kept is the Argon2id output for the current passphrase (the "pass
 //    key", see `Vault.passKeyFor`), never the passphrase itself. Where the
-//    platform offers it (Android, 7.8b) the pass key is sealed under a
-//    hardware key that the keystore itself will only use right after the
-//    user has passed the system prompt ([BoundKeyStore]) — so the entry is
-//    useless to anyone who copies the app's data, root included. Elsewhere
-//    it is an ordinary keystore entry read after our own prompt, and the
-//    settings copy states the honest trade-off: on such a device someone
-//    who can extract keystore entries no longer needs the passphrase.
-//    Turning the feature off deletes the entry either way.
+//    platform offers it (Android Keystore, 7.8b; iOS Secure Enclave) the
+//    pass key is sealed under a hardware key that the keystore itself will
+//    only use right after the user has passed the system prompt
+//    ([BoundKeyStore]) — so the entry is useless to anyone who copies the
+//    app's data, root included. Elsewhere it is an ordinary keystore entry
+//    read after our own prompt, and the settings copy states the honest
+//    trade-off: on such a device someone who can extract keystore entries
+//    no longer needs the passphrase. Turning the feature off deletes the
+//    entry either way.
 //
 // The OS prompt itself comes from `local_auth`; it is wrapped in
 // [BiometricGate] so the lock logic is testable with a fake gate. There is no
@@ -128,6 +129,9 @@ abstract class SecretStore {
 class KeystoreSecretStore implements SecretStore {
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    // Same macOS keychain the vault uses. The runner entitlements are what
+    // make the write succeed; this does not name a new access group.
+    mOptions: MacOsOptions(),
   );
   @override
   Future<String?> read(String key) => _storage.read(key: key);
@@ -191,16 +195,18 @@ abstract class BoundKeyStore {
   Future<void> forget();
 }
 
-/// [BoundKeyStore] over the app's own `z/biokey` platform channel — Android
-/// only so far (Keystore key with per-use user authentication, authorised
-/// through `BiometricPrompt.CryptoObject`). Other platforms report
-/// unavailable and [AppLock] keeps the software-gated entry there.
+/// [BoundKeyStore] over the app's own `z/biokey` platform channel.
+/// Android seals with a Keystore key authorised through
+/// `BiometricPrompt.CryptoObject`. iOS seals with a Secure Enclave key
+/// (`BioKey.swift`) that `biometryCurrentSet` drops when biometrics change.
+/// Other platforms report unavailable and [AppLock] keeps the
+/// software-gated entry there.
 class ChannelBoundKeyStore implements BoundKeyStore {
   static const _channel = MethodChannel('z/biokey');
 
   @override
   Future<bool> get available async {
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return false;
     try {
       return await _channel.invokeMethod<bool>('available') ?? false;
     } catch (_) {
