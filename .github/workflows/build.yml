@@ -737,6 +737,22 @@ jobs:
                     try {
                       c.incoming.files.each { f -> f.length() }
                     } catch (Exception e) {
+                      def text = new StringBuilder(e.toString())
+                      def cause = e.cause
+                      while (cause != null) {
+                        text.append(' ').append(cause.toString())
+                        cause = cause.cause
+                      }
+                      def msg = text.toString()
+                      // A 429 swallowed here makes this task succeed with a
+                      // hole in the module cache. The APK step then asks
+                      // Maven again and dies. A configuration that cannot
+                      // be resolved for any other reason stays skipped.
+                      if (msg.contains('429') || msg.contains('Too Many Requests')
+                          || msg.contains('Could not GET') || msg.contains('timed out')
+                          || msg.contains('timeout') || msg.contains('Connection reset')) {
+                        throw e
+                      }
                       logger.warn("skip ${p.path}:${c.name}: ${e.message}")
                     }
                   }
@@ -786,9 +802,12 @@ jobs:
         # reproducible, and it must run on pull requests, where secrets are
         # not available. Gradle is offline (set by the resolve step): the
         # artifacts are already in the module cache, and this step is not
-        # retried.
+        # retried. GRADLE_OPTS repeats the offline flag as a system property
+        # because a user gradle.properties entry was not enough: slot c still
+        # issued a GET and Maven answered 429.
         run: |
           flutter pub get
+          export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.offline=true"
           flutter build apk --release
       # Enough to tell a path difference from a machine difference without
       # downloading 80 MB and guessing: the build id is a hash of the linked
