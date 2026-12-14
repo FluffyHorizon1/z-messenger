@@ -125,6 +125,14 @@ jobs:
             -L server/package-lock.json \
             -L kt/package-lock.json \
             -L app/android/fastlane/Gemfile.lock
+      # Both lockfiles pin the crypto packages. A caret once let protocol's
+      # CI test a pqcrypto the app does not ship. This fails the audit job,
+      # which ci-pass already requires, so a drift does not wait for the
+      # long test job.
+      - name: Protocol and app crypto pins agree
+        run: |
+          python3 -m pip install --quiet PyYAML
+          python3 tool/check_crypto_pins.py
 
   # One name a ruleset can require for this workflow. It needs every job
   # above, all three of which gate, and fails unless each one succeeded.

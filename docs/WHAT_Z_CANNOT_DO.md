@@ -78,7 +78,9 @@ memory.
 
 ## It cannot hide that you are using it
 
-Z is not an anonymity network and does not claim to be.
+Z is not an anonymity network and does not claim to be. Release 5.0.0 does
+not ship an in-app WireGuard tunnel. That code stays switched off in every
+release build.
 
 Someone watching your network sees you connect to a relay. Someone running the
 relay sees which mailbox an envelope is for, how big it is (rounded to one of
@@ -129,14 +131,29 @@ record from before each read of the handle's inbox, a few seconds after Z
 comes to the front and then about every 15 minutes while it is open. A
 lookup names up to four groups of 32 to 64 handles, counted by the app
 rather than taken from the service — or every handle in the log, while it
-holds fewer than 32 — instead of the one asked about, which hides what was
+holds fewer than 64 — instead of the one asked about, which hides what was
 asked and not who asked (though two of your devices, or a reinstall without
 a backup, looking up one handle share only its group); a service that claims
 handles of its own makes the groups smaller than they look, and one that
 changes who holds a handle is caught only by someone who looked it up
 before. And the relay sees how many requests your handle's inbox receives
 and the address your phone reads them from, the same address your own
-mailbox is held open from (R47, R49).
+mailbox is held open from (R47, R49). The relay stores that inbox as a
+routing id and a difficulty, not the handle's name, and it is never
+registered for push.
+
+Push, on Android, is another party. It is on unless you turn it off in
+Settings, and a token is registered only if you allow notifications for Z.
+The relay then asks Google's Firebase Cloud Messaging to wake that device.
+What Google is sent is the token and a data message whose only field is
+`type` = `z-wake`: no message and no sender. Google learns that the device
+was woken, and when. The relay keeps the token and the platform name
+`android` in memory for 30 days after the app last registered them, and the
+app registers again on every new connection. Desktop does not register for
+push. There is no iOS release, and the iOS code does not register a token.
+Turning push off, or taking the notification permission away, tells the relay
+to drop the token and deletes it at Google. With push off, the app fetches
+when you open it.
 
 Someone watching **both ends** can correlate timing and volume regardless of
 any of it. That is a property of the internet, not of Z. If being seen to use

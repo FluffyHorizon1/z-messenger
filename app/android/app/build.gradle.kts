@@ -102,6 +102,9 @@ dependencies {
     // Theme.AppCompat.* parents in res/values/styles.xml (needed by the
     // biometric prompt on Android 8.1 and below).
     implementation("androidx.appcompat:appcompat:1.8.0")
+    // MainActivity.enableEdgeToEdge() (Play's edge-to-edge check). 1.8 is
+    // the first release that has the function; a newer transitive copy wins.
+    implementation("androidx.activity:activity:1.9.3")
     // BioKey.kt (7.8b): BiometricPrompt with a CryptoObject for the
     // hardware-bound pass key. Same version local_auth_android ships.
     implementation("androidx.biometric:biometric:1.4.0")

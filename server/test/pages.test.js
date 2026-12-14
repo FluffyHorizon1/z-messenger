@@ -403,17 +403,18 @@ test('copy matches what this version of the app actually does', async () => {
 
 test('the privacy policy says what a live handle sends, and who sees it', async () => {
   // From 4.11.0 the app pins the handle log and its witness
-  // (app/lib/core/handles.dart). A phone that holds a live handle reads the
-  // handle's record from the log before every read of its inbox — 3 to 30
-  // seconds after the app comes to the front, then every 10 to 20 minutes
-  // while it stays there (_recordBeforeDrain, then _resolve) — and asks the
-  // witness only when the record it holds is ten minutes old: so the log is
-  // asked at least as often as the witness. Both hosts are reached through
-  // Cloudflare. While the log holds fewer than 32 handles a lookup asks for
-  // all of them (handleBitsFor is 0 below 64), and a handle given up stays in
-  // the log. The page promises a new effective date for a material change.
+  // (HandleConfig.defaults in app/lib/core/handles.dart). A phone that holds
+  // a live handle reads the handle's record from the log before every read
+  // of its inbox — 3 to 30 seconds after the app comes to the front, then
+  // every 10 to 20 minutes while it stays there (handleDrainEvery,
+  // handleJittered) — and reuses a witness record that checked out in the
+  // last ten minutes (handleWitnessReuse). A lookup asks up to four buckets
+  // (handleDecoys = 3, handleLookupBuckets). handleBitsFor is 0 below 64
+  // labels, and at k = 0 those buckets are the one bucket that is the whole
+  // log. A handle given up stays in the log. The page promises a new
+  // effective date for a material change.
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
-  assert.ok(privacy.includes('Effective 3 December 2026'),
+  assert.ok(privacy.includes('Effective 13 December 2026'),
     'the effective date is the date the handle text changed');
   assert.ok(/applies to the Z app[^<]*handles\.zmessengers\.com[^<]*handle-witness\.zmessengers\.com/.test(privacy),
     'the scope line names the handle log and its witness');
@@ -421,13 +422,43 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the handle log is asked at every read of a holder\'s inbox, not only the witness');
   assert.ok(/a phone that holds a handle contacts both about every 15 minutes while the app is open/.test(privacy),
     'the choices list says a holder contacts the log as well as the witness');
-  assert.ok(/every handle in the log, while it holds fewer than 32/.test(privacy),
-    'a lookup in a log of fewer than 32 handles hides among all of them, not 32 to 64');
+  assert.ok(/up to four groups of handles/.test(privacy),
+    'a lookup asks for the handle\'s bucket and three decoys');
+  assert.ok(/every handle in the log, while it holds fewer than 64/.test(privacy),
+    'handleBitsFor is 0 below 64, so a small log is one bucket of every handle');
+  assert.ok(!/fewer than 32/.test(privacy),
+    'fewer than 32 understates the log that is still one bucket');
+  assert.ok(/A handle is not created unless you claim one/.test(privacy),
+    'the pinned service is not the same as having a handle');
+  assert.ok(/last ten minutes/.test(privacy),
+    'a witness record that checked out is reused for ten minutes');
+  assert.ok(/not the handle's name/.test(privacy),
+    'the relay stores the introduction mailbox, not the handle text');
   assert.ok(/the handle log and its witness — is reached through Cloudflare/.test(privacy),
     'Cloudflare is named in front of the handle log and its witness');
   assert.ok(/stays in the public handle log for good, even after you give the handle up/.test(privacy),
     'a handle given up stays in the log');
   assert.ok(!/if you mean it to go/.test(privacy), 'giving a handle up does not make its record go');
+});
+
+test('the privacy policy says what Android push sends, and that release builds have no tunnel', async () => {
+  const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
+  assert.ok(/Push is on by default on Android/.test(privacy), 'push defaults on, on Android');
+  assert.ok(/There is no iOS build, and desktop builds do not register for push/.test(privacy),
+    'push is not described as an iOS or desktop feature');
+  assert.ok(/z-wake/.test(privacy), 'the wake Google receives is named');
+  assert.ok(/no message text and no sender/.test(privacy), 'the wake carries no message');
+  assert.ok(/platform name android/.test(privacy), 'the relay stores the platform with the token');
+  assert.ok(/turn push off/.test(privacy), 'push can be turned off');
+  assert.ok(/A handle's inbox is never registered for push/.test(privacy),
+    'an introduction mailbox is not woken');
+  assert.ok(!/you have mail/.test(privacy), 'the wake is not described as the words you have mail');
+  const pages = [];
+  for (const path of ALL_PAGES) pages.push((await get(path)).body);
+  const all = pages.join('\n');
+  assert.ok(!/Swiss/i.test(all), 'the site makes a Swiss claim');
+  assert.ok(!/WireGuard/i.test(all), 'the site presents WireGuard');
+  assert.ok(!/\bVPN\b/.test(all), 'the site makes a VPN claim');
 });
 
 test('the features page states the group cap and the file-to-group cap', async () => {

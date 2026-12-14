@@ -240,7 +240,7 @@ was still waiting to be published comes back waiting for you to tap
   changes and looks up handles from, and of a lookup only up to four groups
   of handles, the one asked about in one of them — 32 to 64 handles a group
   by your phone's own count, not the service's, or, while the service holds
-  fewer than 32, one group of every handle it holds — not which, unless two of
+  fewer than 64, one group of every handle it holds — not which, unless two of
   your devices, or a reinstall without a backup, look up the same handle:
   each picks its own groups, and the one they share is that handle's. A
   service that claims handles of its own can make the groups smaller than

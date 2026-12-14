@@ -5,6 +5,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let screenGuard = ScreenGuard()
   private let deepLinks = DeepLinkBridge()
+  private let push = PushBridge()
 
   override func application(
     _ application: UIApplication,
@@ -15,12 +16,49 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    // Z's own channels (`z/screen`, `z/deeplink`): the iOS side of what
-    // MainActivity.kt answers on Android.
+    // Z's own channels (`z/screen`, `z/deeplink`, `z/push`): the iOS side of
+    // what MainActivity.kt and Firebase answer on Android.
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ZRunner") {
       screenGuard.attach(messenger: registrar.messenger())
       deepLinks.attach(messenger: registrar.messenger())
       registrar.addSceneDelegate(deepLinks)
+      push.attach(messenger: registrar.messenger())
     }
+  }
+
+  // APNs (`z/push`, PushBridge.swift). Each still goes to super, which
+  // hands it on to the plugins as before.
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    push.didRegister(deviceToken: deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    push.didFailToRegister()
+    // Only where the engine's delegate implements it: an unimplemented
+    // optional method reached through super would be an unrecognised selector.
+    if FlutterAppDelegate.instancesRespond(
+      to: #selector(
+        UIApplicationDelegate.application(_:didFailToRegisterForRemoteNotificationsWithError:)))
+    {
+      super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+    }
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    // Answered here, not by super: Firebase is linked but never started on
+    // iOS, and the one completion handler must be called exactly once.
+    push.didReceiveRemote(completion: completionHandler)
   }
 }

@@ -41,6 +41,10 @@
 	<string>Z uses the microphone to record voice messages and the sound of videos you choose to send.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Z lets you pick photos and videos from your library to send.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -2468,6 +2468,12 @@ abstract class AppLocalizations {
   /// **'When a message waits for you while Z is closed, the relay asks Google\'s Firebase Cloud Messaging to wake this device, using a token this device gave it. The wake carries no message and no sender: Google learns that this device was woken, and when. The relay keeps the token until 30 days after this device was last online, or until you turn push off.'**
   String get stPushOnHelp;
 
+  /// Under the push toggle on iOS when push is on and notifications are allowed: what push sends, and to whom. The privacy claims are exact: the relay holds a token from this device; Apple (the Apple Push Notification service) is asked to show a fixed, generic alert; the alert carries no message and no sender; Apple learns only that the device was alerted and when; 30 days. A translation that implies the notification shows the message, or that Apple learns who wrote, contradicts the design.
+  ///
+  /// In en, this message translates to:
+  /// **'When a message waits for you while Z is closed, the relay asks Apple\'s Push Notification service to show this device a generic “New message” alert, using a token this device gave it. The alert carries no message and no sender: Apple learns that this device was alerted, and when. The relay keeps the token until 30 days after this device was last online, or until you turn push off.'**
+  String get stPushOnHelpApple;
+
   /// Under the push toggle when push is off and the relay has confirmed it forgot this device's token.
   ///
   /// In en, this message translates to:
