@@ -612,6 +612,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
+      # One slot hitting Maven 429 must not cancel the other three. The
+      # compare job already fails if any slot is missing.
+      fail-fast: false
       matrix:
         include:
           - slot: a
@@ -744,13 +747,16 @@ jobs:
                         cause = cause.cause
                       }
                       def msg = text.toString()
-                      // A 429 swallowed here makes this task succeed with a
-                      // hole in the module cache. The APK step then asks
-                      // Maven again and dies. A configuration that cannot
-                      // be resolved for any other reason stays skipped.
-                      if (msg.contains('429') || msg.contains('Too Many Requests')
+                      // Only the release classpaths are needed for the APK.
+                      // A 429 on an AndroidTest or lint classpath must not
+                      // fail this task: those configurations are not in the
+                      // build, and failing here retries nothing useful while
+                      // Maven is already limiting us. A 429 on a release
+                      // classpath is a hole in the module cache, so it retries.
+                      def release = c.name.toLowerCase().contains('release')
+                      if (release && (msg.contains('429') || msg.contains('Too Many Requests')
                           || msg.contains('Could not GET') || msg.contains('timed out')
-                          || msg.contains('timeout') || msg.contains('Connection reset')) {
+                          || msg.contains('timeout') || msg.contains('Connection reset'))) {
                         throw e
                       }
                       logger.warn("skip ${p.path}:${c.name}: ${e.message}")
