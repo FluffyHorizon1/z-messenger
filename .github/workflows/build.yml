@@ -218,6 +218,12 @@ jobs:
       # says otherwise — that is the specific way a release checklist misleads.
       - name: The GA checklist matches the repository
         run: python3 tool/check_ga.py
+      - name: Android and iOS version numbers match
+        run: |
+          python3 tool/test_check_version_parity.py
+          python3 tool/check_version_parity.py
+      - name: iOS Secure Enclave and macOS keychain are wired
+        run: python3 tool/check_ios_readiness.py
       - name: App tests (incl. concurrency regression through the real relay)
         working-directory: app
         run: |
@@ -476,6 +482,30 @@ jobs:
         run: |
           flutter pub get
           flutter build macos --release
+      # macOS kills an app at launch, before any of its code runs, when its
+      # signature claims an entitlement it is not allowed (for example
+      # keychain-access-groups with no provisioning profile). Building and
+      # signing do not notice, so start the built release app and see that
+      # it is still running 20 s later.
+      - name: The release app launches
+        working-directory: app/build/macos/Build/Products/Release
+        run: |
+          APP=$(ls -d *.app | head -1)
+          codesign -d --entitlements - "$APP" 2>/dev/null || true
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          "$APP/Contents/MacOS/$EXE" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          PID=$!
+          sleep 20
+          if ! kill -0 "$PID" 2>/dev/null; then
+            echo "::error::$APP exited within 20 s of launch"
+            cat "$RUNNER_TEMP/launch.log"
+            log show --last 2m --style compact \
+              --predicate 'process == "amfid" OR process == "kernel" AND eventMessage CONTAINS[c] "AMFI"' \
+              | tail -40 || true
+            exit 1
+          fi
+          kill "$PID"
+          echo "$APP launched and was still running after 20 s."
       - name: Sign, notarize & zip (unsigned zip if no Apple secrets)
         working-directory: app/build/macos/Build/Products/Release
         env:
@@ -494,8 +524,12 @@ jobs:
             security unlock-keychain -p ci build.keychain
             security import cert.p12 -k build.keychain -P "$APPLE_CERT_PW" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain >/dev/null
+            # --preserve-metadata keeps the entitlements Xcode signed in
+            # (the sandbox, network, microphone); --force alone drops them.
             codesign --deep --force --options runtime --timestamp \
+              --preserve-metadata=entitlements \
               --sign "$APPLE_SIGN_IDENTITY" "$APP"
+            codesign -d --entitlements - "$APP" | grep -q com.apple.security.app-sandbox
             ditto -c -k --sequesterRsrc --keepParent "$APP" z-macos.zip
             xcrun notarytool submit z-macos.zip --apple-id "$APPLE_ID" \
               --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
