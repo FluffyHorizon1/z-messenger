@@ -27,6 +27,8 @@ import Security
 ///   open({iv, ct})  -> Data       (prompts)
 ///   forget()        -> nil
 /// Errors: "cancelled" | "unavailable" | "invalidated" | "failed".
+/// "unavailable" only ever means the Secure Enclave key could not be made;
+/// a prompt that was interrupted or did not complete is "failed".
 final class BioKey: NSObject {
   static let channelName = "z/biokey"
   private static let tag = Data("z_bio_passkey_v2".utf8)
@@ -120,7 +122,11 @@ final class BioKey: NSObject {
       result(FlutterError(code: "failed", message: "seal did not round-trip", details: nil))
     case .failure(let code, let message):
       forget()
-      result(FlutterError(code: code, message: message, details: nil))
+      // The key exists by now, so the confirming prompt not completing is
+      // "failed" (or "cancelled"), never "unavailable": that code is kept
+      // for a Secure Enclave key that could not be made at all.
+      let reported = code == "unavailable" ? "failed" : code
+      result(FlutterError(code: reported, message: message, details: nil))
     }
   }
 
@@ -229,8 +235,8 @@ final class BioKey: NSObject {
       return "cancelled"
     case errSecItemNotFound:
       return "invalidated"
-    case errSecInteractionNotAllowed, errSecNotAvailable:
-      return "unavailable"
+    // An interrupted or refused prompt (app in the background, locked
+    // device) is "failed": trying again later can succeed.
     default:
       return "failed"
     }
@@ -242,10 +248,8 @@ final class BioKey: NSObject {
       switch code {
       case .userCancel, .appCancel, .systemCancel, .userFallback:
         return "cancelled"
-      case .biometryNotAvailable, .biometryNotEnrolled, .passcodeNotSet, .invalidContext:
-        return "unavailable"
-      case .biometryLockout, .authenticationFailed:
-        return "failed"
+      // Biometry not ready at prompt time, an invalidated context, lockout
+      // and a failed match are all "failed": the prompt did not complete.
       default:
         return "failed"
       }
