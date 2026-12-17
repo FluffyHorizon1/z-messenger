@@ -19,13 +19,13 @@ dependencies:
   cryptography: ^2.7.0
   # dart:ffi helpers for the in-app WireGuard engine (core/wireguard/wg_ffi.dart).
   ffi: ^2.1.0
-  provider: ^6.1.2
+  provider: ^6.1.6
 
   # Encrypted local vault.
-  sqflite_common_ffi: ^2.4.7
+  sqflite_common_ffi: ^2.4.8
   # 2.x pairs with sqlite3_flutter_libs (compiled from source on
   # Linux/Windows, bundled on Android/macOS) — no binary downloads at build.
-  sqlite3: ^3.5.2
+  sqlite3: ^3.9.3
   sqlite3_flutter_libs: ^0.6.0+eol
   path_provider: ^2.1.4
   path: ^1.9.0
@@ -35,7 +35,7 @@ dependencies:
   # whose native libraries are 16 KB-page aligned — a Play requirement for
   # Android 15+ targets, checked on every build by app/tool/check_16k.sh.
   qr_flutter: ^4.1.0
-  mobile_scanner: ^7.5.0
+  mobile_scanner: ^7.5.1
 
   # Attachments.
   file_picker: ^10.2.4
