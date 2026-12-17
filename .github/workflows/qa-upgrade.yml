@@ -1,0 +1,109 @@
+# QA: cross-version upgrade (4.11.1 -> 5.0.0) and push / handles / KT
+# smoke, for the 5.0.0 release-candidate sign-off. Test-only: builds and
+# publishes nothing, needs no secrets.
+name: qa-upgrade
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qa-upgrade.yml'
+      - 'app/test/upgrade_handoff_test.dart'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.44.7'
+  # 4.11.1+255: the merge of release/4.11.1 (#91). There is no v4.11.1 tag.
+  BASELINE_SHA: 940a75c
+
+jobs:
+  upgrade:
+    name: Upgrade 4.11.1 -> 5.0.0 (identities, chats, handle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: new
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: old
+          fetch-depth: 0
+      - name: Check out 4.11.1 in old/
+        working-directory: old
+        run: |
+          git checkout --quiet "$BASELINE_SHA"
+          grep -n '^version: 4.11.1' app/pubspec.yaml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Seed with 4.11.1 (its own app, relay and handle log)
+        run: |
+          mkdir -p "$RUNNER_TEMP/zup"
+          cp new/app/test/upgrade_handoff_test.dart old/app/test/
+          (cd old/server && npm install --no-audit --no-fund)
+          (cd old/kt && npm install --no-audit --no-fund)
+          cd old/app
+          flutter pub get
+          Z_UPGRADE_PHASE=seed Z_UPGRADE_DIR="$RUNNER_TEMP/zup" \
+            flutter test --concurrency=1 test/upgrade_handoff_test.dart
+      - name: Verify with 5.0.0 (same data directory)
+        run: |
+          (cd new/server && npm install --no-audit --no-fund)
+          (cd new/kt && npm install --no-audit --no-fund)
+          cd new/app
+          grep -n '^version: 5.0.0' pubspec.yaml
+          flutter pub get
+          Z_UPGRADE_PHASE=verify Z_UPGRADE_DIR="$RUNNER_TEMP/zup" \
+            flutter test --concurrency=1 test/upgrade_handoff_test.dart
+
+  smoke:
+    name: Smoke (push, handles, key transparency)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Relay push, auth and handle-mailbox tests
+        working-directory: server
+        run: |
+          npm install --no-audit --no-fund
+          ls test/*.test.js | grep -iE 'push|intro|handle|auth' | tee /tmp/relay-smoke.txt
+          node --test --test-reporter=spec $(cat /tmp/relay-smoke.txt)
+      - name: Key transparency and handle log (full kt suite)
+        working-directory: kt
+        run: |
+          npm install --no-audit --no-fund
+          node --test --test-reporter=spec test/*.test.js
+      - name: Protocol through the real relay (push ack, handles, relay)
+        working-directory: protocol
+        run: |
+          dart pub get
+          dart test --reporter=expanded test/relay_push_ack_test.dart \
+            test/handles_test.dart test/handle_rule_diff_test.dart \
+            test/relay_integration_test.dart
+      - name: App push, handles and KT (real relay and log)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test --concurrency=1 --reporter=expanded \
+            test/push_registration_test.dart \
+            test/handle_flow_test.dart test/handle_inbox_test.dart \
+            test/handle_lookup_test.dart \
+            test/key_transparency_test.dart test/kt_witness_test.dart \
+            test/kt_lookup_rules_test.dart test/kt_private_lookup_test.dart \
+            test/kt_publish_retry_test.dart test/kt_replay_absence_test.dart \
+            test/devlist_transparency_test.dart

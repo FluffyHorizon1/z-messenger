@@ -52,6 +52,10 @@ UNCITED_OK = {
         "one Play assesses separately; not a claim about secrecy",
     "app/test/edge_to_edge_test.dart":
         "system-bar insets on Android 15+; a layout property, not a secret-carrying path",
+    "app/test/upgrade_handoff_test.dart":
+        "the 4.11.1 to 5.0.0 release-candidate handoff. Every test skips "
+        "unless qa-upgrade.yml sets Z_UPGRADE_PHASE, so it is not a standing "
+        "claim about the build an auditor reads",
     "app/test/paging_test.dart":
         "that a 50,000-message thread opens by loading one page — a performance "
         "property; the sealing of those rows is C11's, not this test's",
