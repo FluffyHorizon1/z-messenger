@@ -418,6 +418,20 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # flutter-action's setup.sh extracts the SDK with unzip. Some
+      # windows-latest images do not have it on PATH (exit 127). Use Git's
+      # unzip.exe where the image has one; otherwise Chocolatey installs a
+      # pinned version, so the job never runs whatever the feed serves next.
+      - name: Ensure unzip is on PATH
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }
+          $git = "C:\Program Files\Git\usr\bin"
+          if (Test-Path "$git\unzip.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value $git
+            exit 0
+          }
+          choco install unzip --version=6.0.0.20250209 -y --no-progress
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
@@ -612,6 +626,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
+      # One slot hitting Maven 429 must not cancel the other three. The
+      # compare job already fails if any slot is missing.
+      fail-fast: false
       matrix:
         include:
           - slot: a
@@ -737,6 +754,25 @@ jobs:
                     try {
                       c.incoming.files.each { f -> f.length() }
                     } catch (Exception e) {
+                      def text = new StringBuilder(e.toString())
+                      def cause = e.cause
+                      while (cause != null) {
+                        text.append(' ').append(cause.toString())
+                        cause = cause.cause
+                      }
+                      def msg = text.toString()
+                      // Only the release classpaths are needed for the APK.
+                      // A 429 on an AndroidTest or lint classpath must not
+                      // fail this task: those configurations are not in the
+                      // build, and failing here retries nothing useful while
+                      // Maven is already limiting us. A 429 on a release
+                      // classpath is a hole in the module cache, so it retries.
+                      def release = c.name.toLowerCase().contains('release')
+                      if (release && (msg.contains('429') || msg.contains('Too Many Requests')
+                          || msg.contains('Could not GET') || msg.contains('timed out')
+                          || msg.contains('timeout') || msg.contains('Connection reset'))) {
+                        throw e
+                      }
                       logger.warn("skip ${p.path}:${c.name}: ${e.message}")
                     }
                   }
@@ -786,9 +822,12 @@ jobs:
         # reproducible, and it must run on pull requests, where secrets are
         # not available. Gradle is offline (set by the resolve step): the
         # artifacts are already in the module cache, and this step is not
-        # retried.
+        # retried. GRADLE_OPTS repeats the offline flag as a system property
+        # because a user gradle.properties entry was not enough: slot c still
+        # issued a GET and Maven answered 429.
         run: |
           flutter pub get
+          export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.offline=true"
           flutter build apk --release
       # Enough to tell a path difference from a machine difference without
       # downloading 80 MB and guessing: the build id is a hash of the linked
