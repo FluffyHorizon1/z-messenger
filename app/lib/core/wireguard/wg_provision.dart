@@ -123,6 +123,10 @@ String? solveHashcash(
   return null;
 }
 
+/// Extra registration attempts, each with a fresh challenge, after the
+/// service answers 403 to a proof of work that went stale.
+const int kWgRegisterRetries = 2;
+
 /// The highest proof-of-work difficulty the client will work for (about 4M
 /// hashes on average, seconds on a phone). The provisioning service never
 /// issues more; a higher one is treated as a broken service.
@@ -196,6 +200,19 @@ class WgProvisioner {
     }
   }
 
+  /// True when [loadConfigJson] has to ask the service: no registration
+  /// for this device's key is cached, or it is due for a refresh.
+  Future<bool> needsRegistration() async {
+    try {
+      final kp = await keys.loadOrCreate();
+      final cached = await _readCache(kp.publicKeyBase64);
+      return cached == null ||
+          _nowMs() - cached.at >= refreshAfter.inMilliseconds;
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Forgets the cached registration so the next start registers again.
   /// For the tunnel's recovery path: call it when a handshake never arrives
   /// with the cached config or the service refuses this key (the exit may
@@ -257,13 +274,21 @@ class WgProvisioner {
   /// service being unreachable, busy or failing.
   Future<({WgConfig? config, bool refused})> _register(String pub) async {
     try {
-      final token = await _token(pub);
-      final res = await _http(
-        'POST',
-        _url('/v1/wg/register'),
-        body: jsonEncode({'pubkey': pub, 'token': token ?? ''}),
-        timeout: timeout,
-      );
+      // The service may raise the proof-of-work difficulty while a solution
+      // is being worked out, and then answers 403 to it. Ask for a fresh
+      // challenge and try again, a couple of times; a 403 that persists
+      // is then a refusal like any other.
+      late WgHttpResult res;
+      for (var attempt = 0; attempt <= kWgRegisterRetries; attempt++) {
+        final token = await _token(pub);
+        res = await _http(
+          'POST',
+          _url('/v1/wg/register'),
+          body: jsonEncode({'pubkey': pub, 'token': token ?? ''}),
+          timeout: timeout,
+        );
+        if (res.status != 403) break;
+      }
       if (res.status != 200) {
         final refused =
             res.status >= 400 && res.status < 500 && res.status != 429;
