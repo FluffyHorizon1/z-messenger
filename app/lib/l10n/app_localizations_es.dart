@@ -3707,4 +3707,28 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get wgSave => 'Guardar';
+
+  @override
+  String get wgSwitchTitle => 'Conectar mediante el servidor WireGuard de Z';
+
+  @override
+  String get wgStateProtected => 'Protegido';
+
+  @override
+  String get wgStateDirect => 'Directo';
+
+  @override
+  String get wgStateConnecting => 'Conectando…';
+
+  @override
+  String get wgHelpProtected =>
+      'Z llega a su relé a través del servidor WireGuard de Z, por lo que el relé no ve tu dirección IP. La ve en su lugar quien opera el servidor. Los mensajes van cifrados de extremo a extremo en ambos casos.';
+
+  @override
+  String get wgHelpDirect =>
+      'Z se conecta a su relé directamente, por lo que el relé puede ver tu dirección IP. Los mensajes siguen cifrados de extremo a extremo.';
+
+  @override
+  String get wgHelpOff =>
+      'Desactivado. Z se conecta a su relé directamente, por lo que el relé puede ver tu dirección IP.';
 }

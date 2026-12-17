@@ -2,9 +2,12 @@
 // key store and dev settings, routing the relay WebSocket through the
 // engine's loopback proxy, and a ChangeNotifier for the developer tile.
 //
-// Off in release builds (wg_flag.dart). When on, the tunnel is tried in the
-// background after the transport has started. Z keeps dialling the relay
-// directly until (and unless) the tunnel is up, so messaging never waits.
+// Release builds: on by default when the build carries the exit's pinned key
+// and a provisioning URL (wg_flag.dart, "managed"); each device registers its
+// own public key (wg_provision.dart). Otherwise off. Debug builds: the
+// prototype switch. When on, the tunnel is tried in the background after the
+// transport has started. Z keeps dialling the relay directly until (and
+// unless) the tunnel is up, so messaging never waits.
 
 import 'dart:async';
 import 'dart:io';
@@ -18,11 +21,16 @@ import '../vault.dart';
 import 'wg_ffi.dart';
 import 'wg_flag.dart';
 import 'wg_keys.dart';
+import 'wg_provision.dart';
 import 'wg_tunnel.dart';
 
 /// Developer-settings keys. Both sealed (not on `Vault.plainKeys`).
 const String wgDevEnabledKey = 'wg_dev_enabled';
 const String wgDevConfigKey = 'wg_dev_config_json';
+
+/// The Settings switch for the managed tunnel: '0' is off, anything else
+/// (including absent) is on. Sealed like the other wg_ keys.
+const String wgUserEnabledKey = 'wg_user_enabled';
 
 class WgVaultStore implements WgSecretStore {
   WgVaultStore(this._vault);
@@ -43,12 +51,25 @@ HttpClient tunnelHttpClient(WgSession s, String host) => HttpClient()
   ..findProxy = (uri) => uri.host == host ? s.proxyDirective : 'DIRECT';
 
 class WgExit extends ChangeNotifier {
-  WgExit._(this._vault, this._transport, WgEngine engine) {
+  WgExit._(
+    this._vault,
+    this._transport,
+    WgEngine engine, {
+    required this.managed,
+    WgProvisioner Function(WgKeyManager keys, WgSecretStore store)? provisioner,
+  }) {
+    if (managed) {
+      _provisioner = (provisioner ?? _defaultProvisioner)(keys, _store);
+    }
     controller = WgController(
       engine: engine,
-      loadConfigJson: () => _vault.kvGet(wgDevConfigKey),
+      loadConfigJson: () => _configJson(engine),
       keys: keys,
-      enabled: () => wgPrototypeEnabled(devSetting: _devEnabled),
+      enabled: () => wgPrototypeEnabled(
+        devSetting: _devEnabled,
+        managed: managed,
+        userEnabled: _userEnabled,
+      ),
       relayTarget: () => relayTargetFor(_transport.serverUrl),
       onRouteChanged: (_) => unawaited(_reroute()),
     );
@@ -63,10 +84,51 @@ class WgExit extends ChangeNotifier {
   final Vault _vault;
   final Transport _transport;
   late final WgController controller;
-  late final WgKeyManager keys = WgKeyManager(WgVaultStore(_vault));
+  late final WgSecretStore _store = WgVaultStore(_vault);
+  late final WgKeyManager keys = WgKeyManager(_store);
+  WgProvisioner? _provisioner;
   StreamSubscription<WgStatus>? _sub;
   Timer? _health;
   bool _devEnabled = false;
+  bool _userEnabled = true;
+
+  /// True for a build that carries the exit's pinned key and provisioning
+  /// URL: the tunnel is on by default and each device provisions itself.
+  final bool managed;
+
+  static WgProvisioner _defaultProvisioner(
+    WgKeyManager keys,
+    WgSecretStore store,
+  ) =>
+      WgProvisioner(
+        keys: keys,
+        store: store,
+        serverPublicKey: kWgServerPublicKey,
+        provisionUrl: kWgProvisionUrl,
+        endpoint: kWgEndpoint,
+      );
+
+  /// The config the controller starts from. Managed: this device's own
+  /// provisioned config, fetched only once the engine library is known to
+  /// load, so a build without the engine never contacts the service.
+  /// Otherwise: the pasted developer config.
+  Future<String?> _configJson(WgEngine engine) async {
+    final prov = _provisioner;
+    if (prov == null) return _vault.kvGet(wgDevConfigKey);
+    if (!engine.load()) return null;
+    return prov.loadConfigJson();
+  }
+
+  /// The Settings switch, on unless the user turned it off.
+  bool get userEnabled => _userEnabled;
+
+  /// True while the tunnel is wanted: the relay is "Protected" once it is up
+  /// and "Direct" otherwise.
+  bool get wanted => wgPrototypeEnabled(
+        devSetting: _devEnabled,
+        managed: managed,
+        userEnabled: _userEnabled,
+      );
   HttpClient? _client;
   LinkStatus? _lastLink;
   bool _attemptViaExit = false;
@@ -74,16 +136,31 @@ class WgExit extends ChangeNotifier {
   bool get devEnabled => _devEnabled;
   WgStatus get status => controller.status;
 
-  /// Starts the prototype in the background. Returns null (and does
-  /// nothing) in release builds. A build without the engine library (or,
-  /// on iOS, without wgnet.xcframework linked in) falls back to direct.
-  static Future<WgExit?> start(Vault vault, Transport transport) async {
-    if (kWgIsRelease || !wgPlatformSupported(Platform.operatingSystem)) {
-      return null;
-    }
+  /// Starts the tunnel in the background. Returns null (and does nothing)
+  /// in a release build that is not managed. A build without the engine
+  /// library (or, on iOS, without wgnet.xcframework linked in) falls back to
+  /// direct.
+  static Future<WgExit?> start(
+    Vault vault,
+    Transport transport, {
+    WgEngine? engine,
+    bool? managed,
+    WgProvisioner Function(WgKeyManager keys, WgSecretStore store)? provisioner,
+  }) async {
+    final isManaged =
+        managed ?? (kWgManaged && wgManagedPlatform(Platform.operatingSystem));
+    if (!isManaged && kWgIsRelease) return null;
+    if (!wgPlatformSupported(Platform.operatingSystem)) return null;
     current?.dispose();
-    final exit = WgExit._(vault, transport, FfiWgEngine());
+    final exit = WgExit._(
+      vault,
+      transport,
+      engine ?? FfiWgEngine(),
+      managed: isManaged,
+      provisioner: provisioner,
+    );
     exit._devEnabled = await vault.kvGet(wgDevEnabledKey) == '1';
+    exit._userEnabled = await vault.kvGet(wgUserEnabledKey) != '0';
     current = exit;
     unawaited(exit.controller.start());
     exit._health = Timer.periodic(
@@ -91,6 +168,18 @@ class WgExit extends ChangeNotifier {
       (_) => unawaited(exit.controller.checkHealth()),
     );
     return exit;
+  }
+
+  /// The Settings switch for the managed tunnel.
+  Future<void> setUserEnabled(bool on) async {
+    _userEnabled = on;
+    await _vault.kvPut(wgUserEnabledKey, on ? '1' : '0');
+    notifyListeners();
+    if (on) {
+      await controller.start();
+    } else {
+      await controller.stop();
+    }
   }
 
   Future<void> setDevEnabled(bool on) async {

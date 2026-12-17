@@ -334,6 +334,16 @@ jobs:
             exit 1
           fi
           "$cmake" --version | head -1
+      # The in-app WireGuard engine, built for every ABI the app ships (the
+      # runner image's NDK, the Go version from go.mod, -trimpath and an
+      # empty build id: the reproducibility slots build it the same way).
+      # Without these libraries the app still runs, but only Direct.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: z/app/native/wgnet/go.mod
+          cache-dependency-path: z/app/native/wgnet/go.sum
+      - name: WireGuard engine (libwgnet.so for arm64-v8a, armeabi-v7a, x86_64)
+        run: z/app/native/wgnet/ci_android.sh
       - working-directory: z/app
         run: |
           flutter pub get
@@ -345,6 +355,19 @@ jobs:
         run: |
           tool/check_16k.sh build/app/outputs/flutter-apk/app-release.apk
           tool/check_16k.sh build/app/outputs/bundle/release/app-release.aab
+      # The artefacts themselves, not the source: libwgnet.so for every ABI
+      # with its C entry points, the gate compiled into libapp.so, and no
+      # VpnService in the merged manifest. This build carries no ZWG_*
+      # values (secrets are not for builds that run on pull requests), so it
+      # is the Direct-only build; the Play build is checked for them too.
+      - name: WireGuard engine and gate are in the built artefacts
+        working-directory: z/app
+        run: |
+          tool/check_wg_artifact.sh build/app/outputs/flutter-apk/app-release.apk
+          tool/check_wg_artifact.sh build/app/outputs/bundle/release/app-release.aab
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            tool/check_wg_artifact.sh "build/app/outputs/flutter-apk/app-$abi-release.apk" "$abi"
+          done
       # The step above only refuses when the secret is missing. This one
       # looks at the APK itself, so a v* build that somehow still signed
       # with the debug key is also refused, even if key.properties was written.
@@ -511,6 +534,50 @@ jobs:
         with:
           name: z-macos
           path: app/build/macos/Build/Products/Release/z-macos.zip
+
+  # The WireGuard pieces that no other job runs: the Go engine's tests, the
+  # end-to-end check (real controller + real engine against a userspace exit,
+  # a TLS WebSocket echo through the tunnel, the refusals, and the fall back
+  # to direct) and the exit's peer scripts. Light, and independent of the
+  # ~90-minute test job.
+  wireguard:
+    name: WireGuard engine tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/native/wgnet/go.mod
+          cache-dependency-path: app/native/wgnet/go.sum
+      - name: Go engine tests
+        working-directory: app/native/wgnet
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            [ "$i" = 3 ] && exit 1
+            sleep 15
+          done
+          go vet ./...
+          go test -count=1 ./...
+      - name: Exit peer scripts (fake wg, no root)
+        run: bash app/tool/exit/test/peers_test.sh
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: End to end through a userspace exit (wg_e2e.dart)
+        working-directory: app
+        run: |
+          flutter pub get
+          dart run tool/wg_dev_peer.dart --out /tmp/zwg --endpoint 127.0.0.1:51830 --dns 10.66.0.1 --lan
+          (cd native/wgnet && ./build_host.sh /tmp/zwg/lib && go build -o /tmp/zwg/devexit ./cmd/devexit)
+          /tmp/zwg/devexit -conf /tmp/zwg/server/wg_confs/wg0.conf -ca /tmp/zwg/relay-ca.pem &
+          exit_pid=$!
+          trap 'kill $exit_pid 2>/dev/null || true' EXIT
+          sleep 2
+          dart run tool/wg_e2e.dart --dir /tmp/zwg --lib /tmp/zwg/lib/libwgnet.so
 
   # iOS: an UNSIGNED IPA only — a build check and a sideload/inspection
   # artifact, never a release asset (the release jobs do not download it).
@@ -776,6 +843,20 @@ jobs:
           if ! grep -q '^org.gradle.offline=' "$HOME/.gradle/gradle.properties" 2>/dev/null; then
             echo 'org.gradle.offline=true' >> "$HOME/.gradle/gradle.properties"
           fi
+      # The engine is part of the APK, so it is part of the comparison: built
+      # here at this slot's path, timezone and locale, and it must come out
+      # the same as in every other slot.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.dir }}/app/native/wgnet/go.mod
+          cache-dependency-path: ${{ matrix.dir }}/app/native/wgnet/go.sum
+      - name: WireGuard engine (libwgnet.so for arm64-v8a, armeabi-v7a, x86_64)
+        working-directory: ${{ matrix.dir }}/app
+        env:
+          TZ: ${{ matrix.tz || 'UTC' }}
+          LC_ALL: ${{ matrix.locale || 'C.UTF-8' }}
+          LANG: ${{ matrix.locale || 'C.UTF-8' }}
+        run: native/wgnet/ci_android.sh
       - name: Build release APK
         working-directory: ${{ matrix.dir }}/app
         env:
@@ -790,6 +871,9 @@ jobs:
         run: |
           flutter pub get
           flutter build apk --release
+      - name: WireGuard engine and gate are in the APK
+        working-directory: ${{ matrix.dir }}/app
+        run: tool/check_wg_artifact.sh build/app/outputs/flutter-apk/app-release.apk
       # Enough to tell a path difference from a machine difference without
       # downloading 80 MB and guessing: the build id is a hash of the linked
       # output, so if a/b agree and a/c differ, the path is the variable.
@@ -1096,7 +1180,8 @@ jobs:
             echo "# so, in a container or VM where that path is free:"
             echo "#"
             echo "#   git clone https://github.com/FluffyHorizon1/z-messenger $checkout"
-            echo "#   cd $checkout/app && flutter build apk --release"
+            echo "#   cd $checkout/app && native/wgnet/ci_android.sh   # Go from go.mod"
+            echo "#   flutter build apk --release"
             echo "#   python3 ../tool/verify_reproducible.py --content-digest \\"
             echo "#       build/app/outputs/flutter-apk/app-release.apk"
             echo "#"

@@ -971,5 +971,12 @@
   "wgPublicKeyLabel": "Clave pública WG de este dispositivo:",
   "wgCopyPublicKey": "Copiar clave pública",
   "wgClear": "Borrar",
-  "wgSave": "Guardar"
+  "wgSave": "Guardar",
+  "wgSwitchTitle": "Conectar mediante el servidor WireGuard de Z",
+  "wgStateProtected": "Protegido",
+  "wgStateDirect": "Directo",
+  "wgStateConnecting": "Conectando…",
+  "wgHelpProtected": "Z llega a su relé a través del servidor WireGuard de Z, por lo que el relé no ve tu dirección IP. La ve en su lugar quien opera el servidor. Los mensajes van cifrados de extremo a extremo en ambos casos.",
+  "wgHelpDirect": "Z se conecta a su relé directamente, por lo que el relé puede ver tu dirección IP. Los mensajes siguen cifrados de extremo a extremo.",
+  "wgHelpOff": "Desactivado. Z se conecta a su relé directamente, por lo que el relé puede ver tu dirección IP."
 }

@@ -102,6 +102,11 @@ Second build after `flutter clean`, minutes later. Identical.
 # SHA256SUMS.txt.
 git clone https://github.com/FluffyHorizon1/z-messenger <path>
 cd <path>/app
+# From 5.1.0 the APK carries the in-app WireGuard engine (libwgnet.so). Build
+# it first: Go at the version in native/wgnet/go.mod, and the NDK version the
+# Flutter SDK pins (the script finds and checks it). -trimpath, an empty build
+# id and no VCS stamp make it path-independent.
+native/wgnet/ci_android.sh
 flutter build apk --release
 python3 ../tool/verify_reproducible.py \
     <ours>.apk build/app/outputs/flutter-apk/app-release.apk
