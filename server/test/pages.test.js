@@ -381,6 +381,14 @@ test('copy matches what this version of the app actually does', async () => {
   assert.ok(/Nothing goes to either if\s+you never claim or look up a handle/.test(privacy), 'privacy keeps handles optional');
   assert.ok(!/independent witness/i.test(privacy), 'privacy claims an independent witness');
   assert.ok(home.includes('Post-quantum after the first round trip'), 'PQ heading');
+  assert.ok(
+    home.includes('Linking a device mixes an ML-KEM-768 secret'),
+    'home still calls device linking classical'
+  );
+  assert.ok(
+    !/linking a device[^.]{0,40}classical/i.test(home),
+    'home says linking a device is classical'
+  );
 
   const download = pages.find((p) => p.path === '/download').body;
   assert.ok(download.includes('reproducible Android builds'), 'download scopes the rebuild');
@@ -394,6 +402,22 @@ test('copy matches what this version of the app actually does', async () => {
   const security = pages.find((p) => p.path === '/security').body.replace(/\s+/g, ' ');
   assert.ok(security.includes('Reproducible Android builds'), 'security scopes the rebuild');
   assert.ok(/from a conversation's first round trip/i.test(security), 'PQ starts after the round trip');
+  assert.ok(
+    /Linking a device mixes an ML-KEM-768 secret into that ceremony/.test(security),
+    'security still calls device linking classical'
+  );
+  assert.ok(
+    /ceremony of an invite this version makes stay classical/.test(security),
+    'security does not scope the classical invite to the one this version makes'
+  );
+  assert.ok(
+    /invite of version 3, which this version opens/.test(security),
+    'security omits that this version opens a version-3 invite'
+  );
+  assert.ok(
+    !/linking a device are classical|and linking a device are classical/i.test(security),
+    'security says linking a device is classical'
+  );
 
   const about = pages.find((p) => p.path === '/about').body;
   assert.ok(/not open\s+source/.test(about), 'about states the licence');
