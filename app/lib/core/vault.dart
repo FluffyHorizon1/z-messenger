@@ -926,9 +926,10 @@ class Vault {
     try {
       final existing = await storage.read('z_device_secret');
       if (existing != null) return (zp.unb64(existing), false);
-      // macOS builds before the keychain-access-groups entitlement could
-      // not write the keychain, so this secret lived in .device. Copy those
-      // bytes in. A new random secret would not unwrap the master key.
+      // Where the keychain could not be written (macOS builds that are not
+      // signed with a provisioning profile), this secret lives in .device.
+      // Once the keychain works, copy those bytes in. A new random secret
+      // would not unwrap the master key.
       final Uint8List fresh;
       if (isMacOS && await file.exists()) {
         fresh = zp.unb64((await file.readAsString()).trim());

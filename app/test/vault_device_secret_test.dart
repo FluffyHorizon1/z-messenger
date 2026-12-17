@@ -1,7 +1,7 @@
 // The device secret that helps wrap the vault's master key lives in the OS
 // keystore, or in a 0600 .device file where the keystore could not be
 // written. These cover moving it into the keystore once that works (macOS,
-// after the keychain entitlement) without locking anyone out of their vault.
+// once a signed build can write it) without locking anyone out of their vault.
 
 import 'dart:io';
 

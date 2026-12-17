@@ -482,18 +482,16 @@ jobs:
         run: |
           flutter pub get
           flutter build macos --release
-      # The vault keeps its device secret in the keychain only if the app
-      # carries keychain-access-groups. Check the built bundle has it, and
-      # that macOS starts the app with it rather than refusing at launch.
-      - name: The release app carries the keychain entitlement and launches
+      # macOS kills an app at launch, before any of its code runs, when its
+      # signature claims an entitlement it is not allowed (for example
+      # keychain-access-groups with no provisioning profile). Building and
+      # signing do not notice, so start the built release app and see that
+      # it is still running 20 s later.
+      - name: The release app launches
         working-directory: app/build/macos/Build/Products/Release
         run: |
           APP=$(ls -d *.app | head -1)
-          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/ents.plist"
-          if ! grep -q keychain-access-groups "$RUNNER_TEMP/ents.plist"; then
-            echo "::error::$APP is not signed with keychain-access-groups"
-            exit 1
-          fi
+          codesign -d --entitlements - "$APP" 2>/dev/null || true
           EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
           "$APP/Contents/MacOS/$EXE" > "$RUNNER_TEMP/launch.log" 2>&1 &
           PID=$!
@@ -501,10 +499,13 @@ jobs:
           if ! kill -0 "$PID" 2>/dev/null; then
             echo "::error::$APP exited within 20 s of launch"
             cat "$RUNNER_TEMP/launch.log"
+            log show --last 2m --style compact \
+              --predicate 'process == "amfid" OR process == "kernel" AND eventMessage CONTAINS[c] "AMFI"' \
+              | tail -40 || true
             exit 1
           fi
           kill "$PID"
-          echo "$APP launched with keychain-access-groups."
+          echo "$APP launched and was still running after 20 s."
       - name: Sign, notarize & zip (unsigned zip if no Apple secrets)
         working-directory: app/build/macos/Build/Products/Release
         env:
@@ -524,11 +525,11 @@ jobs:
             security import cert.p12 -k build.keychain -P "$APPLE_CERT_PW" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain >/dev/null
             # --preserve-metadata keeps the entitlements Xcode signed in
-            # (keychain-access-groups among them); --force alone drops them.
+            # (the sandbox, network, microphone); --force alone drops them.
             codesign --deep --force --options runtime --timestamp \
               --preserve-metadata=entitlements \
               --sign "$APPLE_SIGN_IDENTITY" "$APP"
-            codesign -d --entitlements :- "$APP" | grep -q keychain-access-groups
+            codesign -d --entitlements - "$APP" | grep -q com.apple.security.app-sandbox
             ditto -c -k --sequesterRsrc --keepParent "$APP" z-macos.zip
             xcrun notarytool submit z-macos.zip --apple-id "$APPLE_ID" \
               --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait

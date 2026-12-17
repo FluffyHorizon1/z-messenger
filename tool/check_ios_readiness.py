@@ -41,12 +41,6 @@ REQUIRED = {
     "app/ios/Runner/Info.plist": [
         "NSFaceIDUsageDescription",
     ],
-    "app/macos/Runner/DebugProfile.entitlements": [
-        "keychain-access-groups",
-    ],
-    "app/macos/Runner/Release.entitlements": [
-        "keychain-access-groups",
-    ],
 }
 
 
@@ -61,6 +55,16 @@ def _body(text: str, name: str) -> str:
 
 def problems(root: Path) -> list[str]:
     out: list[str] = []
+    # keychain-access-groups needs a provisioning profile. Without one,
+    # macOS kills the app at launch, so neither macOS entitlements file may
+    # claim it until the macOS build is signed with a profile.
+    for rel in (
+        "app/macos/Runner/DebugProfile.entitlements",
+        "app/macos/Runner/Release.entitlements",
+    ):
+        path = root / rel
+        if path.is_file() and "keychain-access-groups" in path.read_text():
+            out.append(f"{rel} claims keychain-access-groups, which stops the app launching without a provisioning profile")
     bio = root / "app/ios/Runner/BioKey.swift"
     if bio.is_file():
         text = bio.read_text()
@@ -92,7 +96,7 @@ def main() -> int:
         for item in found:
             print(f"  - {item}")
         return 1
-    print("iOS Secure Enclave biometrics and the macOS keychain entitlement are wired.")
+    print("iOS Secure Enclave biometrics are wired; the macOS entitlements launch without a profile.")
     return 0
 
 
