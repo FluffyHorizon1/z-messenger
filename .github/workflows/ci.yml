@@ -18,14 +18,9 @@ on:
 permissions:
   contents: read
 
-# Cancel a superseded run of a branch or pull request, never one on main or a
-# tag. `cancel-in-progress: false` is not enough on its own: GitHub keeps one
-# running run and one pending run per group, and a newly queued run replaces
-# the pending one, so a burst of merges still drops the middle runs. Main and
-# tags therefore get their own group per run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Same SDK as build.yml, so format and analyze see the toolchain that ships.

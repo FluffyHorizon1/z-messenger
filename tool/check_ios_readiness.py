@@ -36,7 +36,7 @@ REQUIRED = {
     ],
     "app/lib/core/vault.dart": [
         "mOptions: MacOsOptions()",
-        "Platform.isMacOS && await file.exists()",
+        "isMacOS && await file.exists()",
     ],
     "app/ios/Runner/Info.plist": [
         "NSFaceIDUsageDescription",
@@ -50,8 +50,29 @@ REQUIRED = {
 }
 
 
+def _body(text: str, name: str) -> str:
+    """The text of the Swift function name, up to the next private func."""
+    start = text.find(f"private func {name}(")
+    if start < 0:
+        return ""
+    end = text.find("private func ", start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
 def problems(root: Path) -> list[str]:
     out: list[str] = []
+    bio = root / "app/ios/Runner/BioKey.swift"
+    if bio.is_file():
+        text = bio.read_text()
+        # "unavailable" means only that a Secure Enclave key could not be
+        # made. A prompt that did not complete comes back as "failed" (or
+        # "cancelled"), so Dart reports it instead of enrolling another way.
+        for fn in ("codeForStatus", "codeForError"):
+            body = _body(text, fn)
+            if not body:
+                out.append(f"BioKey.swift has no {fn}")
+            elif '"unavailable"' in body:
+                out.append(f"BioKey.swift {fn} maps a prompt error to unavailable")
     for rel, needles in REQUIRED.items():
         path = root / rel
         if not path.is_file():
