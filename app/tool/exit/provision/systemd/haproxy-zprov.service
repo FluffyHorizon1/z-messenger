@@ -9,7 +9,7 @@ Wants=network-online.target
 [Service]
 Type=notify
 ExecStartPre=/usr/sbin/haproxy -c -q -f /etc/zexit/haproxy-zprov.cfg
-ExecStart=/usr/sbin/haproxy -Ws -f /etc/zexit/haproxy-zprov.cfg -p /run/haproxy-zprov.pid
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/zexit/haproxy-zprov.cfg
 ExecReload=/bin/kill -USR2 $MAINPID
 Restart=on-failure
 NoNewPrivileges=true

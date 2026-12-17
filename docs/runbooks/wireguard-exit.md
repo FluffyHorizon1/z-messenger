@@ -19,7 +19,7 @@ runbook uses placeholders in angle brackets and documentation-range addresses.
 | name | what it is | where it comes from |
 |---|---|---|
 | `<EXIT_PUBLIC_IP_OR_NAME>` | the exit's public IPv4 address (what devices dial on UDP 51821) | the host |
-| `<PUBLIC_INTERFACE>` | the host's public network interface | `ip -4 route get 1.1.1.1` |
+| `<PUBLIC_INTERFACE>` | the host's public network interface | `ip -4 route show default` |
 | `<HOST_UPSTREAM_RESOLVER_IP>` | the host's own resolver, **not** the existing VPN's tunnel DNS | `/etc/resolv.conf` |
 | `<PROVISION_HOSTNAME>` | a DNS name for the provisioning TLS front end | a DNS record pointing at the exit's public address, **DNS only (not proxied)**, because the exit terminates TLS itself |
 | certificate for it | chain + private key from a public CA, in one file | any ACME client; renewal is on you (see step 9) |
@@ -70,7 +70,7 @@ systemctl disable --now haproxy 2>/dev/null || true   # only if nothing else on 
 
 ```sh
 cp -r app/tool/exit /opt/zexit        # from a checkout of this repository
-install -d -m 700 /etc/zexit
+install -d -m 700 /etc/zexit /var/lib/zexit      # /var/lib/zexit holds the peer list
 cp -n /opt/zexit/zexit.env.example /etc/zexit/zexit.env
 cp -n /opt/zexit/provision/provision.env.example /etc/zexit/provision.env
 chmod 600 /etc/zexit/zexit.env /etc/zexit/provision.env

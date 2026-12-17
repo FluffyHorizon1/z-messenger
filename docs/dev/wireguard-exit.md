@@ -127,12 +127,19 @@ with the `ip filter` tables iptables-nft creates.
   never shook hands and were added more than N days ago.
 - Both share the lock; neither stores any identity data.
 - Tests: `app/tool/exit/test/peers_test.sh` (fake `wg`, no root).
-- For real use, devices need a way to register a WG key without tying it to
-  a Z identity or a payment record (anonymous token, shared exit keys, or
-  registration through the relay with an unlinkable token). To be designed
-  with the PM.
+- Devices register their own key through the provisioning service in
+  `app/tool/exit/provision/`: a proof-of-work challenge, no Z identity or
+  payment record, per-source and global rate limits in RAM, and a root-side
+  helper reached over a unix socket. API and privilege split:
+  [`wireguard-provisioning.md`](wireguard-provisioning.md).
+- `zexit-prune.timer` runs `prune-peers.sh` daily.
 
 ## Install runbook
+
+The complete, current runbook (including the provisioning service, the timer,
+the "existing VPN untouched" checks and the build secret names) is
+[`docs/runbooks/wireguard-exit.md`](../runbooks/wireguard-exit.md). The
+shorter list below is kept for the exit alone.
 
 Every step is safe to repeat. Run as root on the exit. Nothing here edits the
 existing VPN's interface, keys, config or firewall rules.
@@ -178,8 +185,9 @@ existing VPN's interface, keys, config or firewall rules.
    - add a test device with `add-peer.sh`, run the app with the printed
      JSON, and confirm the relay connects through the exit; a browser on the
      same device is unaffected (no full tunnel).
-9. **Prune timer:** a daily systemd timer or cron entry running
-   `/opt/zexit/prune-peers.sh`.
+9. **Prune timer:** `cp /opt/zexit/zexit-prune.{service,timer}
+   /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now
+   zexit-prune.timer`.
 
 ### Rollback
 
