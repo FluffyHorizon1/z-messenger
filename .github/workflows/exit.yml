@@ -41,7 +41,7 @@ jobs:
       - name: shellcheck
         run: |
           set -eu
-          shellcheck -x app/tool/exit/*.sh app/tool/exit/provision/*.sh \
+          shellcheck -x -P SCRIPTDIR app/tool/exit/*.sh app/tool/exit/provision/*.sh \
             app/tool/exit/provision/zexit-register-helper app/tool/exit/test/*.sh
       - name: Peer scripts and root helper (fake wg, no root)
         run: bash app/tool/exit/test/peers_test.sh
