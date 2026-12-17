@@ -886,6 +886,72 @@ void main() {
       expect(await p.loadConfigJson(), isNotNull);
     });
 
+    test('403 on a stale proof of work: fresh challenge, retried, then ok',
+        () async {
+      var challenges = 0;
+      var posts = 0;
+      Future<WgHttpResult> h(
+        String method,
+        Uri url, {
+        String? body,
+        required Duration timeout,
+      }) async {
+        if (url.path == '/v1/wg/challenge') {
+          challenges++;
+          return WgHttpResult(
+              200, jsonEncode({'challenge': 'c$challenges', 'difficulty': 0}));
+        }
+        posts++;
+        if (posts < 3) return const WgHttpResult(403, '');
+        return http(method, url, body: body, timeout: timeout);
+      }
+
+      final p = WgProvisioner(
+        keys: keys,
+        store: store,
+        serverPublicKey: serverKey,
+        provisionUrl: 'https://provision.example.test',
+        http: h,
+        nowMs: () => now,
+      );
+      expect(await p.loadConfigJson(), isNotNull);
+      expect(challenges, 3);
+      expect(posts, 3);
+    });
+
+    test('403 every time: gives up after the retries, as a refusal', () async {
+      final p = prov();
+      await p.loadConfigJson();
+      now += const Duration(days: 8).inMilliseconds;
+      var posts = 0;
+      final q = WgProvisioner(
+        keys: keys,
+        store: store,
+        serverPublicKey: serverKey,
+        provisionUrl: 'https://provision.example.test',
+        http: (m, u, {body, required timeout}) async {
+          if (u.path == '/v1/wg/challenge') return const WgHttpResult(404, '');
+          posts++;
+          return const WgHttpResult(403, '');
+        },
+        nowMs: () => now,
+      );
+      expect(await q.loadConfigJson(), isNull);
+      expect(posts, kWgRegisterRetries + 1);
+      expect(await q.needsRegistration(), isTrue);
+    });
+
+    test('other 4xx: one attempt, key refused and cache dropped', () async {
+      final p = prov();
+      await p.loadConfigJson();
+      now += const Duration(days: 8).inMilliseconds;
+      registerStatus = 400;
+      final before = registers;
+      expect(await p.loadConfigJson(), isNull);
+      expect(registers, before + 1);
+      expect(await p.needsRegistration(), isTrue);
+    });
+
     test('rate limited or unreachable: the older registration is kept',
         () async {
       final p = prov();

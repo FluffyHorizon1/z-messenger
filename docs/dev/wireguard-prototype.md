@@ -52,7 +52,10 @@ WireGuard (wireguard-go on gVisor netstack) in a small native library,
   the tunnel attempt). Once it is up, the relay link moves over to it. In a
   managed build a failed registration (no config yet) is retried the same
   way while the app runs, so the device registers again as soon as the
-  service is back. Flag off, a typed-in config missing or bad, or a
+  service is back. If the service answers 403 to a registration (its
+  proof-of-work difficulty can rise while one is being solved), the device
+  asks for a fresh challenge and tries again, up to twice, before treating
+  it as refused. Flag off, a typed-in config missing or bad, or a
   missing library are not retried.
 - **Local proxy limits.** A connection to the loopback proxy has 1 s to send
   its whole CONNECT request (4 KB at most). Up to 64 connections may be
