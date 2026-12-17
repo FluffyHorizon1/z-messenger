@@ -419,8 +419,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # flutter-action's setup.sh extracts the SDK with unzip. Some
-      # windows-latest images do not have it on PATH (exit 127). Git for
-      # Windows ships unzip.exe; otherwise Chocolatey installs it.
+      # windows-latest images do not have it on PATH (exit 127). Use Git's
+      # unzip.exe where the image has one; otherwise Chocolatey installs a
+      # pinned version, so the job never runs whatever the feed serves next.
       - name: Ensure unzip is on PATH
         shell: pwsh
         run: |
@@ -430,7 +431,7 @@ jobs:
             Add-Content -Path $env:GITHUB_PATH -Value $git
             exit 0
           }
-          choco install unzip -y --no-progress
+          choco install unzip --version=6.0.0.20250209 -y --no-progress
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
