@@ -168,7 +168,8 @@ class WgProvisioner {
           _nowMs() - cached.at < refreshAfter.inMilliseconds) {
         return jsonEncode(cached.config.toJson());
       }
-      final fresh = await _register(kp.publicKeyBase64);
+      final reg = await _register(kp.publicKeyBase64);
+      final fresh = reg.config;
       if (fresh != null) {
         await store.write(
           wgProvisionedKey,
@@ -182,6 +183,12 @@ class WgProvisioner {
         );
         return jsonEncode(fresh.toJson());
       }
+      // The service refused this key outright: whatever is cached for it is
+      // no longer valid at the exit either.
+      if (reg.refused) {
+        await invalidate();
+        return null;
+      }
       // The service is unreachable: an older registration may still work.
       return cached == null ? null : jsonEncode(cached.config.toJson());
     } catch (_) {
@@ -194,9 +201,30 @@ class WgProvisioner {
   /// with the cached config or the service refuses this key (the exit may
   /// have pruned an idle peer). Never throws.
   Future<void> invalidate() async {
+    _missedHandshakes = 0;
     try {
       await store.delete(wgProvisionedKey);
     } catch (_) {}
+  }
+
+  /// Consecutive tunnel starts with this device's config that got no
+  /// handshake from the exit.
+  int _missedHandshakes = 0;
+
+  /// After this many such starts in a row the cached registration is
+  /// dropped, so the next start registers again. The exit frees peers that
+  /// never complete a handshake after a few hours.
+  static const int missedHandshakeLimit = 2;
+
+  /// Tells the provisioner how a tunnel start with its config went: [ok] is
+  /// a verified handshake, false is none (or a stale one). Never throws.
+  Future<void> noteHandshake({required bool ok}) async {
+    if (ok) {
+      _missedHandshakes = 0;
+      return;
+    }
+    _missedHandshakes++;
+    if (_missedHandshakes >= missedHandshakeLimit) await invalidate();
   }
 
   Future<({WgConfig config, int at})?> _readCache(String pub) async {
@@ -224,7 +252,10 @@ class WgProvisioner {
     return Uri.parse('$base$path');
   }
 
-  Future<WgConfig?> _register(String pub) async {
+  /// The registration, or why there is none: [refused] is a definite "no"
+  /// from the service for this key (a 4xx other than 429), as opposed to the
+  /// service being unreachable, busy or failing.
+  Future<({WgConfig? config, bool refused})> _register(String pub) async {
     try {
       final token = await _token(pub);
       final res = await _http(
@@ -233,14 +264,21 @@ class WgProvisioner {
         body: jsonEncode({'pubkey': pub, 'token': token ?? ''}),
         timeout: timeout,
       );
-      if (res.status != 200) return null;
-      return parseRegistration(
-        res.body,
-        pinnedServerKey: serverPublicKey,
-        endpointOverride: endpoint,
+      if (res.status != 200) {
+        final refused =
+            res.status >= 400 && res.status < 500 && res.status != 429;
+        return (config: null, refused: refused);
+      }
+      return (
+        config: parseRegistration(
+          res.body,
+          pinnedServerKey: serverPublicKey,
+          endpointOverride: endpoint,
+        ),
+        refused: false,
       );
     } catch (_) {
-      return null;
+      return (config: null, refused: false);
     }
   }
 

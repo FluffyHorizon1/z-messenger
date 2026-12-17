@@ -552,4 +552,65 @@ void main() {
       expect(kWgMaxDifficulty, 22);
     });
   });
+
+  group('a registration the exit no longer holds is dropped', () {
+    test('two starts in a row without a handshake: registers again', () async {
+      final p = provisioner();
+      expect((await controller(p).start()).state, WgState.up);
+      final regs = svc.registerBodies.length;
+      await p.noteHandshake(ok: false);
+      expect(await p.loadConfigJson(), isNotNull);
+      expect(svc.registerBodies.length, regs, reason: 'one miss keeps it');
+      await p.noteHandshake(ok: false);
+      expect(await p.loadConfigJson(), isNotNull);
+      expect(svc.registerBodies.length, regs + 1);
+    });
+
+    test('a verified handshake resets the count', () async {
+      final p = provisioner();
+      expect((await controller(p).start()).state, WgState.up);
+      final regs = svc.registerBodies.length;
+      await p.noteHandshake(ok: false);
+      await p.noteHandshake(ok: true);
+      await p.noteHandshake(ok: false);
+      expect(await p.loadConfigJson(), isNotNull);
+      expect(svc.registerBodies.length, regs);
+    });
+
+    test('the service refuses the key at refresh: cache dropped, Direct',
+        () async {
+      final p = provisioner();
+      expect((await controller(p).start()).state, WgState.up);
+      now += const Duration(days: 8).inMilliseconds;
+      svc.registerStatus = 403;
+      expect(await p.loadConfigJson(), isNull);
+      expect(await store.read(wgProvisionedKey), isNull);
+    });
+
+    test('a busy or failing service keeps the older registration', () async {
+      final p = provisioner();
+      expect((await controller(p).start()).state, WgState.up);
+      now += const Duration(days: 8).inMilliseconds;
+      for (final code in [429, 500, 503]) {
+        svc.registerStatus = code;
+        expect(await p.loadConfigJson(), isNotNull, reason: '$code');
+      }
+    });
+
+    test('addresses anywhere in the /20 pool are accepted', () {
+      for (final a in ['10.77.0.2/32', '10.77.3.255/32', '10.77.15.254/32']) {
+        final c = parseRegistration(
+          jsonEncode({
+            'address': a,
+            'serverPublicKey': _serverKey,
+            'endpoint': 'exit.example.test:51821',
+            'allowedIPs': '10.77.0.1/32',
+            'keepalive': 25,
+          }),
+          pinnedServerKey: _serverKey,
+        );
+        expect(c?.clientAddresses, [a]);
+      }
+    });
+  });
 }

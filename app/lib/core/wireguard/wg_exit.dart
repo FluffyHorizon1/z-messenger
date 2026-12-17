@@ -75,7 +75,10 @@ class WgExit extends ChangeNotifier {
       relayTarget: () => relayTargetFor(_transport.serverUrl),
       onRouteChanged: (_) => unawaited(_reroute()),
     );
-    _sub = controller.changes.listen((_) => notifyListeners());
+    _sub = controller.changes.listen((st) {
+      _noteHandshake(st);
+      notifyListeners();
+    });
     _transport.addListener(_onTransport);
   }
 
@@ -170,6 +173,25 @@ class WgExit extends ChangeNotifier {
       (_) => unawaited(exit.controller.checkHealth()),
     );
     return exit;
+  }
+
+  WgState? _lastState;
+
+  /// Managed builds: tells the provisioner whether a tunnel start with this
+  /// device's registration reached the exit, so a registration the exit no
+  /// longer holds is dropped and the next start registers again.
+  void _noteHandshake(WgStatus st) {
+    final prov = _provisioner;
+    final was = _lastState;
+    _lastState = st.state;
+    if (prov == null || st.state == was) return;
+    if (st.state == WgState.up && st.handshakeVerified) {
+      unawaited(prov.noteHandshake(ok: true));
+    } else if (st.state == WgState.direct &&
+        (st.reason == WgDirectReason.noHandshake ||
+            st.reason == WgDirectReason.stale)) {
+      unawaited(prov.noteHandshake(ok: false));
+    }
   }
 
   /// Forgets this device's cached registration (managed builds), so the
