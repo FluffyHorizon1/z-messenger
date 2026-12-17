@@ -1,6 +1,6 @@
-# /etc/systemd/system/zexit-prune.service — drops wg-z peers idle for 30 days.
+# /etc/systemd/system/zexit-prune.service — frees the addresses of wg-z peers that never connected (after a few hours) or have been idle for 30 days.
 [Unit]
-Description=Z exit: prune idle wg-z peers
+Description=Z exit: free unused and idle wg-z peers
 
 [Service]
 Type=oneshot

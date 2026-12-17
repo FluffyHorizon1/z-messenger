@@ -28,11 +28,11 @@ Each side is enough without the other.
 | | Z (`wg-z`) | existing VPN |
 |---|---|---|
 | UDP port | `51821` | `51820` |
-| subnet | `10.77.0.0/22` (1021 peers) | `10.8.0.0/24` |
+| subnet | `10.77.0.0/20` (4093 peers) | `10.8.0.0/24` |
 | host address | `10.77.0.1` | `10.8.0.1` |
 | key | `/etc/wireguard/wg-z.key`, new | unchanged |
 
-**No overlap:** `10.77.0.0/22` is 10.77.0.0–10.77.3.255 and `10.8.0.0/24`
+**No overlap:** `10.77.0.0/20` is 10.77.0.0–10.77.15.255 and `10.8.0.0/24`
 is 10.8.0.0–10.8.0.255; the ports differ. Peers get a /32 each and
 `AllowedIPs = 10.77.0.1/32` on the device (no full tunnel, no DNS).
 
@@ -68,7 +68,7 @@ iptables-legacy chains. A drop here is final.
 - **input:** from `wg-z`, only TCP to `10.77.0.1:443` is accepted; everything
   else from wg-z to the host is dropped (SSH, the existing VPN's port and
   **`10.8.0.1:53`** included: mode A needs no DNS in the tunnel). Packets
-  for `10.77.0.0/22` arriving on any other interface are dropped too.
+  for `10.77.0.0/20` arriving on any other interface are dropped too.
 - **forward:** `wg-z` → `10.8.0.0/24` explicitly dropped, then everything
   in or out of wg-z dropped (no peer-to-peer, no internet, no NAT).
 - **output:** the host only answers established connections on wg-z.
@@ -122,9 +122,12 @@ with the `ip filter` tables iptables-nft creates.
   `/var/lib/zexit/peers.db` (mode 600), rewrites the persistent peer file
   `/etc/wireguard/wg-z.peers.conf`, applies it with `wg set`, and prints the
   client JSON (`relayVia`, no DNS).
-- `prune-peers.sh [--dry-run] [--max-age-days N]` (daily, default 30):
-  removes peers whose last handshake is older than N days, and peers that
-  never shook hands and were added more than N days ago.
+- `prune-peers.sh [--dry-run] [--max-age-days N] [--max-unused-hours H]`
+  (hourly): removes peers that never completed a handshake once they are
+  older than H hours (default 6), and peers whose last handshake is older than
+  N days (default 30). The last handshake time is kept in the peer list so a
+  restart does not make peers look unused. It reports how much of the address
+  pool is in use and warns near full.
 - Both share the lock; neither stores any identity data.
 - Tests: `app/tool/exit/test/peers_test.sh` (fake `wg`, no root).
 - Devices register their own key through the provisioning service in
@@ -132,7 +135,7 @@ with the `ip filter` tables iptables-nft creates.
   payment record, per-source and global rate limits in RAM, and a root-side
   helper reached over a unix socket. API and privilege split:
   [`wireguard-provisioning.md`](wireguard-provisioning.md).
-- `zexit-prune.timer` runs `prune-peers.sh` daily.
+- `zexit-prune.timer` runs `prune-peers.sh` hourly.
 
 ## Install runbook
 

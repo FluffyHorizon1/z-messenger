@@ -4,7 +4,7 @@ For whoever has root on the exit host. Design: [`docs/dev/wireguard-exit.md`](..
 API: [`docs/dev/wireguard-provisioning.md`](../dev/wireguard-provisioning.md).
 
 Everything here is **additive**. Z gets its own interface (`wg-z`), its own
-UDP port (51821), its own subnet (`10.77.0.0/22`), its own firewall table or
+UDP port (51821), its own subnet (`10.77.0.0/20`), its own firewall table or
 chains, its own HAProxy units and its own system user. Nothing edits the
 existing VPN's interface, keys, config or firewall rules (the existing VPN
 stays on UDP 51820 and `10.8.0.0/24`). Each step is safe to repeat. Run as
@@ -69,7 +69,10 @@ systemctl disable --now haproxy 2>/dev/null || true   # only if nothing else on 
 ## 2. Files and settings
 
 ```sh
-cp -r app/tool/exit /opt/zexit        # from a checkout of this repository
+# Safe to repeat: it copies into /opt/zexit (never a nested copy) and does not
+# touch /etc/zexit, the peer list or a peer file that already exists.
+install -d -m 755 /opt/zexit
+cp -a app/tool/exit/. /opt/zexit/      # from a checkout of this repository
 install -d -m 700 /etc/zexit /var/lib/zexit      # /var/lib/zexit holds the peer list
 cp -n /opt/zexit/zexit.env.example /etc/zexit/zexit.env
 cp -n /opt/zexit/provision/provision.env.example /etc/zexit/provision.env
@@ -78,7 +81,7 @@ chmod 600 /etc/zexit/zexit.env /etc/zexit/provision.env
 
 Edit both files and replace every `<PLACEHOLDER>`. The scripts refuse to run
 while any is left. Leave the defaults for `wg-z`, UDP **51821**,
-`10.77.0.0/22`, `10.77.0.1`. `EXISTING_VPN_PORT=51820` and
+`10.77.0.0/20`, `10.77.0.1`. `EXISTING_VPN_PORT=51820` and
 `EXISTING_VPN_SUBNET` are listed only so Z avoids them; adjust the subnet if
 the existing VPN uses another.
 
@@ -104,7 +107,7 @@ The rule: a `wg-z` peer may open exactly **one** thing, TCP 443 to the
 forwarder on `10.77.0.1`. Everything else from `wg-z` (the host, SSH, the
 existing VPN's port and `10.8.0.1:53`, the existing VPN's subnet, other peers,
 the internet) is dropped, nothing is forwarded or NATed, and nothing from
-outside `wg-z` may reach `10.77.0.0/22`. No `log` rules, no counters.
+outside `wg-z` may reach `10.77.0.0/20`. No `log` rules, no counters.
 
 **nft variant** (own table `inet zexit`, priority `filter - 10`):
 
@@ -187,8 +190,9 @@ systemctl daemon-reload && systemctl enable --now zexit-prune.timer
 /opt/zexit/prune-peers.sh --dry-run       # shows what the timer would remove
 ```
 
-`zexit-prune.timer` runs daily and removes peers that have not shaken hands in
-30 days (or never did and were added more than 30 days ago). The certificate
+`zexit-prune.timer` runs hourly. It frees the address of a registration that
+never completed a handshake after 6 hours (`ZEXIT_UNUSED_HOURS`), and of a peer
+idle for 30 days, and it reports how full the address pool is. The certificate
 renews on your usual schedule; after a renewal copy the new chain and key into
 `/etc/zexit/provision.pem` and `systemctl reload haproxy-zprov`.
 
@@ -222,7 +226,7 @@ diff /root/zexit-before/existing-vpn.txt /root/zexit-after.txt
 ```
 
 The **only** differences allowed are Z's own lines: the `wg-z` route for
-`10.77.0.0/22`, UDP 51821 and the new TCP listeners in `ss`, `zexit` rules
+`10.77.0.0/20`, UDP 51821 and the new TCP listeners in `ss`, `zexit` rules
 (`table inet zexit` or `ZEXIT-*` chains) and any accept rule for ports 51821
 and 8443 you added in step 5. Anything else is a problem: stop and roll back.
 Also connect one existing VPN client and load a page through it. The existing
@@ -248,8 +252,17 @@ and ship a new build; installed apps do not follow a change on their own.
 ## Rollback
 
 Removes only Z's pieces. The existing VPN (51820, `10.8.0.0/24`) is not touched.
+**The peer list is kept**: it is copied to a backup first and `/var/lib/zexit`
+is left in place, so a later reinstall hands out the same addresses and no
+registered device loses its address. Delete it only on purpose (last line).
 
 ```sh
+# 0. Back up the peer list and the peer file (private, root only).
+b=/root/zexit-backup-$(date +%Y%m%d%H%M%S)
+install -d -m 700 "$b"
+cp -a /var/lib/zexit/. "$b/state/" 2>/dev/null || { install -d -m 700 "$b/state"; true; }
+cp -a /etc/wireguard/wg-z.peers.conf "$b/" 2>/dev/null || true
+
 systemctl disable --now zexit-prune.timer haproxy-zprov zexit-provision zexit-register.socket \
   haproxy-zexit wg-quick@wg-z zexit-nft zexit-iptables 2>/dev/null || true
 nft delete table inet zexit 2>/dev/null || true         # nft hosts
@@ -258,17 +271,33 @@ nft delete table inet zexit 2>/dev/null || true         # nft hosts
 rm -f /etc/systemd/system/{haproxy-zexit,haproxy-zprov,zexit-provision,zexit-register@,zexit-nft,zexit-iptables,zexit-prune}.service \
       /etc/systemd/system/zexit-register.socket /etc/systemd/system/zexit-prune.timer
 systemctl daemon-reload
-rm -rf /etc/zexit /var/lib/zexit /opt/zexit /run/zexit-provision
+rm -rf /etc/zexit /opt/zexit /run/zexit-provision      # /var/lib/zexit stays
 rm -f /etc/wireguard/wg-z.conf /etc/wireguard/wg-z.peers.conf /etc/sysusers.d/zexit.conf
 userdel zprov 2>/dev/null || true
 # keep or shred /etc/wireguard/wg-z.key as preferred; delete the provisioning DNS record
+# Only if the peer list must go too, after checking the backup in $b:
+#   rm -rf /var/lib/zexit
 ```
 
 Then repeat step 11's comparison against the snapshot. Devices that already
 registered fall back to the direct connection (the release builds' default).
 
+To reinstall later, run the steps again; before step 6 copy the saved peer file
+back (`cp -n "$b/wg-z.peers.conf" /etc/wireguard/`; `render.sh` keeps an
+existing one). The next registration rewrites it from the peer list anyway.
+
 ## Operating notes
 
+- **Watch the address pool.** `prune-peers.sh` prints `pool: N of 4093
+  addresses in use` and `add-peer.sh` and the prune run warn
+  (`zexit: WARNING address pool nearly full ...`) at 80%
+  (`ZEXIT_POOL_WARN_PCT`). Alert on that text, for example
+  `journalctl --since -1h -u zexit-prune.service -u 'zexit-register@*' | grep -c 'pool nearly full'`,
+  and on the `pool_full` counter in the provisioning service's `zprov_stats`
+  line (`journalctl -u zexit-provision`). Near full means unused registrations
+  are arriving faster than they are freed: lower `ZEXIT_UNUSED_HOURS`, tighten
+  the `ZPROV_*_REGISTER_*` limits, or raise `ZPROV_DIFFICULTY` (22 at most).
+  The pool is `10.77.0.0/20` (4093 peers); a larger one needs a new subnet.
 - Raise `ZPROV_DIFFICULTY` in `provision.env` under abuse and
   `systemctl restart zexit-provision`; the value is in every challenge.
 - A restart of the service forgets open challenges and all limits; devices ask

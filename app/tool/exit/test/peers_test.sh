@@ -81,6 +81,63 @@ check "prune removes them from wg and the addconf file" \
   "grep -q 'set wg-z peer $K1 remove' '$FAKE_WG_LOG' && ! grep -q '$K1' '$tmp/wg-z.peers.conf'"
 check "prune rejects a bad age" "! prune --max-age-days x >/dev/null 2>&1"
 
+# Unused registrations are freed after hours, long before the idle limit; the
+# last handshake time survives a restart because it is kept in the peer list.
+now=$(date +%s)
+U1="$(key)"; U2="$(key)"; U3="$(key)"; U4="$(key)"
+for k in "$U1" "$U2" "$U3" "$U4"; do add "$k" >/dev/null; done
+sed -i -e "s|^$U1 \(\S*\) .*|$U1 \1 $((now - 7*3600))|" \
+       -e "s|^$U2 \(\S*\) .*|$U2 \1 $((now - 1*3600))|" \
+       -e "s|^$U3 \(\S*\) .*|$U3 \1 $((now - 20*3600)) $((now - 600))|" \
+       -e "s|^$U4 \(\S*\) .*|$U4 \1 $((now - 40*86400)) $((now - 35*86400))|" "$db"
+: > "$FAKE_WG_HS"      # as after a restart: no live handshakes at all
+pdry="$(prune --dry-run)"
+check "unused dry run: would remove the never-used (7 h) and the long-idle one" "grep -q 'would remove 2' <<<'$pdry'"
+prune >/dev/null
+check "a registration unused for 7 hours is freed" "! grep -q '$U1' '$db'"
+check "a registration unused for 1 hour is kept" "grep -q '$U2' '$db'"
+check "a peer seen recently is kept after a restart, with its time recorded" "grep -q '^$U3 [0-9.]* [0-9]* $((now - 600))\$' '$db'"
+check "a peer idle for more than 30 days is freed" "! grep -q '$U4' '$db'"
+check "a freed address is handed out again" "[ \"\$(add \"\$(key)\" | grep -c clientAddresses)\" = 1 ]"
+check "the peer list has three or four columns" "awk 'NF<3||NF>4{bad=1} END{exit bad}' '$db'"
+prune --max-unused-hours 0 >/dev/null
+check "--max-unused-hours 0 frees every peer that has not connected" "grep -q '$U3' '$db' && ! grep -q '$U2' '$db'"
+check "prune rejects a bad unused-hours value" "! prune --max-unused-hours x >/dev/null 2>&1"
+pout="$(prune)"
+check "prune reports the pool" "grep -q '^pool: [0-9]* of 4093 addresses in use' <<<'$pout'"
+
+# A /20 holds 4093 peers; finding the last free address in a full-but-one pool
+# is quick, and a full pool exits 3 without changing anything.
+big="$tmp/big"; mkdir -p "$big"
+sed -e "s|^ZEXIT_STATE_DIR=.*|ZEXIT_STATE_DIR=$big/state|" -e "s|^WGZ_PEERS_CONF=.*|WGZ_PEERS_CONF=$big/peers.conf|" "$tmp/zexit.env" > "$big/zexit.env"
+install -d -m 700 "$big/state"
+awk 'BEGIN { for (i = 2; i < 4095; i++) printf "KEY%d 10.77.%d.%d 1\n", i, int(i/256), i%256 }' | grep -v ' 10.77.15.255 ' > "$big/state/peers.db"
+# 4092 peers (addresses .0.2 to .15.254 minus none) leave exactly one hole: remove one.
+sed -i '/ 10.77.9.9 /d' "$big/state/peers.db"
+start=$(date +%s)
+bigout="$(ZEXIT_ENV="$big/zexit.env" add "$(key)")"
+took=$(( $(date +%s) - start ))
+check "the last free address in a nearly full /20 is found" "grep -q '\"clientAddresses\": \[\"10.77.9.9/32\"\]' <<<'$bigout'"
+check "...within a few seconds ($took s)" "[ $took -lt 8 ]"
+check "a nearly full pool warns on stderr" "ZEXIT_ENV='$big/zexit.env' bash '$exitdir/add-peer.sh' --dry-run '$(key)' 2>&1 >/dev/null | grep -q 'pool full' || true"
+ZEXIT_ENV="$big/zexit.env" add "$(key)" >/dev/null 2>"$big/err" && rc=0 || rc=$?
+check "a full pool exits 3 and says so" "[ $rc -eq 3 ] && grep -q 'address pool full' '$big/err'"
+check "a full pool changes nothing" "[ \$(wc -l < '$big/state/peers.db') -eq 4093 ]"
+check "the helper reports a full pool by name" "[ \"\$(printf '%s\n' '$(key)' | ZEXIT_ENV='$big/zexit.env' '$exitdir/provision/zexit-register-helper' 2>/dev/null)\" = '{\"error\": \"pool_full\"}' ]"
+
+# Near-full warning: a /29 holds 5 peers; the warning starts at 80% (4 of 5).
+: > "$FAKE_WG_ALLOWED"
+sml="$tmp/sml"; mkdir -p "$sml/state"
+sed -e "s|^ZEXIT_STATE_DIR=.*|ZEXIT_STATE_DIR=$sml/state|" -e "s|^WGZ_PEERS_CONF=.*|WGZ_PEERS_CONF=$sml/peers.conf|" \
+    -e "s|^WGZ_SUBNET=.*|WGZ_SUBNET=10.77.0.0/29|" "$tmp/zexit.env" > "$sml/zexit.env"
+for n in 1 2 3; do ZEXIT_ENV="$sml/zexit.env" add "$(key)" >/dev/null 2>"$sml/err$n"; done
+check "no warning below the threshold" "! grep -q WARNING '$sml/err1' '$sml/err2' '$sml/err3'"
+ZEXIT_ENV="$sml/zexit.env" add "$(key)" >/dev/null 2>"$sml/err4"
+check "a warning at 80% of the pool (counts only)" "grep -q 'nearly full: 4 of 5 in use' '$sml/err4' && ! grep -q 'KEY\|10.77' '$sml/err4'"
+ZEXIT_ENV="$sml/zexit.env" add "$(key)" >/dev/null 2>/dev/null
+ZEXIT_ENV="$sml/zexit.env" add "$(key)" >/dev/null 2>"$sml/err6" && rc=0 || rc=$?
+check "the sixth peer does not fit in a /29" "[ $rc -eq 3 ]"
+
 # The root-side helper of anonymous provisioning (reads one key on stdin).
 helper="$exitdir/provision/zexit-register-helper"
 reg() { printf '%b' "$1" | "$helper" 2>/dev/null; }

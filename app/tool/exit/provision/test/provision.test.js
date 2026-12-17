@@ -10,7 +10,8 @@ const path = require('node:path');
 
 const {
   validKey, powDigest, leadingZeroBits, solvePow, TokenBucket, BucketMap,
-  normaliseSource, loadConfig, socketRegistrar, createApp,
+  normaliseSource, normaliseNetwork, MIN_DIFFICULTY, DEFAULT_DIFFICULTY, MAX_DIFFICULTY,
+  KEEPALIVE_MIN, KEEPALIVE_MAX, KEEPALIVE_DEFAULT, loadConfig, socketRegistrar, createApp,
 } = require('../server.js');
 
 const newKey = () => crypto.randomBytes(32).toString('base64');
@@ -168,21 +169,21 @@ test('sources: IPv4 as is, IPv4-mapped unwrapped, IPv6 by /64', () => {
 
 // ---- the service -----------------------------------------------------------------------
 
-test('happy path: challenge, work, register; response carries the whole tunnel config', async () => {
+test('happy path: challenge, work, register; the reply is the canonical tunnel config', async () => {
   const s = await start();
   try {
     const key = newKey();
     const r = await s.enroll(key);
     assert.equal(r.status, 200, r.text);
+    // The canonical reply, member for member: nothing more, nothing less.
     assert.deepEqual(r.json, {
-      endpoint: '203.0.113.7:51821',
+      address: '10.77.0.2/32',
       serverPublicKey: SERVER_KEY,
-      clientAddresses: ['10.77.0.2/32'],
-      dns: [],
-      allowedIps: ['10.77.0.1/32'],
-      persistentKeepalive: 25,
-      relayVia: '10.77.0.1:443',
+      endpoint: '203.0.113.7:51821',
+      allowedIPs: '10.77.0.1/32',
+      keepalive: 25,
     });
+    assert.deepEqual(Object.keys(r.json), ['address', 'serverPublicKey', 'endpoint', 'allowedIPs', 'keepalive']);
     assert.equal(r.headers['cache-control'], 'no-store');
     assert.equal(s.register.calls.length, 1);
     assert.equal(s.app.counters.register_ok, 1);
@@ -200,7 +201,7 @@ test('idempotent: the same key gets the same address; a new key gets the next on
     assert.equal(b.status, 200);
     assert.deepEqual(a.json, b.json);
     const c = await s.enroll(newKey());
-    assert.deepEqual(c.json.clientAddresses, ['10.77.0.3/32']);
+    assert.equal(c.json.address, '10.77.0.3/32');
   } finally { await s.close(); }
 });
 
@@ -404,6 +405,8 @@ test('the helper\'s answer is re-validated before it reaches a device', async ()
     { ...good, serverPublicKey: '<EXIT_PUBLIC_KEY>' },
     { ...good, endpoint: '<EXIT_PUBLIC_HOST>:51821' },
     { ...good, allowedIps: [] },
+    { ...good, allowedIps: ['10.77.0.1/32', '10.77.0.9/32'] },
+    { ...good, allowedIps: ['0.0.0.0/0'] },
     'not an object',
   ];
   for (const v of variants) {
@@ -416,6 +419,118 @@ test('the helper\'s answer is re-validated before it reaches a device', async ()
   const s = await start({ ZPROV_ENDPOINT: 'exit.example.test:51821' }, { register: async () => good });
   try {
     assert.equal((await s.enroll(newKey())).json.endpoint, 'exit.example.test:51821');
+  } finally { await s.close(); }
+});
+
+test('keepalive stays inside the range the app accepts; anything else becomes the default', async () => {
+  assert.equal(KEEPALIVE_MIN, 10);
+  assert.equal(KEEPALIVE_MAX, 120);
+  assert.equal(KEEPALIVE_DEFAULT, 25);
+  const good = await fakeAddPeer()(newKey());
+  const cases = [[10, 10], [120, 120], [60, 60], [9, 25], [5, 25], [0, 25], [121, 25], [600, 25], [-1, 25], [25.5, 25], ['25', 25], [undefined, 25]];
+  for (const [given, want] of cases) {
+    const s = await start({}, { register: async () => ({ ...good, persistentKeepalive: given }) });
+    try {
+      const r = await s.enroll(newKey());
+      assert.equal(r.status, 200);
+      assert.equal(r.json.keepalive, want, String(given));
+    } finally { await s.close(); }
+  }
+});
+
+test('difficulty can never be configured or asked above what the app accepts (22)', async () => {
+  assert.equal(MAX_DIFFICULTY, 22);
+  assert.ok(DEFAULT_DIFFICULTY >= MIN_DIFFICULTY && DEFAULT_DIFFICULTY <= MAX_DIFFICULTY);
+  const env = { ...baseEnv };
+  delete env.ZPROV_DIFFICULTY;
+  assert.equal(loadConfig(env).difficulty, DEFAULT_DIFFICULTY);
+  assert.equal(loadConfig({ ...baseEnv, ZPROV_DIFFICULTY: '22' }).difficulty, 22);
+  for (const bad of ['23', '24', '32', '33', '7', '-1', '20.5']) {
+    assert.throws(() => loadConfig({ ...baseEnv, ZPROV_DIFFICULTY: bad }), /ZPROV_DIFFICULTY/, bad);
+  }
+  const s = await start({ ZPROV_DIFFICULTY: '22' });
+  try {
+    const c = await s.call('GET', '/v1/wg/challenge');
+    assert.equal(c.json.difficulty, 22);
+    assert.ok(c.json.challenge.length <= 128, 'the app reads at most 128 characters');
+  } finally { await s.close(); }
+});
+
+test('networks: an IPv4 /24 and an IPv6 /48', () => {
+  assert.equal(normaliseNetwork('198.51.100.7'), '198.51.100.0/24');
+  assert.equal(normaliseNetwork('::ffff:198.51.100.7'), '198.51.100.0/24');
+  assert.equal(normaliseNetwork('2001:db8:1:2::1'), '2001:0db8:0001::/48');
+  assert.equal(normaliseNetwork('2001:db8:1:ffff:1:2:3:4'), '2001:0db8:0001::/48');
+  assert.notEqual(normaliseNetwork('2001:db8:1::1'), normaliseNetwork('2001:db8:2::1'));
+});
+
+test('per-network registration limit: an IPv4 /24 shares one allowance', async () => {
+  const s = await start({
+    ZPROV_TRUST_FORWARDED: '1', ZPROV_NETWORK_REGISTER_BURST: '2', ZPROV_NETWORK_REGISTER_PER_HOUR: '60',
+    ZPROV_SOURCE_REGISTER_BURST: '50', ZPROV_GLOBAL_REGISTER_BURST: '50',
+  });
+  try {
+    const from = (ip) => ({ 'x-forwarded-for': ip });
+    assert.equal((await s.enroll(newKey(), from('198.51.100.1'))).status, 200);
+    assert.equal((await s.enroll(newKey(), from('198.51.100.2'))).status, 200);
+    const r = await s.enroll(newKey(), from('198.51.100.3'));
+    assert.equal(r.status, 429);
+    assert.equal(r.json.error, 'rate_limited');
+    assert.ok(Number(r.headers['retry-after']) >= 1);
+    assert.equal(s.app.counters.limited_network, 1);
+    assert.equal((await s.enroll(newKey(), from('198.51.101.1'))).status, 200, 'another /24 is unaffected');
+    s.clock.t += 61; // 60 per hour = one per minute
+    assert.equal((await s.enroll(newKey(), from('198.51.100.4'))).status, 200);
+    assert.equal(s.register.calls.length, 4, 'a limited request reaches nothing behind the limit');
+  } finally { await s.close(); }
+});
+
+test('per-network registration limit: many IPv6 /64s in one /48 share one allowance', async () => {
+  const s = await start({
+    ZPROV_TRUST_FORWARDED: '1', ZPROV_NETWORK_REGISTER_BURST: '3',
+    ZPROV_SOURCE_REGISTER_BURST: '50', ZPROV_GLOBAL_REGISTER_BURST: '50',
+  });
+  try {
+    const from = (ip) => ({ 'x-forwarded-for': ip });
+    for (const p of ['1', '2', '3']) {
+      assert.equal((await s.enroll(newKey(), from('2001:db8:1:' + p + '::1'))).status, 200, p);
+    }
+    const r = await s.enroll(newKey(), from('2001:db8:1:4::1'));
+    assert.equal(r.status, 429);
+    assert.equal(s.app.counters.limited_network, 1);
+    assert.equal((await s.enroll(newKey(), from('2001:db8:2::1'))).status, 200, 'another /48 is unaffected');
+  } finally { await s.close(); }
+});
+
+test('a rate-limited network does not burn the token', async () => {
+  const s = await start({ ZPROV_TRUST_FORWARDED: '1', ZPROV_NETWORK_REGISTER_BURST: '1', ZPROV_SOURCE_REGISTER_BURST: '50', ZPROV_GLOBAL_REGISTER_BURST: '50' });
+  try {
+    const h = { 'x-forwarded-for': '198.51.100.1' };
+    assert.equal((await s.enroll(newKey(), h)).status, 200);
+    const key = newKey();
+    const c = await s.call('GET', '/v1/wg/challenge', undefined, h);
+    const token = c.json.challenge + ':' + solvePow(c.json.challenge, key, c.json.difficulty);
+    assert.equal((await s.call('POST', '/v1/wg/register', { pubkey: key, token }, h)).status, 429);
+    s.clock.t += 61; // one more allowed per minute, well inside the challenge's lifetime
+    assert.equal((await s.call('POST', '/v1/wg/register', { pubkey: key, token }, h)).status, 200);
+  } finally { await s.close(); }
+});
+
+test('a full address pool is reported as a code and a counter, and may be retried', async () => {
+  let full = true;
+  const inner = fakeAddPeer();
+  const s = await start({}, { register: async (k) => (full ? { error: 'pool_full' } : inner(k)) });
+  try {
+    const key = newKey();
+    const r = await s.enroll(key);
+    assert.equal(r.status, 503);
+    assert.equal(r.json.error, 'unavailable');
+    assert.ok(Number(r.headers['retry-after']) >= 60);
+    assert.equal(s.app.counters.pool_full, 1);
+    assert.ok(s.logs.some((l) => l.event === 'zprov_error' && l.code === 'pool_full'));
+    assert.ok(!JSON.stringify(s.logs).includes(key));
+    full = false;
+    assert.equal((await s.enroll(key)).status, 200, 'the key is not locked out by the failure');
   } finally { await s.close(); }
 });
 
@@ -476,6 +591,7 @@ test('memory is bounded: sweep forgets expired challenges, cooldowns and idle bu
     assert.equal(st.used.size, 0);
     assert.equal(st.lastKey.size, 0);
     assert.equal(st.sReq.map.size, 0);
+    assert.equal(st.nReg.map.size, 0);
   } finally { await s.close(); }
 });
 

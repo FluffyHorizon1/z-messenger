@@ -24,6 +24,22 @@ zexit_lock() {
   [ -e "$ZEXIT_DB" ] || { : > "$ZEXIT_DB"; chmod 600 "$ZEXIT_DB"; }
 }
 
+# How many peers the subnet can hold: every address but the network, the
+# broadcast and the exit's own address (a /20 holds 4093).
+zexit_pool_capacity() { echo $(( (1 << (32 - ${WGZ_SUBNET#*/})) - 3 )); }
+
+# Prints a warning on stderr (the journal, when run by systemd) once $1 peers
+# are in use and that is at least ZEXIT_POOL_WARN_PCT percent (default 80) of
+# the pool. Carries counts only.
+zexit_pool_warn() {
+  local cap pct
+  cap="$(zexit_pool_capacity)"
+  pct="${ZEXIT_POOL_WARN_PCT:-80}"
+  if [ $(( $1 * 100 )) -ge $(( cap * pct )) ]; then
+    echo "zexit: WARNING address pool nearly full: $1 of $cap in use (threshold ${pct}%)" >&2
+  fi
+}
+
 # A WireGuard public key: base64 of exactly 32 bytes.
 zexit_valid_key() {
   [[ "$1" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] || return 1

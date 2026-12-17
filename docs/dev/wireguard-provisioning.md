@@ -52,7 +52,9 @@ ASCII string
 ```
 
 has at least `difficulty` leading zero bits. The default of 20 is about a
-million hashes, around a second on a recent phone. The token is
+million hashes, around a second on a recent phone. The service never asks for
+more than **22** (the most the app will work for) and refuses a configuration
+above it. The token is
 `<challenge>:<counter>`. Reference vector (difficulty 12, from the test suite):
 
 | | |
@@ -73,21 +75,22 @@ two members:
 { "pubkey": "<base64 of 32 bytes>", "token": "<challenge>:<counter>" }
 ```
 
-Success, **200**. The members are exactly the ones the app's
-`WgConfig.fromJson` accepts (it rejects unknown members), so the body can be
-stored as it is:
+Success, **200**, exactly these five members and no others (the app's reply
+parser rejects unknown members):
 
 ```json
 {
-  "endpoint": "<exit host>:51821",
+  "address": "10.77.0.2/32",
   "serverPublicKey": "<base64 of 32 bytes>",
-  "clientAddresses": ["10.77.0.2/32"],
-  "dns": [],
-  "allowedIps": ["10.77.0.1/32"],
-  "persistentKeepalive": 25,
-  "relayVia": "10.77.0.1:443"
+  "endpoint": "<exit host>:51821",
+  "allowedIPs": "10.77.0.1/32",
+  "keepalive": 25
 }
 ```
+
+`allowedIPs` is one /32 string, the exit's own tunnel address; the app derives
+the relay hop from it. `keepalive` is between 10 and 120 seconds (25 by
+default); anything else the exit side produces becomes 25.
 
 Registering the same key again returns the same address (idempotent), but not
 more often than once per 30 s per key. The service re-validates everything the
@@ -110,9 +113,9 @@ helps):
 | 413 | `too_large` | body over 1024 bytes |
 | 415 | `bad_request` | content type is not `application/json` |
 | 429 | `key_cooldown` | the same key, again within 30 s |
-| 429 | `rate_limited` | per-source or global limit; wait `retry-after` |
+| 429 | `rate_limited` | per-source, per-network or global limit; wait `retry-after` |
 | 503 | `busy` | too many registrations in flight |
-| 503 | `unavailable` | the exit could not add the peer; retry later |
+| 503 | `unavailable` | the exit could not add the peer, or has no free address right now; retry later (`retry-after`, 300 s when the pool is full) |
 | 500 | `internal` | unexpected |
 
 A request that is rate limited or still in cooldown does **not** use up its
@@ -126,11 +129,13 @@ app must back off, never loop tightly.
 ## What is stored and logged
 
 - **Stored on disk:** only the peer list the exit already had: public key,
-  tunnel address, time added (`/var/lib/zexit/peers.db`, mode 600). No account,
+  tunnel address, time added and, once the peer has connected, the time of its
+  last handshake (`/var/lib/zexit/peers.db`, mode 600). No account,
   identity or contact data.
 - **In RAM only:** used challenge ids until expiry, per-key cooldowns (keyed
   hash), rate-limit buckets keyed by a keyed hash of the source (an IPv4
-  address or an IPv6 /64) under a secret generated at start-up. All of it is
+  address or an IPv6 /64) or of the wider network (an IPv4 /24 or an IPv6
+  /48) under a secret generated at start-up. All of it is
   gone after a restart.
 - **Logged:** aggregate counters and error codes. No address, key, token or
   challenge. Test: `privacy: logs and counters carry no IP, key, token or
@@ -159,15 +164,49 @@ app must back off, never loop tightly.
 
 | setting | default |
 |---|---|
-| difficulty | 20 bits |
+| difficulty | 20 bits (8 to 22 allowed) |
 | challenge lifetime | 300 s |
 | registrations, global | burst 30, then 12 per minute |
 | requests per source | burst 30, then 60 per minute |
-| registrations per source | burst 5, then 30 per hour |
+| registrations per source (IPv4 address or IPv6 /64) | burst 5, then 30 per hour |
+| registrations per network (IPv4 /24 or IPv6 /48) | burst 10, then 60 per hour |
 | same key again | 30 s |
 | in flight / connections | 8 / 256 |
 | body | 1024 bytes |
 
-If the tunnel address space (`10.77.0.0/22`, 1021 peers) fills up, `add-peer.sh`
-fails and devices get 503 `unavailable`; `prune-peers.sh` (daily timer) frees
-addresses of peers idle for 30 days.
+### Values shared with the app
+
+These are fixed in code (`server.js`) and must stay inside what the app
+accepts. The app gives up on a challenge above its maximum difficulty and on a
+reply with a keepalive outside its range, so the service cannot go past them.
+
+| value | service | app |
+|---|---|---|
+| difficulty | 8 to 22, default 20 | works for at most 22 |
+| keepalive | 10 to 120, default 25 | accepts 10 to 120 |
+| challenge length | about 60 characters | at most 128 |
+
+## Address pool
+
+The tunnel subnet is `10.77.0.0/20`: 4093 peers (every address except the
+network, the broadcast and the exit's own `10.77.0.1`). Sizing: the global
+limit alone allows about 17,000 registrations a day, so the pool is protected
+by freeing addresses, not by size alone:
+
+- A registration that never completes a handshake is freed after 6 hours
+  (`ZEXIT_UNUSED_HOURS`), so unused registrations do not accumulate. An
+  address held by a device that connects is kept until it has been idle for 30
+  days.
+- `prune-peers.sh` runs hourly (`zexit-prune.timer`) and keeps each peer's last
+  handshake time in the peer list, so a restart of the interface does not make
+  active peers look unused.
+- Per-network limits (above) keep one network from claiming a large share of
+  the allowance.
+- The exit warns in the journal (counts only) when 80% of the pool
+  (`ZEXIT_POOL_WARN_PCT`) is in use, from `add-peer.sh` and from each prune
+  run. When no address is free, the helper answers `pool_full`, the service
+  counts it in `pool_full` (see its `zprov_stats` line) and logs the code
+  `pool_full`, and devices get 503 `unavailable` and stay on the direct
+  connection until an address frees up. Alert on either.
+- A device whose idle registration was freed registers again on its next
+  refresh and gets a fresh address.

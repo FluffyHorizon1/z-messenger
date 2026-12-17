@@ -2,7 +2,8 @@
 // Anonymous per-device WireGuard peer provisioning for the Z exit (wg-z).
 //
 //   GET  /v1/wg/challenge   -> a server-issued proof-of-work challenge
-//   POST /v1/wg/register    -> {"pubkey","token"} -> the device's tunnel config
+//   POST /v1/wg/register    -> {"pubkey","token"} -> {"address","serverPublicKey",
+//                              "endpoint","allowedIPs","keepalive"}
 //   GET  /healthz           -> {"ok":true}
 //
 // Design and contract: docs/dev/wireguard-provisioning.md. In short:
@@ -23,6 +24,17 @@ const http = require('node:http');
 const net = require('node:net');
 const crypto = require('node:crypto');
 
+// Limits shared with the app. The app refuses any challenge above its own
+// maximum difficulty (kWgMaxDifficulty, 22) and any reply whose keepalive is
+// outside 10..120, so the service must never ask for or send more. The
+// defaults sit inside those bounds, and the configuration cannot go past them.
+const MIN_DIFFICULTY = 8;
+const DEFAULT_DIFFICULTY = 20;
+const MAX_DIFFICULTY = 22;
+const KEEPALIVE_MIN = 10;
+const KEEPALIVE_MAX = 120;
+const KEEPALIVE_DEFAULT = 25;
+
 // A WireGuard public key: base64 of exactly 32 bytes. The final character is
 // restricted so that the encoding is canonical (no stray low bits), which
 // makes the 44-character regex equivalent to "decodes to 32 bytes".
@@ -30,7 +42,6 @@ const KEY_RE = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const COUNTER_RE = /^[0-9]{1,16}$/;
 const ADDR_RE = /^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\/32$/;
 const ENDPOINT_RE = /^[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$/;
-const VIA_RE = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$/;
 
 function validKey(k) {
   return typeof k === 'string' && KEY_RE.test(k) && Buffer.from(k, 'base64').length === 32;
@@ -129,6 +140,15 @@ function normaliseSource(ip) {
   return ip;
 }
 
+// The wider network a source belongs to, for a coarser limit than the single
+// source: an IPv4 /24 or an IPv6 /48.
+function normaliseNetwork(ip) {
+  ip = String(ip || '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+  if (net.isIPv6(ip)) return expandV6(ip).slice(0, 3).join(':') + '::/48';
+  if (net.isIPv4(ip)) return ip.split('.').slice(0, 3).join('.') + '.0/24';
+  return ip;
+}
+
 function isLoopback(ip) {
   return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
 }
@@ -166,12 +186,13 @@ function loadConfig(env) {
     port: intEnv(env, 'ZPROV_LISTEN_PORT', 0, 1, 65535) || (() => { throw new Error('ZPROV_LISTEN_PORT is required'); })(),
     helperSocket: need('ZPROV_HELPER_SOCKET'),
     endpoint,
-    difficulty: intEnv(env, 'ZPROV_DIFFICULTY', 20, 8, 32),
+    difficulty: intEnv(env, 'ZPROV_DIFFICULTY', DEFAULT_DIFFICULTY, MIN_DIFFICULTY, MAX_DIFFICULTY),
     challengeTtlS: intEnv(env, 'ZPROV_CHALLENGE_TTL_S', 300, 30, 3600),
     trustForwarded: env.ZPROV_TRUST_FORWARDED === '1',
     globalChallenge: { burst: intEnv(env, 'ZPROV_GLOBAL_CHALLENGE_BURST', 100, 1, 100000), perSec: intEnv(env, 'ZPROV_GLOBAL_CHALLENGE_PER_SEC', 20, 1, 100000) },
     globalRegister: { burst: intEnv(env, 'ZPROV_GLOBAL_REGISTER_BURST', 30, 1, 100000), perSec: perMin('ZPROV_GLOBAL_REGISTER_PER_MIN', 12, 100000) },
     sourceRequest: { burst: intEnv(env, 'ZPROV_SOURCE_REQUEST_BURST', 30, 1, 100000), perSec: perMin('ZPROV_SOURCE_REQUEST_PER_MIN', 60, 100000) },
+    networkRegister: { burst: intEnv(env, 'ZPROV_NETWORK_REGISTER_BURST', 10, 1, 100000), perSec: perMin('ZPROV_NETWORK_REGISTER_PER_HOUR', 60, 100000) / 60 },
     sourceRegister: { burst: intEnv(env, 'ZPROV_SOURCE_REGISTER_BURST', 5, 1, 100000), perSec: perMin('ZPROV_SOURCE_REGISTER_PER_HOUR', 30, 100000) / 60 },
     keyCooldownS: intEnv(env, 'ZPROV_KEY_COOLDOWN_S', 30, 0, 86400),
     maxBody: intEnv(env, 'ZPROV_MAX_BODY', 1024, 128, 16384),
@@ -210,7 +231,7 @@ function socketRegistrar({ socketPath, timeoutMs, maxBytes = 4096 }) {
 
 const COUNTERS = [
   'challenge_issued', 'register_ok', 'bad_request', 'too_large', 'bad_key', 'bad_token',
-  'cooldown', 'limited_source', 'limited_global', 'busy', 'helper_error', 'bad_helper_output',
+  'cooldown', 'limited_source', 'limited_network', 'limited_global', 'pool_full', 'busy', 'helper_error', 'bad_helper_output',
   'not_found', 'client_error', 'internal_error',
 ];
 
@@ -229,11 +250,12 @@ function createApp(cfg, deps) {
   const gRegister = new TokenBucket(cfg.globalRegister.burst, cfg.globalRegister.perSec, now());
   const sReq = new BucketMap(cfg.sourceRequest.burst, cfg.sourceRequest.perSec, 100000);
   const sReg = new BucketMap(cfg.sourceRegister.burst, cfg.sourceRegister.perSec, 100000);
+  const nReg = new BucketMap(cfg.networkRegister.burst, cfg.networkRegister.perSec, 100000);
   const lastKey = new Map(); // keyed hash of a pubkey -> last registration time
   const used = new Map(); // challenge random id -> expiry (replay guard)
   let inflight = 0;
 
-  function sourceOf(req) {
+  function clientIp(req) {
     let ip = req.socket.remoteAddress || '';
     if (cfg.trustForwarded && isLoopback(ip)) {
       // Only the rightmost entry, which the trusted proxy on this host appended.
@@ -243,8 +265,10 @@ function createApp(cfg, deps) {
         if (net.isIP(last)) ip = last;
       }
     }
-    return hmac('src:' + normaliseSource(ip)).subarray(0, 12).toString('base64');
+    return ip;
   }
+  const sourceOf = (req) => hmac('src:' + normaliseSource(clientIp(req))).subarray(0, 12).toString('base64');
+  const networkOf = (req) => hmac('net:' + normaliseNetwork(clientIp(req))).subarray(0, 12).toString('base64');
 
   function issueChallenge() {
     const exp = Math.floor(now()) + cfg.challengeTtlS;
@@ -268,7 +292,7 @@ function createApp(cfg, deps) {
     let got;
     try { got = Buffer.from(parts[4], 'base64url'); } catch { return null; }
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
-    if (exp <= now() || difficulty < 8 || difficulty > 32) return null;
+    if (exp <= now() || difficulty < MIN_DIFFICULTY || difficulty > MAX_DIFFICULTY) return null;
     if (used.has(parts[3])) return null;
     if (leadingZeroBits(powDigest(challenge, pubkey, counter)) < difficulty) return null;
     return { id: parts[3], exp };
@@ -280,6 +304,7 @@ function createApp(cfg, deps) {
     for (const [k, at] of lastKey) if (at + cfg.keyCooldownS <= t) lastKey.delete(k);
     sReq.sweep(t);
     sReg.sweep(t);
+    nReg.sweep(t);
   }
 
   function send(res, status, obj, extra) {
@@ -314,22 +339,22 @@ function createApp(cfg, deps) {
   function tunnelConfig(h) {
     // Everything that reaches a device is re-validated, whatever the helper says.
     const addr = Array.isArray(h.clientAddresses) ? h.clientAddresses[0] : undefined;
-    const allowed = Array.isArray(h.allowedIps) ? h.allowedIps.filter((a) => ADDR_RE.test(a)) : [];
+    const allowed = Array.isArray(h.allowedIps) && h.allowedIps.length === 1 ? h.allowedIps[0] : undefined;
     const endpoint = cfg.endpoint || h.endpoint;
-    if (!ADDR_RE.test(addr) || !validKey(h.serverPublicKey) || allowed.length === 0 ||
+    if (!ADDR_RE.test(addr) || !validKey(h.serverPublicKey) || !ADDR_RE.test(allowed) ||
         typeof endpoint !== 'string' || !ENDPOINT_RE.test(endpoint)) return null;
-    // The field names are the ones the app's WgConfig.fromJson accepts, so a
-    // device can store this answer as it is (it rejects unknown fields).
-    const out = {
-      endpoint,
+    const ka = h.persistentKeepalive;
+    // Exactly the five members the app's reply parser reads, in its form: the
+    // device's address, the exit's key and endpoint, the one tunnel address it
+    // may reach (a single /32 string) and the keepalive. The app derives the
+    // relay hop from that one address, so nothing else is sent.
+    return {
+      address: addr,
       serverPublicKey: h.serverPublicKey,
-      clientAddresses: [addr],
-      dns: [],
-      allowedIps: allowed,
-      persistentKeepalive: Number.isInteger(h.persistentKeepalive) && h.persistentKeepalive >= 0 && h.persistentKeepalive <= 600 ? h.persistentKeepalive : 25,
+      endpoint,
+      allowedIPs: allowed,
+      keepalive: Number.isInteger(ka) && ka >= KEEPALIVE_MIN && ka <= KEEPALIVE_MAX ? ka : KEEPALIVE_DEFAULT,
     };
-    if (typeof h.relayVia === 'string' && VIA_RE.test(h.relayVia)) out.relayVia = h.relayVia;
-    return out;
   }
 
   async function handleRegister(req, res) {
@@ -367,6 +392,8 @@ function createApp(cfg, deps) {
     }
     const sw = sReg.take(sourceOf(req), t);
     if (sw) return fail(res, 429, 'rate_limited', 'limited_source', sw);
+    const nw = nReg.take(networkOf(req), t);
+    if (nw) return fail(res, 429, 'rate_limited', 'limited_network', nw);
     const gw = gRegister.take(t);
     if (gw) return fail(res, 429, 'rate_limited', 'limited_global', gw);
     if (inflight >= cfg.maxInflight) return fail(res, 503, 'busy', 'busy', 2);
@@ -384,6 +411,13 @@ function createApp(cfg, deps) {
       return fail(res, 503, 'unavailable', 'helper_error', 5);
     } finally {
       inflight -= 1;
+    }
+    if (h && h.error === 'pool_full') {
+      // The address pool has no free address. A code and a counter only, so an
+      // operator can alert on it; nothing identifies the device.
+      lastKey.delete(kh);
+      log({ event: 'zprov_error', code: 'pool_full' });
+      return fail(res, 503, 'unavailable', 'pool_full', 300);
     }
     const cfgOut = h && !h.error ? tunnelConfig(h) : null;
     if (!cfgOut) {
@@ -450,7 +484,7 @@ function createApp(cfg, deps) {
     log(Object.assign({ event: 'zprov_stats' }, counters));
   }
 
-  return { createServer, handler, counters, sweep, stats, issueChallenge, checkToken, _state: { used, lastKey, sReq, sReg } };
+  return { createServer, handler, counters, sweep, stats, issueChallenge, checkToken, _state: { used, lastKey, sReq, sReg, nReg } };
 }
 
 function main() {
@@ -475,7 +509,8 @@ function main() {
 
 module.exports = {
   KEY_RE, validKey, powDigest, leadingZeroBits, solvePow, TokenBucket, BucketMap,
-  normaliseSource, loadConfig, socketRegistrar, createApp,
+  normaliseSource, normaliseNetwork, MIN_DIFFICULTY, DEFAULT_DIFFICULTY, MAX_DIFFICULTY,
+  KEEPALIVE_MIN, KEEPALIVE_MAX, KEEPALIVE_DEFAULT, loadConfig, socketRegistrar, createApp,
 };
 
 if (require.main === module) main();

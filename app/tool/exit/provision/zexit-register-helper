@@ -24,8 +24,12 @@ if ! zexit_valid_key "$key"; then
   echo '{"error": "bad_key"}'
   exit 0
 fi
-if out="$("$here/../add-peer.sh" "$key")"; then
+rc=0
+out="$("$here/../add-peer.sh" "$key")" || rc=$?
+if [ "$rc" -eq 0 ]; then
   printf '%s\n' "$out"
+elif [ "$rc" -eq 3 ]; then
+  echo '{"error": "pool_full"}'
 else
   echo '{"error": "failed"}'
 fi
