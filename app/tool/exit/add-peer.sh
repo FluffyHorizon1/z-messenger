@@ -21,7 +21,7 @@ zexit_lock
 ip="$(awk -v k="$pub" '$1==k {print $2; exit}' "$ZEXIT_DB")"
 if [ -z "$ip" ]; then
   # Addresses are tracked as integers in this shell (no process per address),
-  # so a fully used /20 is still found out in well under a second.
+  # so a fully used /19 is still found out in well under a second.
   declare -A used=()
   mark() {
     [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
@@ -41,9 +41,17 @@ if [ -z "$ip" ]; then
     if [ -z "${used[$(( net + i ))]:-}" ]; then ip="$(int2ip $(( net + i )))"; break; fi
   done
   if [ -z "$ip" ]; then
-    # Exit code 3 is "pool full": the provisioning helper reports it by name.
-    echo "zexit: WARNING address pool full ($WGZ_SUBNET), no peer added" >&2
-    exit 3
+    # Full: give up the least recently used address instead of refusing a new
+    # device (see zexit_pick_victim for who may and may not be chosen).
+    if zexit_pick_victim; then
+      ip="$V_IP"
+      echo "zexit: address pool full ($WGZ_SUBNET), reusing the least recently used address" >&2
+      [ "$dry" -eq 1 ] || zexit_drop_peer "$V_PUB"
+    else
+      # Exit code 3 is "pool full": the provisioning helper reports it by name.
+      echo "zexit: WARNING address pool full ($WGZ_SUBNET) and every peer is recent, no peer added" >&2
+      exit 3
+    fi
   fi
   new=1
 else

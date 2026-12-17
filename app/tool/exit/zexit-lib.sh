@@ -25,7 +25,7 @@ zexit_lock() {
 }
 
 # How many peers the subnet can hold: every address but the network, the
-# broadcast and the exit's own address (a /20 holds 4093).
+# broadcast and the exit's own address (a /19 holds 8189).
 zexit_pool_capacity() { echo $(( (1 << (32 - ${WGZ_SUBNET#*/})) - 3 )); }
 
 # Prints a warning on stderr (the journal, when run by systemd) once $1 peers
@@ -38,6 +38,53 @@ zexit_pool_warn() {
   if [ $(( $1 * 100 )) -ge $(( cap * pct )) ]; then
     echo "zexit: WARNING address pool nearly full: $1 of $cap in use (threshold ${pct}%)" >&2
   fi
+}
+
+# Picks the peer to give up when the pool has no free address. Sets V_PUB and
+# V_IP and returns 0, or returns 1 when nobody may be evicted. Order: peers that
+# never completed a handshake first (oldest registration first), then the peer
+# whose last handshake is oldest. Never chosen: a peer that handshook within
+# ZEXIT_PROTECT_SECONDS (default 600; a connected device handshakes about every
+# two minutes), and a registration younger than ZEXIT_NEW_GRACE_SECONDS (default
+# 900), which has not had time to connect yet.
+zexit_pick_victim() {
+  local now protect grace p t pub ip added seen last cls ts best_cls=9 best_ts=0
+  now="$(date +%s)"
+  protect="${ZEXIT_PROTECT_SECONDS:-600}"
+  grace="${ZEXIT_NEW_GRACE_SECONDS:-900}"
+  declare -A hs=()
+  while read -r p t; do [ -n "${p:-}" ] && hs[$p]="$t"; done \
+    < <(wg show "$WGZ_IF" latest-handshakes 2>/dev/null || true)
+  V_PUB="" V_IP=""
+  while read -r pub ip added seen; do
+    [ -n "${pub:-}" ] || continue
+    last="${hs[$pub]:-0}"
+    seen="${seen:-0}"
+    [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
+    [ "$seen" -gt "$last" ] && last="$seen"
+    if [ "$last" -gt 0 ]; then
+      [ $(( now - last )) -lt "$protect" ] && continue
+      cls=1 ts="$last"
+    else
+      [ $(( now - ${added:-0} )) -lt "$grace" ] && continue
+      cls=0 ts="${added:-0}"
+    fi
+    if [ "$cls" -lt "$best_cls" ] || { [ "$cls" -eq "$best_cls" ] && [ "$ts" -lt "$best_ts" ]; }; then
+      best_cls="$cls" best_ts="$ts" V_PUB="$pub" V_IP="$ip"
+    fi
+  done < "$ZEXIT_DB"
+  [ -n "$V_PUB" ]
+}
+
+# Removes one peer from wg-z, the peer list and the peer file.
+zexit_drop_peer() {
+  local tmp
+  wg set "$WGZ_IF" peer "$1" remove
+  tmp="$(mktemp)"
+  awk -v k="$1" '$1 != k' "$ZEXIT_DB" > "$tmp"
+  cat "$tmp" > "$ZEXIT_DB"
+  rm -f "$tmp"
+  zexit_write_peers_conf
 }
 
 # A WireGuard public key: base64 of exactly 32 bytes.

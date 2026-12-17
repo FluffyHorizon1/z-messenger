@@ -35,6 +35,16 @@ const KEEPALIVE_MIN = 10;
 const KEEPALIVE_MAX = 120;
 const KEEPALIVE_DEFAULT = 25;
 
+// The difficulty asked for rises with how full the address pool is, in steps,
+// from the configured base to the most the app accepts (22) near full. A flood
+// of registrations therefore costs more the more of the pool it has taken.
+const FILL_STEPS = [0.5, 0.7, 0.85];
+function difficultyFor(base, fill) {
+  let step = 0;
+  for (const f of FILL_STEPS) if (fill >= f) step += 1;
+  return Math.min(MAX_DIFFICULTY, base + Math.ceil(((MAX_DIFFICULTY - base) * step) / FILL_STEPS.length));
+}
+
 // A WireGuard public key: base64 of exactly 32 bytes. The final character is
 // restricted so that the encoding is canonical (no stray low bits), which
 // makes the 44-character regex equivalent to "decodes to 32 bytes".
@@ -82,12 +92,14 @@ class TokenBucket {
     this.t = now;
   }
   // 0 when a token was taken, else the whole seconds until one is available.
-  take(now) {
+  // With a reserve, a token is only given while at least that many would be
+  // left, so the reserve stays for requests that do not ask for it.
+  take(now, reserve = 0) {
     const dt = Math.max(0, now - this.t);
     this.t = now;
     this.tokens = Math.min(this.cap, this.tokens + dt * this.rate);
-    if (this.tokens >= 1) { this.tokens -= 1; return 0; }
-    return Math.max(1, Math.ceil((1 - this.tokens) / this.rate));
+    if (this.tokens >= 1 + reserve) { this.tokens -= 1; return 0; }
+    return Math.max(1, Math.ceil((1 + reserve - this.tokens) / this.rate));
   }
   idleFull(now) {
     return this.tokens + Math.max(0, now - this.t) * this.rate >= this.cap;
@@ -102,6 +114,11 @@ class BucketMap {
     this.rate = refillPerSec;
     this.max = max;
     this.map = new Map();
+  }
+  // How many tokens this key has used up recently (0 for a key never seen).
+  uses(key) {
+    const b = this.map.get(key);
+    return b ? Math.max(0, Math.round(b.cap - b.tokens)) : 0;
   }
   take(key, now) {
     let b = this.map.get(key);
@@ -193,6 +210,11 @@ function loadConfig(env) {
     globalRegister: { burst: intEnv(env, 'ZPROV_GLOBAL_REGISTER_BURST', 30, 1, 100000), perSec: perMin('ZPROV_GLOBAL_REGISTER_PER_MIN', 12, 100000) },
     sourceRequest: { burst: intEnv(env, 'ZPROV_SOURCE_REQUEST_BURST', 30, 1, 100000), perSec: perMin('ZPROV_SOURCE_REQUEST_PER_MIN', 60, 100000) },
     networkRegister: { burst: intEnv(env, 'ZPROV_NETWORK_REGISTER_BURST', 10, 1, 100000), perSec: perMin('ZPROV_NETWORK_REGISTER_PER_HOUR', 60, 100000) / 60 },
+    // Share of the global registration allowance kept for networks that have
+    // not used much of their own: a network past its first few registrations
+    // may only draw the global bucket down to this reserve.
+    globalReservePct: intEnv(env, 'ZPROV_GLOBAL_RESERVE_PCT', 50, 0, 90),
+    networkLightUses: intEnv(env, 'ZPROV_NETWORK_LIGHT_USES', 2, 0, 1000),
     sourceRegister: { burst: intEnv(env, 'ZPROV_SOURCE_REGISTER_BURST', 5, 1, 100000), perSec: perMin('ZPROV_SOURCE_REGISTER_PER_HOUR', 30, 100000) / 60 },
     keyCooldownS: intEnv(env, 'ZPROV_KEY_COOLDOWN_S', 30, 0, 86400),
     maxBody: intEnv(env, 'ZPROV_MAX_BODY', 1024, 128, 16384),
@@ -205,7 +227,7 @@ function loadConfig(env) {
 
 // ---- the root-side helper (unix socket) ---------------------------------------
 
-// Sends one line (the key) and reads one JSON document back. The helper's
+// Sends one line (the key, or the word "status") and reads one JSON document back. The helper's
 // answer is the JSON add-peer.sh prints, or {"error": "..."}.
 function socketRegistrar({ socketPath, timeoutMs, maxBytes = 4096 }) {
   return (pubkey) => new Promise((resolve, reject) => {
@@ -231,13 +253,14 @@ function socketRegistrar({ socketPath, timeoutMs, maxBytes = 4096 }) {
 
 const COUNTERS = [
   'challenge_issued', 'register_ok', 'bad_request', 'too_large', 'bad_key', 'bad_token',
-  'cooldown', 'limited_source', 'limited_network', 'limited_global', 'pool_full', 'busy', 'helper_error', 'bad_helper_output',
+  'cooldown', 'limited_source', 'limited_network', 'limited_global', 'limited_reserve', 'pool_full', 'busy', 'helper_error', 'bad_helper_output',
   'not_found', 'client_error', 'internal_error',
 ];
 
 function createApp(cfg, deps) {
   const now = deps.now || (() => Date.now() / 1000);
   const register = deps.register;
+  const status = deps.status;
   const log = deps.log || ((o) => process.stdout.write(JSON.stringify(o) + '\n'));
   // Generated at boot, never persisted: a restart invalidates open challenges
   // (clients just ask again) and forgets every bucket and cooldown.
@@ -270,9 +293,30 @@ function createApp(cfg, deps) {
   const sourceOf = (req) => hmac('src:' + normaliseSource(clientIp(req))).subarray(0, 12).toString('base64');
   const networkOf = (req) => hmac('net:' + normaliseNetwork(clientIp(req))).subarray(0, 12).toString('base64');
 
+  // How full the address pool is (0..1), as last reported by the root-side
+  // helper: counts only. Unknown (helper not asked yet or silent) counts as
+  // empty, so the base difficulty applies.
+  let poolFill = 0;
+  let poolAt = -Infinity;
+  let refreshing = false;
+  const currentDifficulty = () => difficultyFor(cfg.difficulty, poolFill);
+  async function refreshPool() {
+    if (!status || refreshing) return;
+    refreshing = true;
+    try {
+      const h = await status();
+      if (h && Number.isInteger(h.poolUsed) && Number.isInteger(h.poolCapacity) && h.poolUsed >= 0 && h.poolCapacity > 0) {
+        poolFill = Math.min(1, h.poolUsed / h.poolCapacity);
+      }
+    } catch { /* keep the last value */ } finally {
+      refreshing = false;
+      poolAt = now();
+    }
+  }
+
   function issueChallenge() {
     const exp = Math.floor(now()) + cfg.challengeTtlS;
-    const body = 'v1.' + cfg.difficulty + '.' + exp + '.' + crypto.randomBytes(12).toString('base64url');
+    const body = 'v1.' + currentDifficulty() + '.' + exp + '.' + crypto.randomBytes(12).toString('base64url');
     return body + '.' + hmac('ch:' + body).subarray(0, 16).toString('base64url');
   }
 
@@ -293,6 +337,9 @@ function createApp(cfg, deps) {
     try { got = Buffer.from(parts[4], 'base64url'); } catch { return null; }
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
     if (exp <= now() || difficulty < MIN_DIFFICULTY || difficulty > MAX_DIFFICULTY) return null;
+    // A challenge asked for before the pool filled up is not honoured at the
+    // old price: it would let cheap work be banked ahead of a rise.
+    if (difficulty < currentDifficulty()) return null;
     if (used.has(parts[3])) return null;
     if (leadingZeroBits(powDigest(challenge, pubkey, counter)) < difficulty) return null;
     return { id: parts[3], exp };
@@ -392,10 +439,17 @@ function createApp(cfg, deps) {
     }
     const sw = sReg.take(sourceOf(req), t);
     if (sw) return fail(res, 429, 'rate_limited', 'limited_source', sw);
-    const nw = nReg.take(networkOf(req), t);
+    const net = networkOf(req);
+    const nw = nReg.take(net, t);
     if (nw) return fail(res, 429, 'rate_limited', 'limited_network', nw);
-    const gw = gRegister.take(t);
-    if (gw) return fail(res, 429, 'rate_limited', 'limited_global', gw);
+    // Per-network limits come before the global one, and a network that has
+    // already used more than a few registrations may only draw the global
+    // allowance down to a reserve, so a few busy networks cannot leave
+    // everyone else with nothing.
+    const heavy = nReg.uses(net) > cfg.networkLightUses;
+    const reserve = heavy ? Math.floor((gRegister.cap * cfg.globalReservePct) / 100) : 0;
+    const gw = gRegister.take(t, reserve);
+    if (gw) return fail(res, 429, 'rate_limited', reserve > 0 && gRegister.tokens >= 1 ? 'limited_reserve' : 'limited_global', gw);
     if (inflight >= cfg.maxInflight) return fail(res, 503, 'busy', 'busy', 2);
 
     // All checks passed: spend the challenge, then do the work.
@@ -417,6 +471,7 @@ function createApp(cfg, deps) {
       // operator can alert on it; nothing identifies the device.
       lastKey.delete(kh);
       log({ event: 'zprov_error', code: 'pool_full' });
+      void refreshPool();
       return fail(res, 503, 'unavailable', 'pool_full', 300);
     }
     const cfgOut = h && !h.error ? tunnelConfig(h) : null;
@@ -426,6 +481,7 @@ function createApp(cfg, deps) {
       return fail(res, 503, 'unavailable', h && h.error ? 'helper_error' : 'bad_helper_output', 5);
     }
     bump('register_ok');
+    if (now() - poolAt >= 5) void refreshPool();
     send(res, 200, cfgOut);
   }
 
@@ -441,7 +497,7 @@ function createApp(cfg, deps) {
         bump('challenge_issued');
         return send(res, 200, {
           challenge: issueChallenge(),
-          difficulty: cfg.difficulty,
+          difficulty: currentDifficulty(),
           expiresInSeconds: cfg.challengeTtlS,
           algorithm: 'sha256-leading-zero-bits',
         });
@@ -478,13 +534,15 @@ function createApp(cfg, deps) {
 
   let lastStats = '';
   function stats() {
-    const line = JSON.stringify(counters);
+    // Counts and percentages only.
+    const out = Object.assign({ event: 'zprov_stats', poolFillPct: Math.round(poolFill * 100), difficulty: currentDifficulty() }, counters);
+    const line = JSON.stringify(out);
     if (line === lastStats) return;
     lastStats = line;
-    log(Object.assign({ event: 'zprov_stats' }, counters));
+    log(out);
   }
 
-  return { createServer, handler, counters, sweep, stats, issueChallenge, checkToken, _state: { used, lastKey, sReq, sReg, nReg } };
+  return { createServer, handler, counters, sweep, stats, issueChallenge, checkToken, refreshPool, currentDifficulty, _state: { used, lastKey, sReq, sReg, nReg } };
 }
 
 function main() {
@@ -493,10 +551,11 @@ function main() {
     process.stderr.write('zprov: configuration error: ' + e.message + '\n');
     process.exit(78);
   }
-  const app = createApp(cfg, {
-    register: socketRegistrar({ socketPath: cfg.helperSocket, timeoutMs: cfg.helperTimeoutMs }),
-  });
+  const helper = socketRegistrar({ socketPath: cfg.helperSocket, timeoutMs: cfg.helperTimeoutMs });
+  const app = createApp(cfg, { register: helper, status: () => helper('status') });
   const srv = app.createServer();
+  app.refreshPool();
+  setInterval(app.refreshPool, 30000).unref();
   setInterval(app.sweep, 30000).unref();
   setInterval(app.stats, cfg.statsIntervalS * 1000).unref();
   srv.listen(cfg.port, cfg.host, () => {
@@ -509,7 +568,7 @@ function main() {
 
 module.exports = {
   KEY_RE, validKey, powDigest, leadingZeroBits, solvePow, TokenBucket, BucketMap,
-  normaliseSource, normaliseNetwork, MIN_DIFFICULTY, DEFAULT_DIFFICULTY, MAX_DIFFICULTY,
+  difficultyFor, FILL_STEPS, normaliseSource, normaliseNetwork, MIN_DIFFICULTY, DEFAULT_DIFFICULTY, MAX_DIFFICULTY,
   KEEPALIVE_MIN, KEEPALIVE_MAX, KEEPALIVE_DEFAULT, loadConfig, socketRegistrar, createApp,
 };
 

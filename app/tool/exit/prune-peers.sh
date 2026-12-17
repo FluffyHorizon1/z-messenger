@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Frees addresses in wg-z:
 #   - a peer that never completed a handshake is removed once it is older than
-#     --max-unused-hours (default 6, or ZEXIT_UNUSED_HOURS), so registrations
+#     --max-unused-hours (default 4, or ZEXIT_UNUSED_HOURS), so registrations
 #     that are never used do not hold an address;
-#   - a peer whose last handshake is older than --max-age-days (default 30) is
-#     removed.
+#   - a peer whose last handshake is older than --max-age-days (default 9, or
+#     ZEXIT_IDLE_DAYS; the app registers again every 7 days) is removed.
 # The last handshake time is kept in the peer list (a fourth column) so a
 # restart of the interface or host does not make every peer look unused.
-# Keeps no record of what was removed. Meant to run hourly.
+# Keeps no record of what was removed. Meant to run every ten minutes.
 #   prune-peers.sh [--dry-run] [--max-age-days N] [--max-unused-hours H]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=zexit-lib.sh
 . "$here/zexit-lib.sh"
 
-dry=0 days=30 hours=""
+dry=0 days="" hours=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry=1 ;;
@@ -24,9 +24,10 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[[ "$days" =~ ^[0-9]+$ ]] || { echo "--max-age-days must be a number" >&2; exit 2; }
 zexit_load_env
-hours="${hours:-${ZEXIT_UNUSED_HOURS:-6}}"
+days="${days:-${ZEXIT_IDLE_DAYS:-9}}"
+[[ "$days" =~ ^[0-9]+$ ]] || { echo "--max-age-days must be a number" >&2; exit 2; }
+hours="${hours:-${ZEXIT_UNUSED_HOURS:-4}}"
 [[ "$hours" =~ ^[0-9]+$ ]] || { echo "--max-unused-hours must be a number" >&2; exit 2; }
 zexit_lock
 

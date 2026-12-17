@@ -10,7 +10,7 @@ const path = require('node:path');
 
 const {
   validKey, powDigest, leadingZeroBits, solvePow, TokenBucket, BucketMap,
-  normaliseSource, normaliseNetwork, MIN_DIFFICULTY, DEFAULT_DIFFICULTY, MAX_DIFFICULTY,
+  difficultyFor, FILL_STEPS, normaliseSource, normaliseNetwork, MIN_DIFFICULTY, DEFAULT_DIFFICULTY, MAX_DIFFICULTY,
   KEEPALIVE_MIN, KEEPALIVE_MAX, KEEPALIVE_DEFAULT, loadConfig, socketRegistrar, createApp,
 } = require('../server.js');
 
@@ -51,7 +51,7 @@ async function start(envOver = {}, depsOver = {}) {
   const logs = [];
   const register = depsOver.register || fakeAddPeer();
   const cfg = loadConfig({ ...baseEnv, ...envOver });
-  const app = createApp(cfg, { now: () => clock.t, log: (o) => logs.push(o), register });
+  const app = createApp(cfg, { now: () => clock.t, log: (o) => logs.push(o), register, status: depsOver.status });
   const srv = app.createServer();
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
@@ -361,13 +361,13 @@ test('global registration limit holds across sources', async () => {
   const s = await start({ ZPROV_TRUST_FORWARDED: '1', ZPROV_GLOBAL_REGISTER_BURST: '3', ZPROV_GLOBAL_REGISTER_PER_MIN: '6' });
   try {
     for (let i = 1; i <= 3; i++) {
-      assert.equal((await s.enroll(newKey(), { 'x-forwarded-for': '198.51.100.' + i })).status, 200);
+      assert.equal((await s.enroll(newKey(), { 'x-forwarded-for': '198.51.' + (100 + i) + '.1' })).status, 200);
     }
-    const r = await s.enroll(newKey(), { 'x-forwarded-for': '198.51.100.9' });
+    const r = await s.enroll(newKey(), { 'x-forwarded-for': '198.51.110.9' });
     assert.equal(r.status, 429);
     assert.equal(s.app.counters.limited_global, 1);
     s.clock.t += 10; // 6 per minute = one every ten seconds
-    assert.equal((await s.enroll(newKey(), { 'x-forwarded-for': '198.51.100.9' })).status, 200);
+    assert.equal((await s.enroll(newKey(), { 'x-forwarded-for': '198.51.110.9' })).status, 200);
   } finally { await s.close(); }
 });
 
@@ -531,6 +531,126 @@ test('a full address pool is reported as a code and a counter, and may be retrie
     assert.ok(!JSON.stringify(s.logs).includes(key));
     full = false;
     assert.equal((await s.enroll(key)).status, 200, 'the key is not locked out by the failure');
+  } finally { await s.close(); }
+});
+
+test('difficulty rises in steps with pool fill and never passes what the app accepts', () => {
+  assert.deepEqual(FILL_STEPS, [0.5, 0.7, 0.85]);
+  // base 20: unchanged up to half full, then 21, 22, 22
+  assert.deepEqual([0, 0.49].map((f) => difficultyFor(20, f)), [20, 20]);
+  assert.equal(difficultyFor(20, 0.5), 21);
+  assert.equal(difficultyFor(20, 0.7), 22);
+  assert.equal(difficultyFor(20, 0.85), 22);
+  assert.equal(difficultyFor(20, 1), 22);
+  assert.equal(difficultyFor(22, 1), 22);
+  for (const base of [8, 12, 20, 22]) {
+    let last = 0;
+    for (let f = 0; f <= 1.0001; f += 0.01) {
+      const d = difficultyFor(base, f);
+      assert.ok(d >= base && d <= MAX_DIFFICULTY && d >= last, base + ' ' + f);
+      last = d;
+    }
+    assert.equal(difficultyFor(base, 1), MAX_DIFFICULTY);
+  }
+});
+
+test('the challenge asks for more work as the pool fills, and a cheaper old challenge stops counting', async () => {
+  let used = 0;
+  const status = async () => ({ poolUsed: used, poolCapacity: 100 });
+  const s = await start({ ZPROV_DIFFICULTY: '8' }, { status });
+  try {
+    const ask = async () => (await s.call('GET', '/v1/wg/challenge')).json;
+    assert.equal((await ask()).difficulty, 8, 'before the pool is asked, the base applies');
+    await s.app.refreshPool();
+    assert.equal((await ask()).difficulty, 8);
+    const cheap = await ask();
+    used = 49; await s.app.refreshPool();
+    assert.equal((await ask()).difficulty, 8);
+    used = 50; await s.app.refreshPool();
+    assert.equal((await ask()).difficulty, 13);
+    used = 70; await s.app.refreshPool();
+    assert.equal((await ask()).difficulty, 18);
+    used = 85; await s.app.refreshPool();
+    assert.equal((await ask()).difficulty, 22);
+    used = 100; await s.app.refreshPool();
+    const full = await ask();
+    assert.equal(full.difficulty, 22);
+    assert.ok(full.difficulty <= MAX_DIFFICULTY);
+    assert.ok(full.challenge.startsWith('v1.22.'));
+    // work done for the old, cheaper challenge is refused once the price has risen
+    const key = newKey();
+    const r = await s.call('POST', '/v1/wg/register', { pubkey: key, token: cheap.challenge + ':' + solvePow(cheap.challenge, key, cheap.difficulty) });
+    assert.equal(r.status, 403);
+    used = 0; await s.app.refreshPool();
+    assert.equal((await ask()).difficulty, 8, 'it falls again when addresses are freed');
+  } finally { await s.close(); }
+});
+
+test('a silent or broken helper status leaves the last known value; garbage is ignored', async () => {
+  let answer = { poolUsed: 90, poolCapacity: 100 };
+  const status = async () => { if (answer instanceof Error) throw answer; return answer; };
+  const s = await start({ ZPROV_DIFFICULTY: '8' }, { status });
+  try {
+    await s.app.refreshPool();
+    assert.equal(s.app.currentDifficulty(), 22);
+    answer = new Error('down');
+    await s.app.refreshPool();
+    assert.equal(s.app.currentDifficulty(), 22);
+    for (const bad of [{}, { poolUsed: -1, poolCapacity: 10 }, { poolUsed: 1, poolCapacity: 0 }, { poolUsed: '5', poolCapacity: 10 }, null]) {
+      answer = bad;
+      await s.app.refreshPool();
+      assert.equal(s.app.currentDifficulty(), 22, JSON.stringify(bad));
+    }
+    answer = { poolUsed: 5000, poolCapacity: 10 }; // over full is clamped, never above the cap
+    await s.app.refreshPool();
+    assert.equal(s.app.currentDifficulty(), 22);
+  } finally { await s.close(); }
+});
+
+test('a registration refreshes the pool figure (throttled), and the stats carry percentages only', async () => {
+  let calls = 0;
+  const status = async () => { calls += 1; return { poolUsed: 60, poolCapacity: 100 }; };
+  const s = await start({ ZPROV_DIFFICULTY: '8', ZPROV_TRUST_FORWARDED: '1' }, { status });
+  try {
+    assert.equal((await s.enroll(newKey(), { 'x-forwarded-for': '198.51.100.1' })).status, 200);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(calls, 1);
+    assert.equal(s.app.currentDifficulty(), 13);
+    s.clock.t += 1;
+    assert.equal((await s.enroll(newKey(), { 'x-forwarded-for': '198.51.101.1' })).status, 200);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(calls, 1, 'not asked again inside five seconds');
+    s.app.stats();
+    const st = s.logs.find((l) => l.event === 'zprov_stats');
+    assert.equal(st.poolFillPct, 60);
+    assert.equal(st.difficulty, 13);
+    assert.ok(!/198\.51\./.test(JSON.stringify(s.logs)));
+  } finally { await s.close(); }
+});
+
+test('busy networks cannot use up the global allowance: part of it stays for everyone else', async () => {
+  const s = await start({
+    ZPROV_TRUST_FORWARDED: '1', ZPROV_GLOBAL_REGISTER_BURST: '10', ZPROV_GLOBAL_REGISTER_PER_MIN: '1',
+    ZPROV_GLOBAL_RESERVE_PCT: '50', ZPROV_NETWORK_LIGHT_USES: '2', ZPROV_NETWORK_REGISTER_BURST: '50',
+    ZPROV_SOURCE_REGISTER_BURST: '50',
+  });
+  try {
+    const from = (ip) => ({ 'x-forwarded-for': ip });
+    let busyOk = 0;
+    let last;
+    for (let i = 1; i <= 30; i++) {
+      last = await s.enroll(newKey(), from('198.51.100.' + i)); // one busy /24, many sources
+      if (last.status === 200) busyOk += 1;
+    }
+    assert.equal(busyOk, 5, 'the busy network is held to its first few plus what is above the reserve');
+    assert.equal(last.status, 429);
+    assert.ok(s.app.counters.limited_reserve > 0);
+    // five registrations remain for other networks
+    for (let i = 1; i <= 5; i++) {
+      assert.equal((await s.enroll(newKey(), from('203.0.' + (100 + i) + '.1'))).status, 200, 'other network ' + i);
+    }
+    const sixth = await s.enroll(newKey(), from('192.0.2.1'));
+    assert.equal(sixth.status, 429, 'the global allowance itself still applies');
   } finally { await s.close(); }
 });
 

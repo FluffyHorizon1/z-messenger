@@ -1,10 +1,10 @@
-# /etc/systemd/system/zexit-prune.timer — hourly.
+# /etc/systemd/system/zexit-prune.timer — every ten minutes.
 [Unit]
-Description=Z exit: free unused and idle wg-z peers (hourly)
+Description=Z exit: free unused and idle wg-z peers (every ten minutes)
 
 [Timer]
-OnCalendar=hourly
-RandomizedDelaySec=5min
+OnCalendar=*:0/10
+RandomizedDelaySec=1min
 Persistent=true
 
 [Install]
