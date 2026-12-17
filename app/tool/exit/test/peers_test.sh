@@ -81,6 +81,23 @@ check "prune removes them from wg and the addconf file" \
   "grep -q 'set wg-z peer $K1 remove' '$FAKE_WG_LOG' && ! grep -q '$K1' '$tmp/wg-z.peers.conf'"
 check "prune rejects a bad age" "! prune --max-age-days x >/dev/null 2>&1"
 
+# The root-side helper of anonymous provisioning (reads one key on stdin).
+helper="$exitdir/provision/zexit-register-helper"
+reg() { printf '%b' "$1" | "$helper" 2>/dev/null; }
+KH="$(key)"
+hout="$(reg "$KH\n")"
+check "helper: a valid key registers and answers with the client JSON" \
+  "grep -q '\"clientAddresses\": \[\"10\.77\.0\.' <<<'$hout' && grep -q '$KH' '$db'"
+check "helper: the same key gets the same answer" "[ \"\$(reg '$KH\n')\" = '$hout' ]"
+before=$(wc -l < "$db")
+check "helper: junk is refused as bad_key" "[ \"\$(reg 'not a key\n')\" = '{\"error\": \"bad_key\"}' ]"
+check "helper: empty input is refused" "[ \"\$(reg '')\" = '{\"error\": \"bad_key\"}' ]"
+check "helper: shell metacharacters are refused" "[ \"\$(reg '\$(touch $tmp/pwned)\n')\" = '{\"error\": \"bad_key\"}' ] && [ ! -e '$tmp/pwned' ]"
+check "helper: an over-long line is refused" "[ \"\$(reg '$KH$KH\n')\" = '{\"error\": \"bad_key\"}' ]"
+check "helper: refused input changes nothing" "[ \$(wc -l < '$db') -eq $before ]"
+check "helper: a failing add-peer.sh gives a generic error" \
+  "[ \"\$(ZEXIT_ENV='$exitdir/zexit.env.example' reg '$(key)\n')\" = '{\"error\": \"failed\"}' ]"
+
 echo
 if [ "$fails" -ne 0 ]; then echo "$fails failed"; exit 1; fi
 echo "all passed"
