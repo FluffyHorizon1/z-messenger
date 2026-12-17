@@ -1,0 +1,36 @@
+# /etc/zexit/haproxy-zprov.cfg — TLS front end for the provisioning service
+# (rendered by render-haproxy.sh; run by haproxy-zprov.service, a separate
+# instance from the wg-z forwarder, so that forwarder stays the only socket
+# wg-z peers can reach and an existing HAProxy is never touched).
+#
+# - Terminates TLS (>= 1.2) on the exit's public address and passes plain HTTP
+#   to the service on loopback.
+# - Replaces any client-supplied X-Forwarded-For with the real source, which
+#   the service uses as an in-memory rate-limit key and never stores or logs.
+# - No logging: there is no "log" line and no stats socket, so HAProxy emits no
+#   connection or client-IP logs at all.
+global
+	maxconn 2000
+	user haproxy
+	group haproxy
+	ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+	# No "log", no "stats socket".
+
+defaults
+	mode http
+	maxconn 2000
+	timeout connect 3s
+	timeout client 15s
+	timeout server 30s
+	timeout http-request 8s
+	timeout http-keep-alive 5s
+	option forwardfor
+
+frontend zprov
+	bind ${EXIT_PUBLIC_HOST}:${ZPROV_PUBLIC_PORT} ssl crt ${ZPROV_TLS_PEM} alpn h2,http/1.1
+	http-request del-header X-Forwarded-For
+	http-request deny deny_status 404 unless { path -m beg /v1/wg/ } || { path /healthz }
+	default_backend zprov
+
+backend zprov
+	server app ${ZPROV_LISTEN_HOST}:${ZPROV_LISTEN_PORT}

@@ -1,0 +1,13 @@
+# /etc/systemd/system/zexit-prune.service — drops wg-z peers idle for 30 days.
+[Unit]
+Description=Z exit: prune idle wg-z peers
+
+[Service]
+Type=oneshot
+ExecStart=/opt/zexit/prune-peers.sh
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/zexit /etc/wireguard
+ProtectHome=true
+PrivateTmp=true
