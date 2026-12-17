@@ -196,6 +196,19 @@ class WgProvisioner {
     }
   }
 
+  /// True when [loadConfigJson] has to ask the service: no registration
+  /// for this device's key is cached, or it is due for a refresh.
+  Future<bool> needsRegistration() async {
+    try {
+      final kp = await keys.loadOrCreate();
+      final cached = await _readCache(kp.publicKeyBase64);
+      return cached == null ||
+          _nowMs() - cached.at >= refreshAfter.inMilliseconds;
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Forgets the cached registration so the next start registers again.
   /// For the tunnel's recovery path: call it when a handshake never arrives
   /// with the cached config or the service refuses this key (the exit may

@@ -2,14 +2,16 @@
 // key store and dev settings, routing the relay WebSocket through the
 // engine's loopback proxy, and a ChangeNotifier for the developer tile.
 //
-// Off in release builds (wg_flag.dart). When on, the tunnel is tried in the
-// background after the transport has started. Z keeps dialling the relay
-// directly until (and unless) the tunnel is up, so messaging never waits.
-
-// Managed release builds are the exception to "off in release builds": an
-// Android build that carries the exit's pinned key and a provisioning URL
-// (wg_flag.dart) runs the tunnel by default, and each device registers its
-// own public key (wg_provision.dart).
+// Release builds: on by default when the build carries the exit's pinned key
+// and a provisioning URL (wg_flag.dart, "managed"); each device registers its
+// own public key (wg_provision.dart). Otherwise off. Debug builds: the
+// prototype switch.
+//
+// When on, the tunnel is tried first: at start-up the relay dial waits for
+// the first attempt (longer on a first run, while this device registers),
+// and only then goes ahead directly (shown as Direct). After a fallback to
+// direct the tunnel is tried again in the background (backoff, network
+// change, app resume), and the relay link moves over to it once it is up.
 
 import 'dart:async';
 import 'dart:io';
@@ -74,6 +76,7 @@ class WgExit extends ChangeNotifier {
       ),
       relayTarget: () => relayTargetFor(_transport.serverUrl),
       onRouteChanged: (_) => unawaited(_reroute()),
+      retryNoConfig: managed,
     );
     _sub = controller.changes.listen((st) {
       _noteHandshake(st);
@@ -137,14 +140,25 @@ class WgExit extends ChangeNotifier {
   HttpClient? _client;
   LinkStatus? _lastLink;
   bool _attemptViaExit = false;
+  Future<WgStatus>? _first;
+  bool _firstNeedsRegistration = false;
+  DateTime? _lastRecover;
+
+  /// The least time between two recoveries set off by losing the relay
+  /// link, so a flapping network does not restart the tunnel often.
+  static const Duration linkRecoverGap = Duration(seconds: 30);
 
   bool get devEnabled => _devEnabled;
   WgStatus get status => controller.status;
 
-  /// Starts the tunnel in the background. Returns null (and does nothing)
-  /// in a release build that is not managed. A build without the engine
-  /// library (or, on iOS, without wgnet.xcframework linked in) falls back to
-  /// direct.
+  /// The relay link goes through the tunnel. Anything else is Direct.
+  bool get protected => controller.status.viaExit;
+
+  /// Starts the first tunnel attempt. Returns null (and does nothing) in a
+  /// release build that is not managed. A build without the engine library
+  /// (or, on iOS, without wgnet.xcframework linked in) falls back to direct.
+  /// Call before the transport starts, and hold its first dial on
+  /// [startupWait].
   static Future<WgExit?> start(
     Vault vault,
     Transport transport, {
@@ -167,7 +181,10 @@ class WgExit extends ChangeNotifier {
     exit._devEnabled = await vault.kvGet(wgDevEnabledKey) == '1';
     exit._userEnabled = await vault.kvGet(wgUserEnabledKey) != '0';
     current = exit;
-    unawaited(exit.controller.start());
+    final prov = exit._provisioner;
+    exit._firstNeedsRegistration =
+        prov != null && exit.wanted && await prov.needsRegistration();
+    exit._first = exit.controller.start();
     exit._health = Timer.periodic(
       const Duration(seconds: 60),
       (_) => unawaited(exit.controller.checkHealth()),
@@ -211,6 +228,37 @@ class WgExit extends ChangeNotifier {
     }
   }
 
+  /// Completes when the first tunnel attempt has finished, or after
+  /// [limit], whichever is sooner. Never throws. By default the limit is
+  /// [wgStartupWait], or [wgProvisionWait] when this device must register
+  /// first, so the relay is not dialled before registration has finished.
+  Future<void> startupWait([Duration? limit]) => waitForTunnel(
+        _first ?? controller.start(),
+        limit ?? startupLimit,
+      );
+
+  /// The default limit for [startupWait].
+  Duration get startupLimit =>
+      wgStartupLimitFor(registering: _firstNeedsRegistration);
+
+  /// The app came back to the front: check the tunnel, or try it again if
+  /// it had fallen back to direct.
+  Future<void> onResume() => controller.recover();
+
+  /// The network changed: try the tunnel again if it is not up, and hold
+  /// the relay's re-dial until that attempt has finished (at most
+  /// [wgStartupWait]), so the re-dial goes through the tunnel when it can.
+  Future<void> onNetworkChanged() async {
+    _lastRecover = DateTime.now();
+    if (controller.status.viaExit) {
+      await controller.checkHealth();
+      return;
+    }
+    final attempt = controller.recover();
+    _transport.holdUntil(waitForTunnel(attempt, wgStartupWait));
+    await attempt;
+  }
+
   Future<void> setDevEnabled(bool on) async {
     _devEnabled = on;
     await _vault.kvPut(wgDevEnabledKey, on ? '1' : '0');
@@ -246,7 +294,11 @@ class WgExit extends ChangeNotifier {
     } else {
       RelayClient.httpClientFactory = null;
     }
-    await _transport.setServer(_transport.serverUrl);
+    // Before the service has started the transport there is nothing to
+    // re-dial: its first dial picks up the route set above.
+    if (_transport.isRunning) {
+      await _transport.setServer(_transport.serverUrl);
+    }
   }
 
   /// Feeds relay connection results made through the tunnel to the
@@ -257,6 +309,16 @@ class WgExit extends ChangeNotifier {
     if (now == _lastLink) return;
     final was = _lastLink;
     _lastLink = now;
+    if (now == LinkStatus.disconnected &&
+        was == LinkStatus.connected &&
+        !controller.status.viaExit) {
+      // A direct relay link was lost, often a network change: try the
+      // tunnel before the transport re-dials.
+      final last = _lastRecover;
+      if (last == null || DateTime.now().difference(last) >= linkRecoverGap) {
+        unawaited(onNetworkChanged());
+      }
+    }
     if (now == LinkStatus.connecting) {
       _attemptViaExit = controller.status.viaExit;
       final host = relayTargetFor(_transport.serverUrl)?.host;
