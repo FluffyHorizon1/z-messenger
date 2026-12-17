@@ -175,11 +175,12 @@ test('happy path: challenge, work, register; response carries the whole tunnel c
     const r = await s.enroll(key);
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(r.json, {
-      address: '10.77.0.2/32',
-      serverPublicKey: SERVER_KEY,
       endpoint: '203.0.113.7:51821',
-      allowedIPs: '10.77.0.1/32',
-      keepalive: 25,
+      serverPublicKey: SERVER_KEY,
+      clientAddresses: ['10.77.0.2/32'],
+      dns: [],
+      allowedIps: ['10.77.0.1/32'],
+      persistentKeepalive: 25,
       relayVia: '10.77.0.1:443',
     });
     assert.equal(r.headers['cache-control'], 'no-store');
@@ -199,7 +200,7 @@ test('idempotent: the same key gets the same address; a new key gets the next on
     assert.equal(b.status, 200);
     assert.deepEqual(a.json, b.json);
     const c = await s.enroll(newKey());
-    assert.equal(c.json.address, '10.77.0.3/32');
+    assert.deepEqual(c.json.clientAddresses, ['10.77.0.3/32']);
   } finally { await s.close(); }
 });
 
@@ -501,10 +502,20 @@ test('the server has timeouts, a connection cap and answers garbage with 400', a
 function helperServer(handler) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zprov-'));
   const sock = path.join(dir, 'h.sock');
-  const srv = net.createServer(handler);
+  // allowHalfOpen: the real helper answers after it has read the key, so the
+  // peer must not be closed for us when the client half-closes.
+  const conns = new Set();
+  const srv = net.createServer({ allowHalfOpen: true }, (c) => {
+    conns.add(c);
+    c.on('close', () => conns.delete(c));
+    handler(c);
+  });
   return new Promise((resolve) => srv.listen(sock, () => resolve({
     sock,
-    close: () => new Promise((r) => srv.close(() => { fs.rmSync(dir, { recursive: true, force: true }); r(); })),
+    close: () => new Promise((r) => {
+      for (const c of conns) c.destroy();
+      srv.close(() => { fs.rmSync(dir, { recursive: true, force: true }); r(); });
+    }),
   })));
 }
 
@@ -532,7 +543,7 @@ test('socketRegistrar fails closed: missing socket, junk, oversize, silence', as
   h = await helperServer((c) => { c.on('data', () => {}); c.on('end', () => c.end('x'.repeat(10000))); });
   assert.equal(await code(socketRegistrar({ socketPath: h.sock, timeoutMs: 500 })(newKey())), 'helper_output_too_large');
   await h.close();
-  h = await helperServer((c) => { c.on('data', () => {}); });
+  h = await helperServer((c) => { c.on('data', () => {}); c.on('error', () => {}); });
   assert.equal(await code(socketRegistrar({ socketPath: h.sock, timeoutMs: 200 })(newKey())), 'helper_timeout');
   await h.close();
 });

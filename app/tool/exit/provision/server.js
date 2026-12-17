@@ -318,12 +318,15 @@ function createApp(cfg, deps) {
     const endpoint = cfg.endpoint || h.endpoint;
     if (!ADDR_RE.test(addr) || !validKey(h.serverPublicKey) || allowed.length === 0 ||
         typeof endpoint !== 'string' || !ENDPOINT_RE.test(endpoint)) return null;
+    // The field names are the ones the app's WgConfig.fromJson accepts, so a
+    // device can store this answer as it is (it rejects unknown fields).
     const out = {
-      address: addr,
-      serverPublicKey: h.serverPublicKey,
       endpoint,
-      allowedIPs: allowed.join(', '),
-      keepalive: Number.isInteger(h.persistentKeepalive) && h.persistentKeepalive >= 0 && h.persistentKeepalive <= 600 ? h.persistentKeepalive : 25,
+      serverPublicKey: h.serverPublicKey,
+      clientAddresses: [addr],
+      dns: [],
+      allowedIps: allowed,
+      persistentKeepalive: Number.isInteger(h.persistentKeepalive) && h.persistentKeepalive >= 0 && h.persistentKeepalive <= 600 ? h.persistentKeepalive : 25,
     };
     if (typeof h.relayVia === 'string' && VIA_RE.test(h.relayVia)) out.relayVia = h.relayVia;
     return out;
