@@ -1424,6 +1424,16 @@ const PRIVACY_HTML = page(
   this exists, and the app fetches your messages when you open it. A handle's
   inbox is never registered for push.</p>
 
+  <h2>In-app tunnel</h2>
+  <p>The in-app WireGuard tunnel is switched off in every release build. It
+  can be turned on only in a debug or profile build. When it is on and the
+  tunnel is up, it carries the relay WebSocket only. Key transparency,
+  handles and update checks go direct. Push notifications go through Google
+  Play services, and through Apple Push Notification service on iOS once
+  that is enabled. If the tunnel is not up, the relay WebSocket is dialled
+  directly, the same as in a release build, and a cleartext relay address
+  is not carried.</p>
+
   <h2>What the operator could technically observe</h2>
   <p>Honesty requires stating this: like any server on the internet, a running
   relay can transiently observe connection metadata — the IP address of a
