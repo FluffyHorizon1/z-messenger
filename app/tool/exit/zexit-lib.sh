@@ -47,6 +47,7 @@ zexit_pool_warn() {
 # ZEXIT_PROTECT_SECONDS (default 600; a connected device handshakes about every
 # two minutes), and a registration younger than ZEXIT_NEW_GRACE_SECONDS (default
 # 900), which has not had time to connect yet.
+# shellcheck disable=SC2034 # V_IP is read by add-peer.sh, which sources this file
 zexit_pick_victim() {
   local now protect grace p t pub ip added seen last cls ts best_cls=9 best_ts=0
   now="$(date +%s)"
