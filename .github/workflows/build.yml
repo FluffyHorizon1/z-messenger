@@ -345,11 +345,29 @@ jobs:
       - name: WireGuard engine (libwgnet.so for arm64-v8a, armeabi-v7a, x86_64)
         run: z/app/native/wgnet/ci_android.sh
       - working-directory: z/app
+        env:
+          # The WireGuard exit's configuration, for v* tags only: the tagged
+          # GitHub release APK is the same tunnelled build Play gets, and the
+          # reproducibility slots build it with the same values so their
+          # comparison covers it. From secrets, never printed; empty on
+          # branches and pull requests, which stay Direct-only builds.
+          ZWG_ENDPOINT: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_ENDPOINT || '' }}
+          ZWG_SERVER_PUBKEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_SERVER_PUBKEY || '' }}
+          ZWG_PROVISION_URL: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_PROVISION_URL || '' }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
+          if [ "$REF_TYPE" = tag ] && { [ -z "$ZWG_SERVER_PUBKEY" ] || [ -z "$ZWG_PROVISION_URL" ]; }; then
+            echo "A v* release needs the ZWG_SERVER_PUBKEY and ZWG_PROVISION_URL secrets." >&2
+            exit 1
+          fi
+          zwg=()
+          for k in ZWG_ENDPOINT ZWG_SERVER_PUBKEY ZWG_PROVISION_URL; do
+            if [ -n "${!k}" ]; then zwg+=("--dart-define=$k=${!k}"); fi
+          done
           flutter pub get
-          flutter build apk --release --split-per-abi
-          flutter build apk --release
-          flutter build appbundle --release
+          flutter build apk --release --split-per-abi "${zwg[@]}"
+          flutter build apk --release "${zwg[@]}"
+          flutter build appbundle --release "${zwg[@]}"
       - name: 16 KB page-size alignment (Play requirement for Android 15+ targets)
         working-directory: z/app
         run: |
@@ -357,11 +375,15 @@ jobs:
           tool/check_16k.sh build/app/outputs/bundle/release/app-release.aab
       # The artefacts themselves, not the source: libwgnet.so for every ABI
       # with its C entry points, the gate compiled into libapp.so, and no
-      # VpnService in the merged manifest. This build carries no ZWG_*
-      # values (secrets are not for builds that run on pull requests), so it
-      # is the Direct-only build; the Play build is checked for them too.
+      # VpnService in the merged manifest. On a v* tag the exit's
+      # configuration must be compiled in as well (values never printed);
+      # branch and pull-request builds carry none and are Direct-only.
       - name: WireGuard engine and gate are in the built artefacts
         working-directory: z/app
+        env:
+          ZWG_EXPECT_CONFIGURED: ${{ github.ref_type == 'tag' && '1' || '' }}
+          ZWG_SERVER_PUBKEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_SERVER_PUBKEY || '' }}
+          ZWG_PROVISION_URL: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_PROVISION_URL || '' }}
         run: |
           tool/check_wg_artifact.sh build/app/outputs/flutter-apk/app-release.apk
           tool/check_wg_artifact.sh build/app/outputs/bundle/release/app-release.aab
@@ -863,14 +885,26 @@ jobs:
           TZ: ${{ matrix.tz || 'UTC' }}
           LC_ALL: ${{ matrix.locale || 'C.UTF-8' }}
           LANG: ${{ matrix.locale || 'C.UTF-8' }}
+          # The WireGuard exit's configuration, for v* tags only: the tagged
+          # GitHub release APK is the same tunnelled build Play gets, and the
+          # reproducibility slots build it with the same values so their
+          # comparison covers it. From secrets, never printed; empty on
+          # branches and pull requests, which stay Direct-only builds.
+          ZWG_ENDPOINT: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_ENDPOINT || '' }}
+          ZWG_SERVER_PUBKEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_SERVER_PUBKEY || '' }}
+          ZWG_PROVISION_URL: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.ZWG_PROVISION_URL || '' }}
         # No signing secrets on purpose: this job proves the APP is
         # reproducible, and it must run on pull requests, where secrets are
         # not available. Gradle is offline (set by the resolve step): the
         # artifacts are already in the module cache, and this step is not
         # retried.
         run: |
+          zwg=()
+          for k in ZWG_ENDPOINT ZWG_SERVER_PUBKEY ZWG_PROVISION_URL; do
+            if [ -n "${!k}" ]; then zwg+=("--dart-define=$k=${!k}"); fi
+          done
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release "${zwg[@]}"
       - name: WireGuard engine and gate are in the APK
         working-directory: ${{ matrix.dir }}/app
         run: tool/check_wg_artifact.sh build/app/outputs/flutter-apk/app-release.apk

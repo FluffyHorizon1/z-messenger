@@ -123,8 +123,9 @@ String? solveHashcash(
   return null;
 }
 
-/// The highest difficulty the client will work for (about 16M hashes at
-/// worst on a phone, seconds). Beyond it the service is treated as broken.
+/// The highest proof-of-work difficulty the client will work for (about 4M
+/// hashes on average, seconds on a phone). The provisioning service never
+/// issues more; a higher one is treated as a broken service.
 const int kWgMaxDifficulty = 22;
 
 class WgProvisioner {
@@ -188,8 +189,10 @@ class WgProvisioner {
     }
   }
 
-  /// Forgets the cached registration so the next start registers again
-  /// (the exit may have pruned an idle peer).
+  /// Forgets the cached registration so the next start registers again.
+  /// For the tunnel's recovery path: call it when a handshake never arrives
+  /// with the cached config or the service refuses this key (the exit may
+  /// have pruned an idle peer). Never throws.
   Future<void> invalidate() async {
     try {
       await store.delete(wgProvisionedKey);
@@ -268,9 +271,23 @@ class WgProvisioner {
   }
 }
 
+/// The keepalive range (seconds) the app accepts in a registration reply. The
+/// provisioning service only ever sends a value in this range (default 25).
+const int kWgMinKeepalive = 10;
+const int kWgMaxKeepalive = 120;
+
 /// Parses a registration reply into the config the engine starts from.
-/// Strict: unknown fields, a different server key than the pinned one, or a
-/// route wider than single host addresses all mean "not usable" (null).
+///
+/// The documented reply is
+///   {"address": "10.77.x.y/32", "serverPublicKey": "<b64>",
+///    "endpoint": "host:51821", "allowedIPs": "10.77.0.1/32", "keepalive": 25}
+/// The same values in the engine's own config shape (clientAddresses,
+/// allowedIps, persistentKeepalive, an empty dns list and an optional
+/// relayVia) are accepted too, so either form of the service works.
+///
+/// Strict: unknown fields, a different server key than the pinned one, a
+/// keepalive outside [kWgMinKeepalive]..[kWgMaxKeepalive], or a route wider
+/// than one host address all mean "not usable" (null).
 WgConfig? parseRegistration(
   String body, {
   required String pinnedServerKey,
@@ -279,49 +296,84 @@ WgConfig? parseRegistration(
   try {
     final v = jsonDecode(body);
     if (v is! Map) return null;
-    const known = {
+    const documented = {
       'address',
       'serverPublicKey',
       'endpoint',
       'allowedIPs',
       'keepalive',
     };
-    if (!v.keys.every(known.contains)) return null;
-    final address = v['address'];
-    final key = v['serverPublicKey'];
-    final ep = v['endpoint'];
-    final allowed = v['allowedIPs'];
-    final ka = v['keepalive'] ?? 25;
-    if (address is! String || key is! String || allowed is! String) {
+    const configShape = {
+      'endpoint',
+      'serverPublicKey',
+      'clientAddresses',
+      'dns',
+      'allowedIps',
+      'persistentKeepalive',
+      'relayVia',
+    };
+    final Object? address;
+    final List<String>? allowed;
+    final Object? ka;
+    Object? via;
+    if (v.keys.every(documented.contains)) {
+      address = v['address'];
+      final a = v['allowedIPs'];
+      allowed = a is String
+          ? a
+              .split(',')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList()
+          : null;
+      ka = v['keepalive'] ?? 25;
+    } else if (v.keys.every(configShape.contains)) {
+      final ca = v['clientAddresses'];
+      address = ca is List && ca.length == 1 ? ca.single : null;
+      final a = v['allowedIps'];
+      allowed = a is List && a.every((e) => e is String)
+          ? a.cast<String>().toList()
+          : null;
+      ka = v['persistentKeepalive'] ?? 25;
+      final dns = v['dns'];
+      if (dns != null && (dns is! List || dns.isNotEmpty)) return null;
+      via = v['relayVia'];
+    } else {
       return null;
     }
-    if (ka is! int || ka < 10 || ka > 120) return null;
+    final key = v['serverPublicKey'];
+    final ep = v['endpoint'];
+    if (address is! String || key is! String || allowed == null) {
+      return null;
+    }
+    if (ka is! int || ka < kWgMinKeepalive || ka > kWgMaxKeepalive) {
+      return null;
+    }
     if (key != pinnedServerKey) return null;
     final endpointText = endpointOverride.isNotEmpty
         ? endpointOverride
         : (ep is String ? ep : '');
-    final allowedIps = allowed
-        .split(',')
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (allowedIps.length != 1) return null;
-    final parts = allowedIps.single.split('/');
+    if (allowed.length != 1) return null;
+    final parts = allowed.single.split('/');
     // Only the exit's own tunnel address: never a default route.
-    if (parts.length != 2 || parts[1] != '32' || !isCidr(allowedIps.single)) {
+    if (parts.length != 2 || parts[1] != '32' || !isCidr(allowed.single)) {
       return null;
     }
     final addrParts = address.split('/');
     if (addrParts.length != 2 || addrParts[1] != '32' || !isCidr(address)) {
       return null;
     }
+    // The forwarder sits on the exit's tunnel address. A reply may name it,
+    // but only at that address.
+    final relayVia = '${parts[0]}:$kWgForwarderPort';
+    if (via != null && via != relayVia) return null;
     return WgConfig(
       endpoint: endpointText,
       serverPublicKey: key,
       clientAddresses: [address],
-      allowedIps: allowedIps,
+      allowedIps: allowed,
       persistentKeepalive: ka,
-      relayVia: '${parts[0]}:$kWgForwarderPort',
+      relayVia: relayVia,
     );
   } catch (_) {
     return null;

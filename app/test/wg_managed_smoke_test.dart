@@ -11,7 +11,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/dart.dart' show DartSha256;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zapp/core/wireguard/wg_config.dart';
 import 'package:zapp/core/wireguard/wg_flag.dart';
 import 'package:zapp/core/wireguard/wg_keys.dart';
 import 'package:zapp/core/wireguard/wg_provision.dart';
@@ -63,6 +65,7 @@ class MockService {
   int difficulty = 8;
   int registerStatus = 200;
   String? registerBody;
+  String? challengeBody;
   Object? throwError;
   final requests = <String>[];
   final registerBodies = <Map<String, Object?>>[];
@@ -91,7 +94,8 @@ class MockService {
     if (url.path == '/v1/wg/challenge') {
       return WgHttpResult(
         challengeStatus,
-        jsonEncode({'challenge': 'abc123', 'difficulty': difficulty}),
+        challengeBody ??
+            jsonEncode({'challenge': 'abc123', 'difficulty': difficulty}),
       );
     }
     registerBodies.add(jsonDecode(body!) as Map<String, Object?>);
@@ -432,6 +436,120 @@ void main() {
       expect(leadingZeroBits([0, 0, 0x10]), 19);
       expect(leadingZeroBits([0x80]), 0);
       expect(leadingZeroBits([0, 0]), 16);
+    });
+  });
+
+  // Replies in exactly the shapes app/tool/exit/provision/server.js sends
+  // (GET /v1/wg/challenge, and tunnelConfig() for POST /v1/wg/register),
+  // copied from that code rather than from this app's own format.
+  group('the provisioning service as it answers', () {
+    const serverChallenge =
+        'v1.12.1797000000.q1w2e3r4t5y6u7i8.Zx9Yw8Xv7Uu6Tt5Ss4Rr3Q';
+
+    test('its challenge reply is solved in the form it checks', () async {
+      svc.challengeBody = jsonEncode({
+        'challenge': serverChallenge,
+        'difficulty': 12,
+        'expiresInSeconds': 300,
+        'algorithm': 'sha256-leading-zero-bits',
+      });
+      expect((await controller(provisioner()).start()).state, WgState.up);
+      final kp = await keys.loadOrCreate();
+      final token = svc.registerBodies.single['token'] as String;
+      // The server splits at the LAST colon, wants 5 dot-separated parts
+      // and a decimal counter, and checks
+      // sha256("<challenge>:<pubkey>:<counter>") for leading zero bits.
+      final cut = token.lastIndexOf(':');
+      expect(token.substring(0, cut), serverChallenge);
+      final counter = token.substring(cut + 1);
+      expect(RegExp(r'^[0-9]{1,16}$').hasMatch(counter), isTrue);
+      final digest = const DartSha256()
+          .hashSync(
+              utf8.encode('$serverChallenge:${kp.publicKeyBase64}:$counter'))
+          .bytes;
+      expect(leadingZeroBits(digest), greaterThanOrEqualTo(12));
+    });
+
+    test('a difficulty above the app limit is not attempted', () async {
+      svc.challengeBody = jsonEncode({
+        'challenge': serverChallenge,
+        'difficulty': kWgMaxDifficulty + 1,
+        'expiresInSeconds': 300,
+        'algorithm': 'sha256-leading-zero-bits',
+      });
+      await controller(provisioner()).start();
+      expect(svc.registerBodies.single['token'], '');
+    });
+
+    Map<String, Object?> configShaped() => {
+          'endpoint': 'exit.example.test:51821',
+          'serverPublicKey': _serverKey,
+          'clientAddresses': ['10.77.0.9/32'],
+          'dns': <String>[],
+          'allowedIps': ['10.77.0.1/32'],
+          'persistentKeepalive': 25,
+          'relayVia': '10.77.0.1:443',
+        };
+
+    test('its config-shaped register reply is accepted', () async {
+      svc.registerBody = jsonEncode(configShaped());
+      expect((await controller(provisioner()).start()).state, WgState.up);
+      final j = jsonDecode(engine.lastJson!) as Map<String, Object?>;
+      expect(j['clientAddresses'], ['10.77.0.9/32']);
+      expect(j['allowedIps'], ['10.77.0.1/32']);
+      expect(j['relayVia'], '10.77.0.1:443');
+      expect(j['persistentKeepalive'], 25);
+    });
+
+    test('the documented register reply is accepted', () {
+      final c = parseRegistration(
+        jsonEncode({
+          'address': '10.77.0.9/32',
+          'serverPublicKey': _serverKey,
+          'endpoint': 'exit.example.test:51821',
+          'allowedIPs': '10.77.0.1/32',
+          'keepalive': 25,
+        }),
+        pinnedServerKey: _serverKey,
+      );
+      expect(c, isNotNull);
+      expect(c!.relayVia, '10.77.0.1:443');
+    });
+
+    test('config-shaped replies are held to the same limits', () {
+      WgConfig? parse(Map<String, Object?> m) =>
+          parseRegistration(jsonEncode(m), pinnedServerKey: _serverKey);
+      expect(parse(configShaped()), isNotNull);
+      expect(parse({...configShaped(), 'persistentKeepalive': 0}), isNull);
+      expect(parse({...configShaped(), 'persistentKeepalive': 600}), isNull);
+      expect(parse({...configShaped(), 'relayVia': '10.77.0.2:443'}), isNull);
+      expect(
+          parse({
+            ...configShaped(),
+            'dns': ['10.77.0.1']
+          }),
+          isNull);
+      expect(
+          parse({
+            ...configShaped(),
+            'allowedIps': ['0.0.0.0/0']
+          }),
+          isNull);
+      expect(parse({...configShaped(), 'serverPublicKey': _otherKey}), isNull);
+      expect(parse({...configShaped(), 'privateKey': 'x'}), isNull);
+      expect(
+        parse({
+          ...configShaped(),
+          'clientAddresses': ['10.77.0.9/32', '10.77.0.10/32'],
+        }),
+        isNull,
+      );
+    });
+
+    test('keepalive limits', () {
+      expect(kWgMinKeepalive, 10);
+      expect(kWgMaxKeepalive, 120);
+      expect(kWgMaxDifficulty, 22);
     });
   });
 }

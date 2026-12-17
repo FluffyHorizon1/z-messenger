@@ -2,12 +2,14 @@
 // key store and dev settings, routing the relay WebSocket through the
 // engine's loopback proxy, and a ChangeNotifier for the developer tile.
 //
-// Release builds: on by default when the build carries the exit's pinned key
-// and a provisioning URL (wg_flag.dart, "managed"); each device registers its
-// own public key (wg_provision.dart). Otherwise off. Debug builds: the
-// prototype switch. When on, the tunnel is tried in the background after the
-// transport has started. Z keeps dialling the relay directly until (and
-// unless) the tunnel is up, so messaging never waits.
+// Off in release builds (wg_flag.dart). When on, the tunnel is tried in the
+// background after the transport has started. Z keeps dialling the relay
+// directly until (and unless) the tunnel is up, so messaging never waits.
+
+// Managed release builds are the exception to "off in release builds": an
+// Android build that carries the exit's pinned key and a provisioning URL
+// (wg_flag.dart) runs the tunnel by default, and each device registers its
+// own public key (wg_provision.dart).
 
 import 'dart:async';
 import 'dart:io';
@@ -169,6 +171,11 @@ class WgExit extends ChangeNotifier {
     );
     return exit;
   }
+
+  /// Forgets this device's cached registration (managed builds), so the
+  /// next tunnel start registers again. For the recovery path, when the
+  /// cached config gets no handshake or the service refuses the key.
+  Future<void> forgetProvisioning() async => _provisioner?.invalidate();
 
   /// The Settings switch for the managed tunnel.
   Future<void> setUserEnabled(bool on) async {
