@@ -40,9 +40,14 @@ if [ ! -f "$ndk/source.properties" ]; then
     echo "NDK $ver is not installed and no sdkmanager was found" >&2
     exit 1
   fi
+  # Licences are answered from a process substitution, not a pipe: with
+  # pipefail, "yes | sdkmanager" fails on yes's SIGPIPE when sdkmanager has
+  # finished and stopped reading, even though the install worked. Success
+  # is judged by the NDK being there.
   for i in 1 2 3; do
-    yes | "$sdkm" --install "ndk;$ver" >/dev/null && break
-    [ "$i" = 3 ] && exit 1
+    "$sdkm" --install "ndk;$ver" >/dev/null < <(yes 2>/dev/null) || true
+    [ -f "$ndk/source.properties" ] && break
+    [ "$i" = 3 ] && { echo "could not install NDK $ver" >&2; exit 1; }
     sleep 15
   done
 fi
