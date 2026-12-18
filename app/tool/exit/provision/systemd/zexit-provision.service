@@ -1,0 +1,51 @@
+# /etc/systemd/system/zexit-provision.service — the anonymous provisioning
+# service: unprivileged, loopback only, no write access anywhere.
+[Unit]
+Description=Z exit: anonymous device provisioning (HTTP on loopback)
+After=network.target zexit-register.socket
+Requires=zexit-register.socket
+
+[Service]
+User=zprov
+Group=zprov
+EnvironmentFile=/etc/zexit/provision.env
+ExecStart=/usr/bin/node /opt/zexit/provision/server.js
+Restart=on-failure
+RestartSec=3
+# Aggregate counters and error codes only; the service logs no IPs, keys or tokens.
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+# Not MemoryDenyWriteExecute: Node's JIT needs writable+executable memory.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Loopback only: the TLS front end is the sole client.
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=192M
+TasksMax=64
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

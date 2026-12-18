@@ -1,0 +1,16 @@
+# /etc/systemd/system/zexit-iptables.service — for hosts whose firewall is
+# iptables-legacy: loads Z's chains before wg-z comes up and removes only those
+# chains when stopped. (nft hosts use zexit-nft.service instead; never both.)
+[Unit]
+Description=Z exit firewall (iptables chains ZEXIT-*)
+Before=wg-quick@wg-z.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/zexit/zexit-iptables.sh up
+ExecStop=/opt/zexit/zexit-iptables.sh down
+
+[Install]
+WantedBy=multi-user.target
