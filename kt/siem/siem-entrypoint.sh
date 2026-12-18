@@ -113,4 +113,5 @@ if [ "${SIEM_ENABLED:-}" != "0" ]; then
 fi
 unset SIEM_CLIENT_KEY_B64 SIEM_CLIENT_CERT_B64 SIEM_CA_CERT_B64
 
+export SCS_SIEM_WRAPPED=1
 exec "$@"
