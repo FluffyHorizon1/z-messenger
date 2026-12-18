@@ -55,6 +55,19 @@
 
 const http = require('http');
 
+// SCS SIEM agent for the witnesses. Render runs a witness with the Docker
+// Command `node tools/mirror.js`, which replaces the image entrypoint, so
+// siem-entrypoint.sh never runs there. Start it here instead, handing it
+// `true` as the command so it only sets up the agent and exits. Skipped when
+// the wrapper already ran (it exports SCS_SIEM_WRAPPED=1), and a no-op when
+// the SIEM env vars are unset. Never allowed to stop the witness.
+if (process.env.SCS_SIEM_WRAPPED !== '1') {
+  try {
+    require('child_process')
+      .spawnSync('/usr/local/bin/siem-entrypoint.sh', ['true'], { stdio: 'inherit' });
+  } catch (_) { /* agent is optional */ }
+}
+
 const { Mirror, Divergence, makeFetchJson, defaultMaxEntries, FETCH_TIMEOUT_MS } = require('../lib/mirror.js');
 const { privateKeyFromSeed } = require('../lib/log.js');
 const { modeFromEnv } = require('../lib/handles.js');
