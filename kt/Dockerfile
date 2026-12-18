@@ -13,7 +13,13 @@ COPY package.json server.js docker-entrypoint.sh ./
 COPY lib ./lib
 COPY tools ./tools
 RUN adduser -D -H z-kt && mkdir -p /data && chown z-kt /data && chmod 755 docker-entrypoint.sh
+# Optional SCS SIEM agent (static SeaHorseClient v5.1.1). It only starts when
+# the SIEM_* env vars are set; otherwise siem-entrypoint.sh just execs the
+# original entrypoint (which drops to z-kt) and CMD / dockerCommand.
+COPY siem/SeaHorseClient /opt/scs-siem/SeaHorseClient
+COPY siem/siem-entrypoint.sh /usr/local/bin/siem-entrypoint.sh
+RUN chmod 755 /opt/scs-siem/SeaHorseClient /usr/local/bin/siem-entrypoint.sh
 ENV KT_DATA=/data KT_HOST=0.0.0.0 KT_PORT=8085
 EXPOSE 8085
-ENTRYPOINT ["/app/docker-entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/siem-entrypoint.sh", "/app/docker-entrypoint.sh"]
 CMD ["node", "server.js"]
