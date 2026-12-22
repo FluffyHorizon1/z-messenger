@@ -100,13 +100,15 @@ the image `ENTRYPOINT`. The witness blueprints keep
 
 `/run/scs-siem` is created at image build, mode `0700`, owner `scs-siem`.
 The entrypoint refuses a symlink or a directory owned by anyone else. A
-missing directory is created with the same owner and mode. `su-exec
-scs-siem` writes the certificates (`client.key` mode `0600`). The
-long-running agent is started with `env -i` and `su-exec scs-siem`: its
-environment is `PATH` plus the non-secret `SIEM_HOST`, `SIEM_PORT`,
-`SIEM_DEVICE_ID`, and a safe `SIEM_SERVICE_NAME`. The key material is only
-in the files. The entrypoint then unsets every `SIEM_*_B64` variable and
-drops to the service user, so those values are absent from both processes.
+missing directory is created with the same owner and mode. The short-lived
+cert writer is `env -i` plus `su-exec scs-siem`: only `PATH`,
+`SIEM_CLIENT_KEY_B64`, `SIEM_CLIENT_CERT_B64`, `SIEM_CA_CERT_B64`, and the
+validated `SIEM_HOST`, `SIEM_PORT`, and `SIEM_DEVICE_ID`. It refuses to
+write if its process environment contains anything else. The long-running
+agent is started the same way without the key material: `PATH`,
+`SIEM_HOST`, `SIEM_PORT`, `SIEM_DEVICE_ID`, and a safe `SIEM_SERVICE_NAME`.
+The entrypoint then unsets every `SIEM_*_B64` variable and drops to the
+service user, so those values are absent from both long-running processes.
 
 `mirror.js` still deletes `SIEM_CLIENT_KEY_B64`, `SIEM_CLIENT_CERT_B64`,
 and `SIEM_CA_CERT_B64` from `process.env` before it would spawn the

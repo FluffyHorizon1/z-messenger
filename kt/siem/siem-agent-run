@@ -111,7 +111,39 @@ siem_mode_is() {
   esac
 }
 
+# The process environment must be only PATH and the SIEM values the
+# entrypoint passed. /proc/self/environ is that set; `env` would also show
+# PWD and SHLVL, which the shell adds for child commands.
+siem_setup_environ_ok() {
+  allow=' PATH SIEM_HOST SIEM_PORT SIEM_DEVICE_ID SIEM_CLIENT_CERT_B64 SIEM_CLIENT_KEY_B64 SIEM_CA_CERT_B64 '
+  need=' PATH SIEM_HOST SIEM_PORT SIEM_DEVICE_ID SIEM_CLIENT_CERT_B64 SIEM_CLIENT_KEY_B64 SIEM_CA_CERT_B64 '
+  bad=
+  # xargs -0 keeps a newline inside a value from becoming another name.
+  # The redirect must be on xargs alone. In this shell a redirect on a
+  # pipeline is applied to the last command, so sort would read the file
+  # and xargs would see no names.
+  # shellcheck disable=SC2016
+  xargs -0 -n1 sh -c 'printf "%s\n" "${1%%=*}"' sh < /proc/self/environ > "$SIEM_DIR/setup.raw" || return 1
+  sort -u "$SIEM_DIR/setup.raw" > "$SIEM_DIR/setup.envnames" || return 1
+  rm -f "$SIEM_DIR/setup.raw"
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    case "$allow" in
+      *" $name "*) need=$(printf '%s' "$need" | sed "s/ $name / /") ;;
+      *) bad="$bad $name" ;;
+    esac
+  done < "$SIEM_DIR/setup.envnames"
+  if [ -n "$bad" ] || [ "$need" != " " ]; then
+    rm -f "$SIEM_DIR/setup.envnames"
+    siem_log "setup environment is not the allowlist; skipping agent"
+    return 1
+  fi
+  chmod 600 "$SIEM_DIR/setup.envnames" || return 1
+  return 0
+}
+
 siem_setup() {
+  siem_setup_environ_ok || return 1
   siem_material_present || {
     siem_log "SIEM_HOST, SIEM_PORT, SIEM_DEVICE_ID, or cert material is unset; skipping agent"
     return 1
@@ -204,6 +236,19 @@ fi
 
 case "${1:-}" in
   setup)
+    # su-exec sets HOME to the target account's home. Replace this process
+    # so the writer that touches the key has only the allowlist.
+    if [ -n "${HOME+x}" ]; then
+      exec env -i \
+        "PATH=$PATH" \
+        "SIEM_HOST=${SIEM_HOST-}" \
+        "SIEM_PORT=${SIEM_PORT-}" \
+        "SIEM_DEVICE_ID=${SIEM_DEVICE_ID-}" \
+        "SIEM_CLIENT_CERT_B64=${SIEM_CLIENT_CERT_B64-}" \
+        "SIEM_CLIENT_KEY_B64=${SIEM_CLIENT_KEY_B64-}" \
+        "SIEM_CA_CERT_B64=${SIEM_CA_CERT_B64-}" \
+        "$0" setup
+    fi
     if siem_setup; then
       exit 0
     fi

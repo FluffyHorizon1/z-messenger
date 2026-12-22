@@ -180,13 +180,19 @@ siem_start_agent() {
   if ! siem_dir_ok; then
     return 0
   fi
-  # The writer runs as scs-siem and still needs the key material. The
-  # long-running agent does not: it is started with env -i below.
-  SIEM_HOST=$siem_host
-  SIEM_PORT=$siem_port
-  SIEM_DEVICE_ID=$siem_device
-  export SIEM_HOST SIEM_PORT SIEM_DEVICE_ID
-  if ! su-exec scs-siem /usr/local/bin/siem-agent-run setup; then
+  # The writer is short-lived and must not inherit the service's other
+  # secrets. env -i passes only PATH, the key material, and the validated
+  # endpoint. The long-running agent is started the same way, without the
+  # key material.
+  if ! env -i \
+    "PATH=$SIEM_PATH" \
+    "SIEM_HOST=$siem_host" \
+    "SIEM_PORT=$siem_port" \
+    "SIEM_DEVICE_ID=$siem_device" \
+    "SIEM_CLIENT_CERT_B64=${SIEM_CLIENT_CERT_B64}" \
+    "SIEM_CLIENT_KEY_B64=${SIEM_CLIENT_KEY_B64}" \
+    "SIEM_CA_CERT_B64=${SIEM_CA_CERT_B64}" \
+    su-exec scs-siem /usr/local/bin/siem-agent-run setup; then
     siem_log "could not prepare agent config; skipping agent"
     return 0
   fi
