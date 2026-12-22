@@ -60,19 +60,17 @@ void main() {
 
   group('save policy', () {
     test('every platform is driven the way its dialog expects', () {
-      // Mobile: the picker writes and demands the bytes.
-      for (final h in [HostPlatform.android, HostPlatform.ios]) {
-        expect(saveStyleFor(h), SaveStyle.pickerWrites, reason: '$h');
-      }
-      // Desktop: the dialog only picks a path. macOS is in here and not with
-      // the mobile pair — passing it bytes throws UnsupportedError.
+      // file_picker 13 writes the bytes on every platform this app ships.
       for (final h in [
+        HostPlatform.android,
+        HostPlatform.ios,
         HostPlatform.linux,
         HostPlatform.macos,
         HostPlatform.windows,
       ]) {
-        expect(saveStyleFor(h), SaveStyle.callerWrites, reason: '$h');
+        expect(saveStyleFor(h), SaveStyle.pickerWrites, reason: '$h');
       }
+      expect(saveStyleFor(HostPlatform.other), SaveStyle.callerWrites);
     });
 
     test(
@@ -107,14 +105,10 @@ void main() {
           expect(
             sawBytes,
             isNotNull,
-            reason: '$h requires bytes and throws without them',
+            reason: '$h requires bytes; the picker writes them',
           );
         } else {
-          expect(
-            sawBytes,
-            isNull,
-            reason: '$h rejects bytes (macOS throws on them)',
-          );
+          expect(sawBytes, isNull, reason: '$h leaves the write to us');
         }
         // Either way the file exists once, with the right contents.
         expect(await target.readAsBytes(), [1, 2, 3, 4], reason: '$h');
@@ -140,16 +134,22 @@ void main() {
       expect(await target.exists(), isFalse);
     });
 
-    test('an oversized file is refused on mobile, not loaded', () {
+    test('an oversized file is refused wherever the picker must hold it', () {
       const big = FileExport.pickerMemoryLimitBytes + 1;
-      expect(canSaveSizeOn(HostPlatform.android, big), isFalse);
-      expect(canSaveSizeOn(HostPlatform.ios, big), isFalse);
-      // Desktop streams, so size is not the dialog's problem.
-      expect(canSaveSizeOn(HostPlatform.linux, big), isTrue);
-      expect(canSaveSizeOn(HostPlatform.macos, big), isTrue);
+      // file_picker 13 holds the bytes on desktop too. There is no path-only
+      // save, so a backup past the limit stays in the app's folder.
+      for (final h in [
+        HostPlatform.android,
+        HostPlatform.ios,
+        HostPlatform.linux,
+        HostPlatform.macos,
+        HostPlatform.windows,
+      ]) {
+        expect(canSaveSizeOn(h, big), isFalse, reason: '$h');
+      }
     });
 
-    test('handing over an existing file streams it on desktop', () async {
+    test('handing over an existing file gives the picker the bytes', () async {
       final dir = await tempDir('stream');
       final source = File('${dir.path}/source.zbk')
         ..writeAsBytesSync(List<int>.generate(200000, (i) => i & 0xff));
@@ -164,11 +164,8 @@ void main() {
           required String fileName,
           Uint8List? bytes,
         }) async {
-          expect(
-            bytes,
-            isNull,
-            reason: 'a streamed copy never loads the file',
-          );
+          expect(bytes, await source.readAsBytes());
+          await target.writeAsBytes(bytes!, flush: true);
           return target.path;
         },
       );

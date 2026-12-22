@@ -33,11 +33,11 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart' show AppLifecycleState, ChangeNotifier;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:path/path.dart' as p;
 import 'package:z_protocol/z_protocol.dart' as zp;
 
+import 'secure_storage.dart';
 import 'vault.dart';
 
 /// Outcome of one OS authentication prompt.
@@ -126,16 +126,25 @@ abstract class SecretStore {
 }
 
 class KeystoreSecretStore implements SecretStore {
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  static const _storage = zSecureStorage;
+
   @override
-  Future<String?> read(String key) => _storage.read(key: key);
+  Future<String?> read(String key) async {
+    await ensureAndroidSecretsStillReadable();
+    return _storage.read(key: key);
+  }
+
   @override
-  Future<void> write(String key, String value) =>
-      _storage.write(key: key, value: value);
+  Future<void> write(String key, String value) async {
+    await ensureAndroidSecretsStillReadable();
+    await _storage.write(key: key, value: value);
+  }
+
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> delete(String key) async {
+    await ensureAndroidSecretsStillReadable();
+    await _storage.delete(key: key);
+  }
 }
 
 class MemorySecretStore implements SecretStore {
