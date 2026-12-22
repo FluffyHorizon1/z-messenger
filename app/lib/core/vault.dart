@@ -917,6 +917,14 @@ class Vault {
 
   /// A device-held secret (in the OS keystore, or a 0600 file fallback). This
   /// is NOT the master key — it only helps wrap it.
+  ///
+  /// On macOS a vault created while the keychain could not be written keeps
+  /// that secret in `.device`. A later open copies those bytes into the
+  /// keychain. The file is overwritten and then deleted only after a
+  /// read-back of the same bytes, including when a later open finds the copy
+  /// already stored. A read-back that does not match leaves the file where
+  /// it is, and this open keeps using it. A file whose bytes are not the
+  /// keychain entry is left alone.
   static Future<(Uint8List, bool)> _loadOrCreateDeviceSecret(
     Directory root,
   ) async {
@@ -925,20 +933,31 @@ class Vault {
     final file = File(p.join(root.path, '.device'));
     try {
       final existing = await storage.read('z_device_secret');
-      if (existing != null) return (zp.unb64(existing), false);
+      if (existing != null) {
+        // Decode before erasing. A corrupt keychain entry must fall through
+        // to the file, which is only safe while the file is still there.
+        final bytes = zp.unb64(existing);
+        if (isMacOS) await _eraseLegacyDeviceFileIfMatch(file, existing);
+        return (bytes, false);
+      }
       // Where the keychain could not be written (macOS builds that are not
       // signed with a provisioning profile), this secret lives in .device.
       // Once the keychain works, copy those bytes in. A new random secret
       // would not unwrap the master key.
       final Uint8List fresh;
-      if (isMacOS && await file.exists()) {
+      final copiedFromFile = isMacOS && await file.exists();
+      if (copiedFromFile) {
         fresh = zp.unb64((await file.readAsString()).trim());
       } else {
         fresh = zp.randomBytes(32);
       }
-      await storage.write('z_device_secret', zp.b64(fresh));
+      final encoded = zp.b64(fresh);
+      await storage.write('z_device_secret', encoded);
       final readBack = await storage.read('z_device_secret');
-      if (readBack == zp.b64(fresh)) return (fresh, false);
+      if (readBack == encoded) {
+        if (copiedFromFile) await _eraseLegacyDeviceFileIfMatch(file, encoded);
+        return (fresh, false);
+      }
       throw Exception('keystore write not persisted');
     } catch (_) {
       final f = file;
@@ -954,6 +973,31 @@ class Vault {
       }
       return (fresh, true);
     }
+  }
+
+  /// Overwrite then delete [file] when it still holds [encoded].
+  ///
+  /// Best-effort, and it does not throw. The keychain copy is already
+  /// verified. Overwrite and delete are separate, as in [deleteBlob]: a file
+  /// that cannot be overwritten must still be deleted. If the overwrite
+  /// lands and the delete does not, the plaintext is already gone. While the
+  /// original bytes are still in the file, the next open tries again. A file
+  /// that does not match is not this secret's copy and stays.
+  static Future<void> _eraseLegacyDeviceFileIfMatch(
+    File file,
+    String encoded,
+  ) async {
+    try {
+      if (!await file.exists()) return;
+      if ((await file.readAsString()).trim() != encoded) return;
+      try {
+        final len = await file.length();
+        await file.writeAsBytes(Uint8List(len), flush: true);
+      } catch (_) {}
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    } catch (_) {}
   }
 
   /// Reads (and optionally clears) a pre-passphrase master key from the old

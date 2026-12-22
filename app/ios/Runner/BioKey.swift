@@ -21,6 +21,12 @@ import Security
 /// Secure Enclave is absent on the simulator. `available` is then false and
 /// Dart keeps the ordinary keychain entry.
 ///
+/// `seal` builds the replacement key under `pendingTag` and only then
+/// retires the previous key, after that new key has decrypted the secret it
+/// just sealed. Cancelling the prompt leaves the previous key in place.
+/// The prompt itself runs on `workQueue`, not the main thread; the method
+/// result is delivered back on the main thread.
+///
 /// Method channel `z/biokey`:
 ///   available()     -> Bool
 ///   seal({secret})  -> {iv, ct}   (prompts)
@@ -32,9 +38,14 @@ import Security
 final class BioKey: NSObject {
   static let channelName = "z/biokey"
   private static let tag = Data("z_bio_passkey_v2".utf8)
+  /// Staging tag for a key that has not yet replaced [tag]. `open` also
+  /// accepts it, so a confirmed key whose rename did not finish still works.
+  private static let pendingTag = Data("z_bio_passkey_v2.pending".utf8)
   private static let algorithm = SecKeyAlgorithm.eciesEncryptionCofactorVariableIVX963SHA256AESGCM
 
   private var channel: FlutterMethodChannel?
+  /// Serial so a prompt, a rename and `forget` cannot interleave.
+  private let workQueue = DispatchQueue(label: "com.zmessenger.biokey", qos: .userInitiated)
 
   func attach(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
@@ -44,15 +55,37 @@ final class BioKey: NSObject {
         result(FlutterError(code: "failed", message: "released", details: nil))
         return
       }
-      if Thread.isMainThread {
-        self.handle(call, result: result)
-      } else {
-        DispatchQueue.main.async {
-          self.handle(call, result: result)
-        }
+      switch call.method {
+      case "seal", "open", "forget":
+        self.runOffMain(call, result: result)
+      default:
+        self.runOnMain(call, result: result)
       }
     }
     self.channel = channel
+  }
+
+  /// `available` does not show a prompt.
+  private func runOnMain(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if Thread.isMainThread {
+      handle(call, result: result)
+    } else {
+      DispatchQueue.main.async {
+        self.handle(call, result: result)
+      }
+    }
+  }
+
+  /// Keychain calls that can present the biometric UI. Flutter requires the
+  /// result on the platform thread.
+  private func runOffMain(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    workQueue.async {
+      self.handle(call, result: { value in
+        DispatchQueue.main.async {
+          result(value)
+        }
+      })
+    }
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -89,14 +122,28 @@ final class BioKey: NSObject {
   }
 
   private func seal(_ secret: Data, result: @escaping FlutterResult) {
-    forget()
+    // A leftover staging key is not the enrolled key when the live tag
+    // exists. When the live tag does not, the pending key IS the enrolled
+    // one (its rename never finished) and must not be deleted to make room.
+    if keyExists(BioKey.tag) {
+      deleteKey(BioKey.pendingTag)
+    } else if keyExists(BioKey.pendingTag)
+      && retag(from: BioKey.pendingTag, to: BioKey.tag) != errSecSuccess
+    {
+      result(FlutterError(
+        code: "failed",
+        message: "could not replace the existing key",
+        details: nil))
+      return
+    }
     var error: Unmanaged<CFError>?
     guard let access = accessControl(),
-      let privateKey = SecKeyCreateRandomKey(keyAttributes(access: access), &error),
+      let privateKey = SecKeyCreateRandomKey(
+        keyAttributes(access: access, tag: BioKey.pendingTag), &error),
       let publicKey = SecKeyCopyPublicKey(privateKey),
       SecKeyIsAlgorithmSupported(publicKey, .encrypt, BioKey.algorithm)
     else {
-      forget()
+      deleteKey(BioKey.pendingTag)
       result(flutterError("unavailable", error?.takeRetainedValue()))
       return
     }
@@ -104,24 +151,30 @@ final class BioKey: NSObject {
     guard let ct = SecKeyCreateEncryptedData(
       publicKey, BioKey.algorithm, secret as CFData, &error) as Data?
     else {
-      forget()
+      deleteKey(BioKey.pendingTag)
       result(flutterError("unavailable", error?.takeRetainedValue()))
       return
     }
     // The public-key encrypt does not prompt. Decrypting once does, so seal
     // does not succeed unless the person who turned the feature on was there
-    // — the same rule as Android's prompt-on-seal. A cancel deletes the key.
-    switch decrypt(ct, reason: "Confirm to enable biometric unlock") {
+    // — the same rule as Android's prompt-on-seal. A cancel deletes only the
+    // key just created; the previous one is still the enrolled key.
+    switch decrypt(ct, reason: "Confirm to enable biometric unlock", tag: BioKey.pendingTag) {
     case .success(let clear) where clear == secret:
+      guard promotePendingKey() else {
+        deleteKey(BioKey.pendingTag)
+        result(FlutterError(code: "failed", message: "could not keep the new key", details: nil))
+        return
+      }
       result([
         "iv": FlutterStandardTypedData(bytes: Data(repeating: 0, count: 12)),
         "ct": FlutterStandardTypedData(bytes: ct),
       ])
     case .success(_):
-      forget()
+      deleteKey(BioKey.pendingTag)
       result(FlutterError(code: "failed", message: "seal did not round-trip", details: nil))
     case .failure(let code, let message):
-      forget()
+      deleteKey(BioKey.pendingTag)
       // The key exists by now, so the confirming prompt not completing is
       // "failed" (or "cancelled"), never "unavailable": that code is kept
       // for a Secure Enclave key that could not be made at all.
@@ -131,7 +184,7 @@ final class BioKey: NSObject {
   }
 
   private func open(_ ct: Data, result: @escaping FlutterResult) {
-    switch decrypt(ct, reason: "Unlock Z") {
+    switch decrypt(ct, reason: "Unlock Z", tag: nil) {
     case .success(let clear):
       result(FlutterStandardTypedData(bytes: clear))
     case .failure(let code, let message):
@@ -145,30 +198,39 @@ final class BioKey: NSObject {
     case failure(String, String)
   }
 
-  private func decrypt(_ ct: Data, reason: String) -> Decrypt {
+  /// [tag] nil looks up the enrolled key: the live tag, then a confirmed
+  /// key still sitting on `pendingTag`. An explicit tag is the seal
+  /// round-trip and must not retire the previous key. A live key that
+  /// exists but could not be copied (the prompt was cancelled) is not
+  /// treated as missing, and a leftover pending key is not used in its place.
+  private func decrypt(_ ct: Data, reason: String, tag: Data?) -> Decrypt {
     let context = LAContext()
     context.localizedReason = reason
     context.localizedCancelTitle = "Cancel"
     context.touchIDAuthenticationAllowableReuseDuration = 0
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassKey,
-      kSecAttrApplicationTag as String: BioKey.tag,
-      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-      kSecReturnRef as String: true,
-      kSecUseAuthenticationContext as String: context,
-    ]
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
-    if status == errSecItemNotFound {
-      return .failure("invalidated", "no key")
+    let privateKey: SecKey
+    var repairPending = false
+    if let tag {
+      let copied = copyKey(tag, context: context)
+      guard let key = copied.key else {
+        return copyFailure(copied.status)
+      }
+      privateKey = key
+    } else {
+      let live = copyKey(BioKey.tag, context: context)
+      if let key = live.key {
+        privateKey = key
+      } else if live.status == errSecItemNotFound {
+        let pending = copyKey(BioKey.pendingTag, context: context)
+        guard let key = pending.key else {
+          return copyFailure(pending.status)
+        }
+        privateKey = key
+        repairPending = true
+      } else {
+        return copyFailure(live.status)
+      }
     }
-    if status != errSecSuccess {
-      return .failure(codeForStatus(status), "SecItemCopyMatching \(status)")
-    }
-    guard let raw = item, CFGetTypeID(raw) == SecKeyGetTypeID() else {
-      return .failure("invalidated", "no key")
-    }
-    let privateKey = raw as! SecKey
     var error: Unmanaged<CFError>?
     guard let clear = SecKeyCreateDecryptedData(
       privateKey, BioKey.algorithm, ct as CFData, &error) as Data?
@@ -177,16 +239,91 @@ final class BioKey: NSObject {
       let code = cf.map(codeForError) ?? "failed"
       return .failure(code, cf.map { String(describing: $0) } ?? "decrypt failed")
     }
+    if repairPending {
+      _ = promotePendingKey()
+    }
     return .success(clear)
   }
 
-  private func forget() {
+  /// The new key is confirmed. Move it onto the live tag. The previous key
+  /// is deleted only when its tag is what blocks that rename, which is after
+  /// the round-trip. Any other failure leaves the previous key in place.
+  private func promotePendingKey() -> Bool {
+    let first = retag(from: BioKey.pendingTag, to: BioKey.tag)
+    if first == errSecSuccess { return true }
+    if first == errSecDuplicateItem {
+      deleteKey(BioKey.tag)
+      if retag(from: BioKey.pendingTag, to: BioKey.tag) == errSecSuccess {
+        return true
+      }
+      return keyExists(BioKey.pendingTag)
+    }
+    return keyExists(BioKey.pendingTag) && !keyExists(BioKey.tag)
+  }
+
+  private func retag(from source: Data, to dest: Data) -> OSStatus {
     let query: [String: Any] = [
       kSecClass as String: kSecClassKey,
-      kSecAttrApplicationTag as String: BioKey.tag,
+      kSecAttrApplicationTag as String: source,
+      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    ]
+    let attrs: [String: Any] = [
+      kSecAttrApplicationTag as String: dest,
+    ]
+    return SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+  }
+
+  private func forget() {
+    deleteKey(BioKey.tag)
+    deleteKey(BioKey.pendingTag)
+  }
+
+  private func deleteKey(_ tag: Data) {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassKey,
+      kSecAttrApplicationTag as String: tag,
       kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
     ]
     SecItemDelete(query as CFDictionary)
+  }
+
+  /// Presence only. `kSecUseAuthenticationUIFail` keeps this from presenting
+  /// a prompt; a key that exists but needs the user answers
+  /// `errSecInteractionNotAllowed`, not "missing".
+  private func keyExists(_ tag: Data) -> Bool {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassKey,
+      kSecAttrApplicationTag as String: tag,
+      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    ]
+    let status = SecItemCopyMatching(query as CFDictionary, nil)
+    return status == errSecSuccess || status == errSecInteractionNotAllowed
+  }
+
+  private func copyKey(_ tag: Data, context: LAContext) -> (key: SecKey?, status: OSStatus) {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassKey,
+      kSecAttrApplicationTag as String: tag,
+      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecReturnRef as String: true,
+      kSecUseAuthenticationContext as String: context,
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status != errSecSuccess { return (nil, status) }
+    guard let raw = item, CFGetTypeID(raw) == SecKeyGetTypeID() else {
+      return (nil, errSecItemNotFound)
+    }
+    return (raw as! SecKey, errSecSuccess)
+  }
+
+  private func copyFailure(_ status: OSStatus) -> Decrypt {
+    if status == errSecItemNotFound {
+      return .failure("invalidated", "no key")
+    }
+    return .failure(codeForStatus(status), "SecItemCopyMatching \(status)")
   }
 
   private func accessControl() -> SecAccessControl? {
@@ -202,10 +339,10 @@ final class BioKey: NSObject {
     return access
   }
 
-  private func keyAttributes(access: SecAccessControl) -> CFDictionary {
+  private func keyAttributes(access: SecAccessControl, tag: Data) -> CFDictionary {
     let privateAttrs: [String: Any] = [
       kSecAttrIsPermanent as String: true,
-      kSecAttrApplicationTag as String: BioKey.tag,
+      kSecAttrApplicationTag as String: tag,
       kSecAttrAccessControl as String: access,
     ]
     let attrs: [String: Any] = [

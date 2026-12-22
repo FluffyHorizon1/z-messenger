@@ -2,6 +2,7 @@
 // keystore, or in a 0600 .device file where the keystore could not be
 // written. These cover moving it into the keystore once that works (macOS,
 // once a signed build can write it) without locking anyone out of their vault.
+// The legacy file is removed only after the keychain read-back matches.
 
 import 'dart:io';
 
@@ -65,22 +66,23 @@ void main() {
   }
 
   test(
-      'keystore empty, .device present: the same bytes move in and the '
-      'existing vault opens', () async {
+      'verified keychain read-back removes the legacy .device file and the '
+      'existing vault still opens', () async {
     final bytes = await fileBackedVault();
     final v = await Vault.open(rootOverride: dir);
     expect(await v.kvGet('identity'), secret);
     await v.db.close();
     expect(store.map['z_device_secret'], bytes);
+    expect(await device().exists(), isFalse);
 
     // From now on the keystore entry is what opens it.
     final again = await Vault.open(rootOverride: dir);
     expect(await again.kvGet('identity'), secret);
     await again.db.close();
+    expect(await device().exists(), isFalse);
   });
 
-  test('a keystore write that does not persist falls back to .device',
-      () async {
+  test('a keychain read-back that does not match keeps .device', () async {
     final bytes = await fileBackedVault();
     store.failWrites = true;
     final v = await Vault.open(rootOverride: dir);
@@ -88,23 +90,40 @@ void main() {
     await v.db.close();
     expect(store.writes, 1);
     expect(store.map, isEmpty);
+    expect(await device().exists(), isTrue);
     expect((await device().readAsString()).trim(), bytes);
   });
 
-  test('a keystore entry that already exists wins over .device', () async {
+  test(
+      'a keychain entry that already matches .device removes the file '
+      'without writing a new secret', () async {
+    final bytes = await fileBackedVault();
+    store.map['z_device_secret'] = bytes;
+    store.writes = 0;
+    final v = await Vault.open(rootOverride: dir);
+    expect(await v.kvGet('identity'), secret);
+    await v.db.close();
+    expect(store.writes, 0);
+    expect(store.map['z_device_secret'], bytes);
+    expect(await device().exists(), isFalse);
+  });
+
+  test('a keystore entry that differs from .device leaves the file', () async {
     final v0 = await Vault.open(rootOverride: dir);
     await v0.kvPut('identity', secret);
     await v0.db.close();
     final kept = store.map['z_device_secret']!;
     expect(await device().exists(), isFalse);
 
-    // A stray file must not replace the keystore's secret.
-    await device()
-        .writeAsString('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+    // A stray file must not replace the keystore's secret, and it is not
+    // this secret's copy, so it is not erased.
+    const stray = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+    await device().writeAsString(stray);
     final v = await Vault.open(rootOverride: dir);
     expect(await v.kvGet('identity'), secret);
     await v.db.close();
     expect(store.map['z_device_secret'], kept);
     expect(store.writes, 1, reason: 'nothing is written on a later open');
+    expect((await device().readAsString()).trim(), stray);
   });
 }

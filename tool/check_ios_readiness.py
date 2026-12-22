@@ -2,8 +2,10 @@
 """Lock the iOS Secure Enclave biometric path and the macOS keychain fix.
 
 These are source contracts. A device is what proves the prompt; CI proves
-the wiring cannot silently go back to "Android only" or to a sandbox that
-cannot use the keychain.
+the wiring cannot silently go back to "Android only", to a sandbox that
+cannot launch, or to a seal that drops the enrolled key before the new one
+is confirmed. The prompt itself is not executed here: the simulator has no
+Secure Enclave.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ REQUIRED = {
     "app/lib/core/vault.dart": [
         "mOptions: MacOsOptions()",
         "isMacOS && await file.exists()",
+        "_eraseLegacyDeviceFileIfMatch",
     ],
     "app/ios/Runner/Info.plist": [
         "NSFaceIDUsageDescription",
@@ -53,11 +56,35 @@ def _body(text: str, name: str) -> str:
     return text[start:] if end < 0 else text[start:end]
 
 
+def seal_drops_live_key_early(text: str) -> list[str]:
+    """The enrolled key must still be there if the confirming prompt is cancelled."""
+    body = _body(text, "seal")
+    if not body:
+        return ["BioKey.swift has no seal"]
+    confirm = body.find("decrypt(")
+    if confirm < 0:
+        return ["BioKey.swift seal does not confirm the new key before replacing the old one"]
+    head = body[:confirm]
+    if "forget()" in head or "deleteKey(BioKey.tag)" in head:
+        return ["BioKey.swift seal drops the existing key before the new one is confirmed"]
+    return []
+
+
+def prompt_runs_on_main(text: str) -> list[str]:
+    """seal and open show a system prompt, so they must leave the main thread."""
+    out: list[str] = []
+    if "workQueue.async" not in text or "DispatchQueue.main.async" not in text:
+        out.append("BioKey.swift does not run the biometric prompt off the main thread and return on it")
+    if 'case "seal", "open", "forget":' not in text or "runOffMain" not in text:
+        out.append("BioKey.swift does not dispatch seal and open off the main thread")
+    return out
+
+
 def problems(root: Path) -> list[str]:
     out: list[str] = []
     # keychain-access-groups needs a provisioning profile. Without one,
     # macOS kills the app at launch, so neither macOS entitlements file may
-    # claim it until the macOS build is signed with a profile.
+    # claim it until a signed build has shown the entitlement is applied.
     for rel in (
         "app/macos/Runner/DebugProfile.entitlements",
         "app/macos/Runner/Release.entitlements",
@@ -77,6 +104,10 @@ def problems(root: Path) -> list[str]:
                 out.append(f"BioKey.swift has no {fn}")
             elif '"unavailable"' in body:
                 out.append(f"BioKey.swift {fn} maps a prompt error to unavailable")
+        out.extend(seal_drops_live_key_early(text))
+        out.extend(prompt_runs_on_main(text))
+        if "pendingTag" not in text or "SecItemUpdate" not in text:
+            out.append("BioKey.swift does not stage the new key and swap it in after the prompt")
     for rel, needles in REQUIRED.items():
         path = root / rel
         if not path.is_file():
@@ -89,7 +120,48 @@ def problems(root: Path) -> list[str]:
     return out
 
 
+def _self_test() -> list[str]:
+    """The ordering checks have to fail a seal that drops the key first."""
+    early = """
+    private func seal(_ secret: Data, result: @escaping FlutterResult) {
+      forget()
+      deleteKey(BioKey.tag)
+      switch decrypt(ct, reason: "x", tag: BioKey.pendingTag) {
+      default:
+        break
+      }
+    }
+    private func next() {}
+    """
+    if not seal_drops_live_key_early(early):
+        return ["readiness self-test missed a seal that drops the key before confirm"]
+    staged = """
+    private func seal(_ secret: Data, result: @escaping FlutterResult) {
+      deleteKey(BioKey.pendingTag)
+      switch decrypt(ct, reason: "x", tag: BioKey.pendingTag) {
+      case .success:
+        deleteKey(BioKey.tag)
+      default:
+        break
+      }
+    }
+    private func next() {}
+    """
+    if seal_drops_live_key_early(staged):
+        return ["readiness self-test flagged a seal that confirms before dropping the old key"]
+    on_main = "case \"available\":\n  handle(call, result: result)\n"
+    if not prompt_runs_on_main(on_main):
+        return ["readiness self-test missed a prompt that stays on the main thread"]
+    return []
+
+
 def main() -> int:
+    broken = _self_test()
+    if broken:
+        print(f"{len(broken)} iOS readiness self-test failure(s):\n")
+        for item in broken:
+            print(f"  - {item}")
+        return 1
     found = problems(ROOT)
     if found:
         print(f"{len(found)} iOS readiness problem(s):\n")
