@@ -24,7 +24,8 @@
 // first and refuses, so that data is left on disk for a 10.3.4 build to
 // migrate. It is not replaced with a new device secret.
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show FlutterError, visibleForTesting;
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Default key prefix in flutter_secure_storage 10.3.4 and 11.2.0
@@ -98,22 +99,31 @@ void debugResetAndroidSecretCheck() {
   _androidSecretsChecked = false;
 }
 
+/// True when Flutter has a binding, so a method channel can be invoked.
+/// A unit test that never called `TestWidgetsFlutterBinding.ensureInitialized`
+/// has none. That is not an Android device, and it is the only case where
+/// the inspection is skipped. Every other failure is propagated: swallowing
+/// it would let the next read, with `resetOnError`, delete a store this
+/// build cannot decrypt and then write a new device secret.
+bool androidUpgradeInspectionAvailable() {
+  try {
+    ServicesBinding.instance;
+    return true;
+  } on FlutterError {
+    return false;
+  }
+}
+
 /// Refuses before a read or write when 11 would not be able to decrypt what
-/// is already stored. Platforms without the check (Linux, desktop) report
-/// [SecureStorageUpgradeStatus.unsupported], whose state is ok. A call that
-/// cannot reach the platform at all — a unit test with no binding — is not
-/// a report of lost data, and the read that follows still falls back to the
-/// file secret.
+/// is already stored, or when the inspection itself fails. Platforms without
+/// the check report [SecureStorageUpgradeStatus.unsupported], whose state is
+/// ok. A thrown inspection is not treated as "no data".
 Future<void> ensureAndroidSecretsStillReadable() async {
   if (_androidSecretsChecked) return;
-  final SecureStorageUpgradeStatus status;
-  try {
-    status = await zSecureStorage.checkUpgradeStatus(
-      aOptions: zAndroidOptions,
-    );
-  } catch (_) {
-    return;
-  }
+  if (!androidUpgradeInspectionAvailable()) return;
+  final status = await zSecureStorage.checkUpgradeStatus(
+    aOptions: zAndroidOptions,
+  );
   if (!androidUpgradeKeepsExistingData(status)) {
     throw SecureStorageLegacyUnreadable(status);
   }

@@ -155,6 +155,38 @@ void main() {
     expect(File('${dir.path}/.device').existsSync(), isFalse);
   });
 
+  test('a failed upgrade inspection does not touch storage', () async {
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'checkUpgradeStatus') {
+        throw PlatformException(code: 'inspect_failed', message: 'keystore');
+      }
+      return null;
+    });
+    final dir = await Directory.systemTemp.createTemp('z_inspect_fail_');
+    addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_channel, null);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+
+    await expectLater(
+      Vault.open(rootOverride: dir),
+      throwsA(
+        isA<PlatformException>().having(
+          (e) => e.code,
+          'code',
+          'inspect_failed',
+        ),
+      ),
+    );
+    expect(calls, ['checkUpgradeStatus']);
+    expect(File('${dir.path}/key.json').existsSync(), isFalse);
+    expect(File('${dir.path}/.device').existsSync(), isFalse);
+  });
+
   test('a readable custom-cipher secret is kept', () async {
     final existing = base64Encode(Uint8List(32));
     final writes = <String>[];

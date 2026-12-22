@@ -73,6 +73,7 @@ import 'package:file_picker/file_picker.dart';
 import 'support/fake_file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:z_protocol/z_protocol.dart';
@@ -83,6 +84,7 @@ import 'package:zapp/core/key_transparency.dart';
 import 'package:zapp/core/models.dart';
 import 'package:zapp/core/prefs.dart';
 import 'package:zapp/core/push_service.dart';
+import 'package:zapp/core/secure_storage.dart';
 import 'package:zapp/core/transport.dart';
 import 'package:zapp/core/vault.dart';
 import 'package:zapp/l10n/app_localizations.dart';
@@ -227,6 +229,15 @@ Future<void> settleUntil(
     await t.pump(step);
   }
 }
+
+SecureStorageLegacyUnreadable _legacyUnreadable() =>
+    SecureStorageLegacyUnreadable(
+      const SecureStorageUpgradeStatus(
+        state: SecureStorageUpgradeState.legacyDataUnreadable,
+        reason: SecureStorageUpgradeReason.legacyBackendPresent,
+        entryCount: 1,
+      ),
+    );
 
 /// An exception's text on the screen: what none of these may show.
 final rawText = RegExp(
@@ -1336,6 +1347,7 @@ void main() {
           (const VaultTooNewException(14, 13), l.vaultTooNew),
           (WrongPassphraseException(), l.startupFailedKey),
           (const FileSystemException('cannot open'), l.startupFailedStorage),
+          (_legacyUnreadable(), l.secureStorageLegacyUnreadable),
           (StateError('something nobody expected'), l.startupFailedOther),
         ])
           (startupFailureText(l, error), want),
@@ -1344,6 +1356,7 @@ void main() {
           (const FileSystemException('cannot open'), l.unlockFailedStorage),
           (PlatformException(code: 'NotAvailable'), l.unlockFailedKeystore),
           (const BoundKeyException('failed', 'detail'), l.unlockFailedKeystore),
+          (_legacyUnreadable(), l.secureStorageLegacyUnreadable),
           (StateError('something nobody expected'), l.unlockFailedOther),
         ])
           (unlockFailureText(l, error), want),
@@ -1379,6 +1392,7 @@ void main() {
       (es.startupFailedKey, en.startupFailedKey),
       (es.startupFailedStorage, en.startupFailedStorage),
       (es.startupFailedOther, en.startupFailedOther),
+      (es.secureStorageLegacyUnreadable, en.secureStorageLegacyUnreadable),
       (es.unlockFailedStorage, en.unlockFailedStorage),
       (es.unlockFailedKeystore, en.unlockFailedKeystore),
       (es.unlockFailedOther, en.unlockFailedOther),
