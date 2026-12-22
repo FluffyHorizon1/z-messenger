@@ -19,8 +19,11 @@ name: build
 # when the keystore is missing, and the release job waits for it. Desktop
 # tags without a certificate still ship unsigned, as they do today.
 # `release-signing` is a repository setting (Settings -> Environments). This
-# file does not create or protect it. Until the owner does, the signing jobs
-# do not run on tags. See docs/SIGNING.md for the secret names.
+# file does not create or protect it. GitHub creates a missing environment
+# with no protection rules, so these jobs do run on a v* tag and can read
+# the repository signing secrets until the owner has created release-signing
+# and protected it. Do not push a v* tag before that settings change. See
+# docs/SIGNING.md for the secret names.
 
 on:
   push:
@@ -894,8 +897,10 @@ jobs:
   # in play-release.yml, which is the protected environment this repository
   # already uses for a release-time click. release-signing is not created
   # here. The owner adds it under Settings -> Environments and protects it
-  # (required reviewers, and a deployment branch rule limited to v* tags).
-  # Until that settings change is in place, these jobs do not run on tags.
+  # (required reviewers, and a deployment branch rule limited to v* tags)
+  # before any v* tag is pushed. GitHub otherwise creates the missing
+  # environment with no protection rules, and these jobs then run and can
+  # read the repository signing secrets.
   #
   # Pull requests never select these jobs, so they never receive the
   # secrets. The android, windows and macos jobs still upload the same

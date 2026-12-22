@@ -10,8 +10,10 @@ desktop ships unsigned, so those builds are never blocked.
 
 `release-signing` is not created by the workflow. The owner adds it under
 **Settings → Environments** and protects it (required reviewers, and a
-deployment branch rule limited to `v*` tags). Until that settings change is
-in place, the signing jobs do not run on tags. Add the secrets for a
+deployment branch rule limited to `v*` tags) before any `v*` tag is pushed.
+GitHub creates a missing environment with no protection rules, so a tag
+pushed first runs the signing jobs and can read the repository secrets. Do
+not push a `v*` tag until that protection is in place. Add the secrets for a
 platform and, once the environment exists and is protected, the next tagged
 build is signed. Nothing secret is ever committed (`key.properties`,
 `*.jks`, `*.keystore` are git-ignored).
