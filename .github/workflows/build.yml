@@ -418,11 +418,20 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # flutter-action v2.24.0 extracts the SDK with unzip when it is on
-      # PATH, and with Windows tar.exe otherwise. windows-latest currently
-      # has no unzip, because Git for Windows dropped unzip.exe, so this
-      # job takes the tar.exe path. Git's usr\bin stays off PATH, which
-      # keeps find, sort and tar as the Windows tools the build expects.
+      # flutter-action's setup.sh extracts the SDK with unzip. Some
+      # windows-latest images do not have it on PATH (exit 127). Use Git's
+      # unzip.exe where the image has one; otherwise Chocolatey installs a
+      # pinned version, so the job never runs whatever the feed serves next.
+      - name: Ensure unzip is on PATH
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }
+          $git = "C:\Program Files\Git\usr\bin"
+          if (Test-Path "$git\unzip.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value $git
+            exit 0
+          }
+          choco install unzip --version=6.0.0.20250209 -y --no-progress
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
