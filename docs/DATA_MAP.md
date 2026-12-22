@@ -166,8 +166,14 @@ inbox, which reads its record first, and at a kept head's checks (above); the
 handle log's witness, `handle-witness.zmessengers.com`, at those same moments,
 at most once in ten minutes, save that a kept head's check asks it afresh;
 and, if push is on, which on Android is the default, the platform push
-service. Release 5.0.0 does not ship the in-app WireGuard prototype: it stays
-switched off in every release build, and a release makes no tunnel call.
+service. The in-app WireGuard tunnel is switched off in every release
+build, and a release makes no tunnel call. When a debug or profile build
+enables it and the tunnel is up, it carries the relay WebSocket only. Key
+transparency, handles and update checks go direct. Push notifications go
+through Google Play services, and through Apple Push Notification service
+on iOS once that is enabled; they are not carried by the tunnel. If the
+tunnel is not up, the relay WebSocket is dialled directly, and a cleartext
+relay address is not carried.
 The public relay, the
 transparency log, the handle log and its witness are all reached through
 Cloudflare, above. There are no fonts fetched at
