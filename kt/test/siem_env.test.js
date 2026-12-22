@@ -42,7 +42,7 @@ test('SIEM client material is removed from process.env around the entrypoint spa
 
     assert.equal(had, true);
     assert.equal(seen.cmd, '/usr/local/bin/siem-entrypoint.sh');
-    assert.deepEqual(seen.args, ['true']);
+    assert.deepEqual(seen.args, ['z-kt', 'true']);
     assert.notEqual(seen.env, process.env);
     assert.equal(seen.env.SIEM_CLIENT_KEY_B64, 'key-material');
     assert.equal(seen.env.SIEM_CLIENT_CERT_B64, 'cert-material');

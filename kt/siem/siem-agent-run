@@ -1,16 +1,15 @@
 #!/bin/sh
-# Runs as scs-siem (via siem-agent-start). Writes the client material into
-# /tmp/scs-siem mode 0700, with client.key mode 0600, then re-execs itself
-# so the long-running shell's environment no longer holds the key, and
-# restarts SeaHorseClient. The service user cannot read this directory.
-#
-# Refuses to do any of that as any other user, including root.
+# Runs as scs-siem.
+#   setup  write /run/scs-siem from SIEM_* (key material stays in this
+#          short process, which then exits)
+#   loop   restart SeaHorseClient; the environment must already be clean
+#          and the config must already be on disk
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 umask 077
 
-SIEM_DIR=/tmp/scs-siem
+SIEM_DIR=/run/scs-siem
 SIEM_BIN=/opt/scs-siem/SeaHorseClient
 
 siem_log() { echo "[scs-siem] $*" >&2; }
@@ -59,9 +58,6 @@ siem_material_present() {
     && [ -n "${SIEM_HOST:-}" ] && [ -n "${SIEM_PORT:-}" ]
 }
 
-# Sets siem_host, siem_port, and siem_device. Port and device id are
-# decimal integers with leading zeros removed, and only those are written
-# into client.conf.
 siem_endpoint_ok() {
   siem_host_ok "${SIEM_HOST:-}" || return 1
   siem_port_ok "${SIEM_PORT:-}" || return 1
@@ -82,9 +78,6 @@ siem_write_pem() {
   [ -s "$1" ] && grep -q -- '-----BEGIN' "$1"
 }
 
-# Create or reuse a directory this user owns. A pre-created directory
-# owned by the service user is refused, so the key is never written
-# somewhere that user can read.
 siem_private_dir() {
   dir=$1
   if [ -L "$dir" ]; then
@@ -96,10 +89,7 @@ siem_private_dir() {
       siem_log "refusing non-directory $dir"
       return 1
     fi
-    mkdir -m 700 "$dir" || {
-      siem_log "could not create $dir"
-      return 1
-    }
+    mkdir -m 700 "$dir" || return 1
   fi
   if [ -L "$dir" ] || [ ! -d "$dir" ]; then
     siem_log "refusing $dir"
@@ -122,6 +112,18 @@ siem_mode_is() {
 }
 
 siem_setup() {
+  siem_material_present || {
+    siem_log "SIEM_HOST, SIEM_PORT, SIEM_DEVICE_ID, or cert material is unset; skipping agent"
+    return 1
+  }
+  siem_endpoint_ok || {
+    siem_log "SIEM_HOST, SIEM_PORT, or SIEM_DEVICE_ID is invalid; skipping agent"
+    return 1
+  }
+  [ -x "$SIEM_BIN" ] || {
+    siem_log "agent binary missing; skipping"
+    return 1
+  }
   siem_private_dir "$SIEM_DIR" || return 1
   siem_private_dir "$SIEM_DIR/certs" || return 1
   siem_private_dir "$SIEM_DIR/state" || return 1
@@ -131,8 +133,6 @@ siem_setup() {
   chmod 600 "$SIEM_DIR/certs/ca.crt" "$SIEM_DIR/certs/client.crt" "$SIEM_DIR/certs/client.key" || return 1
   siem_mode_is "$SIEM_DIR/certs/client.key" 600 || return 1
   siem_mode_is "$SIEM_DIR" 700 || return 1
-  # Values below were checked before this function. siem_host, siem_port,
-  # and siem_device are the only forms interpolated.
   cat > "$SIEM_DIR/client.conf" <<EOF || return 1
 # Written at container start by siem-agent-run
 server_ip = $siem_host
@@ -161,9 +161,8 @@ EOF
   return 0
 }
 
-# Keep agent.err from filling the disk across a crash loop. One backup of
-# the last 1 MiB is kept. Truncating the live file works with an append
-# redirect: the next write continues at the new end.
+# Keep agent.err from filling the disk. One backup of the last 1 MiB is
+# kept. Truncating the live file is safe with an append redirect.
 siem_cap_err() {
   err=$SIEM_DIR/agent.err
   if [ -L "$err" ]; then
@@ -203,46 +202,27 @@ if [ "$(id -un)" != "scs-siem" ] || [ "$(id -u)" = "0" ]; then
   exit 1
 fi
 
-# Second image of this script, after the key has been written and removed
-# from the environment. Only a config directory we already own is accepted,
-# so a caller cannot point this path at a directory they control.
-if [ "${SIEM_AGENT_READY:-}" = "1" ]; then
-  if [ -d "$SIEM_DIR" ] && [ ! -L "$SIEM_DIR" ] \
-    && [ -f "$SIEM_DIR/client.conf" ] && [ ! -L "$SIEM_DIR/client.conf" ]; then
-    owner=$(stat -c '%u' "$SIEM_DIR" 2>/dev/null) || owner=
-    if [ "$owner" = "$(id -u)" ]; then
-      siem_loop
+case "${1:-}" in
+  setup)
+    if siem_setup; then
       exit 0
     fi
-  fi
-  siem_log "agent config is not ready; skipping agent"
-  exit 0
-fi
-
-if ! siem_material_present; then
-  siem_log "SIEM_HOST, SIEM_PORT, SIEM_DEVICE_ID, or cert material is unset; skipping agent"
-  exit 0
-fi
-if ! siem_endpoint_ok; then
-  siem_log "SIEM_HOST, SIEM_PORT, or SIEM_DEVICE_ID is invalid; skipping agent"
-  exit 0
-fi
-if [ ! -x "$SIEM_BIN" ]; then
-  siem_log "agent binary missing; skipping"
-  exit 0
-fi
-if ! siem_setup; then
-  siem_log "could not prepare agent config; skipping agent"
-  exit 0
-fi
-
-siem_label=
-case "${SIEM_SERVICE_NAME:-}" in
-  ''|*[!A-Za-z0-9._-]*) ;;
-  *) siem_label=" (${SIEM_SERVICE_NAME})" ;;
+    exit 1
+    ;;
+  loop)
+    if [ -L "$SIEM_DIR" ] || [ ! -d "$SIEM_DIR" ]; then
+      siem_log "agent config is not ready; skipping agent"
+      exit 0
+    fi
+    owner=$(stat -c '%u' "$SIEM_DIR" 2>/dev/null) || owner=
+    if [ "$owner" != "$(id -u)" ] || [ ! -f "$SIEM_DIR/client.conf" ] || [ -L "$SIEM_DIR/client.conf" ]; then
+      siem_log "agent config is not ready; skipping agent"
+      exit 0
+    fi
+    siem_loop
+    ;;
+  *)
+    siem_log "usage: siem-agent-run setup|loop"
+    exit 1
+    ;;
 esac
-siem_log "agent started as scs-siem for device ${siem_device}${siem_label} -> ${siem_host}:${siem_port}"
-
-unset SIEM_CLIENT_KEY_B64 SIEM_CLIENT_CERT_B64 SIEM_CA_CERT_B64 SIEM_SERVICE_NAME
-export SIEM_AGENT_READY=1
-exec /bin/sh /usr/local/bin/siem-agent-run

@@ -7,13 +7,13 @@ next to the Node service. The client is fetched when the image is built. It
 is not stored in this repository.
 
 The agent is off unless configured. With no `SIEM_*` variables set (local
-dev, CI, tests) `siem-entrypoint.sh` only `exec`s the service command. When
-the agent is configured, a helper running as its own user writes the mTLS
-material under `/tmp/scs-siem` (directory mode `0700`, `client.key` mode
-`0600`), starts SeaHorseClient there, and the service command runs as the
-service user. The service stays the process it was going to be, so signals
-and health checks are unchanged. Any agent problem is logged to stderr as
-`[scs-siem] ...` and does not stop the service.
+dev, CI, tests) the entrypoint only drops privileges and `exec`s the
+service command. When the agent is configured, the root entrypoint has
+`scs-siem` write the mTLS material under `/run/scs-siem` (directory mode
+`0700`, `client.key` mode `0600`) and starts SeaHorseClient as that user
+with a clean environment. The service command then runs as `z-kt` or
+`node`. Any agent problem is logged to stderr as `[scs-siem] ...` and does
+not stop the service.
 
 ## Build args
 
@@ -76,52 +76,47 @@ Never commit certificates or keys. Supply them only as environment
 variables on the host (on Render, save them with deploy disabled, then
 deploy deliberately).
 
-## Users
+## Users and Render
 
-| Image | Service user | Agent user |
+| Image | Entrypoint drops to | Agent user |
 | --- | --- | --- |
-| `server/Dockerfile` | `node` (`USER node`) | `scs-siem` |
-| `kt/Dockerfile` | `z-kt` (`USER z-kt`) | `scs-siem` |
+| `server/Dockerfile` | `node` | `scs-siem` |
+| `kt/Dockerfile` | `z-kt` | `scs-siem` |
 
-Render's Docker command on the witnesses is `node tools/mirror.js`. That
-replaces the image entrypoint and runs as the image user, so the witness
-is `z-kt` and not root. `kt/tools/mirror.js` starts `siem-entrypoint.sh`
-itself unless `SCS_SIEM_WRAPPED=1` is already set. The entrypoint exports
-that variable before `exec`, so a witness that does go through the
-entrypoint does not start the agent twice.
+The image has no `USER`, so the entrypoint starts as root. It is
+`/usr/local/bin/siem-entrypoint.sh` with the service account as its first
+argument. On the KT image, while it is still root, it also hands `KT_DATA`
+/ `KT_MIRROR_DIR` to `z-kt` and copies a root-owned `KT_SEED_FILE` the way
+`docker-entrypoint.sh` used to. It then `exec`s `su-exec` (Alpine package
+`su-exec=0.3-r0`) to become `z-kt` or `node` for the service command.
 
-The entrypoint does not write the key. `/usr/local/bin/siem-agent-start` is
-setuid and setgid `scs-siem` (it is not setuid root). It ignores its
-arguments, drops to `scs-siem`, and execs only `/usr/local/bin/siem-agent-run`. That runner
-creates `/tmp/scs-siem` mode `0700`, writes `client.key` mode `0600`, and
-re-execs itself so the long-running process environment does not keep the
-key material. The service user is not root and cannot open that directory.
-A directory at that path owned by someone else is refused.
+Render's docs describe `dockerCommand` as the command used instead of the
+Dockerfile `CMD` ([Docker on Render](https://render.com/docs/docker),
+[Blueprint spec](https://render.com/docs/blueprint-spec)). It is passed to
+the image `ENTRYPOINT`. The witness blueprints keep
+`dockerCommand: node tools/mirror.js`. That becomes
+`siem-entrypoint.sh z-kt node tools/mirror.js`, and the witness process is
+`z-kt`.
 
-`su-exec` remains in the log image for the case where the container is
-started as root: `docker-entrypoint.sh` can then chown a data directory and
-drop to `z-kt`. It cannot change user when the process is already `z-kt` or
-`node`, which is why the agent has its own setuid helper instead of a
-second `su-exec` from the service process.
+`/run/scs-siem` is created at image build, mode `0700`, owner `scs-siem`.
+The entrypoint refuses a symlink or a directory owned by anyone else. A
+missing directory is created with the same owner and mode. `su-exec
+scs-siem` writes the certificates (`client.key` mode `0600`). The
+long-running agent is started with `env -i` and `su-exec scs-siem`: its
+environment is `PATH` plus the non-secret `SIEM_HOST`, `SIEM_PORT`,
+`SIEM_DEVICE_ID`, and a safe `SIEM_SERVICE_NAME`. The key material is only
+in the files. The entrypoint then unsets every `SIEM_*_B64` variable and
+drops to the service user, so those values are absent from both processes.
 
-`/usr/local/bin/z-kt-prepare` is setuid root and chowns only the compiled-in
-path `/data`. The witness calls it from `mirror.js` because Render does not
-run the entrypoint. Arguments and the environment are ignored. A root-owned
-`KT_SEED_FILE`, and a data directory other than `/data`, are still handled
-only when the container is started as root. The Render blueprints pass the
-signing seed in the environment and mount the disk at `/data`.
-
-On the witness path, `mirror.js` puts `SIEM_CLIENT_KEY_B64`,
-`SIEM_CLIENT_CERT_B64`, and `SIEM_CA_CERT_B64` only in the entrypoint's
-explicit environment and deletes them from `process.env` before that spawn.
-When any of them was set, the witness then re-execs itself. Linux keeps the
-original environment in `/proc/<pid>/environ` until the process image is
-replaced; the re-exec is what clears that copy. No other code under `kt/`
-or `server/` reads those three variables.
+`mirror.js` still deletes `SIEM_CLIENT_KEY_B64`, `SIEM_CLIENT_CERT_B64`,
+and `SIEM_CA_CERT_B64` from `process.env` before it would spawn the
+entrypoint. That covers a witness started without the image entrypoint.
+The entrypoint sets `SCS_SIEM_WRAPPED=1` so the normal path does not start
+the agent twice.
 
 ## Agent stderr
 
-The restart loop appends the client's stderr to `/tmp/scs-siem/agent.err`.
+The restart loop appends the client's stderr to `/run/scs-siem/agent.err`.
 When that file grows past 1 MiB, the loop keeps the last 1 MiB as
 `agent.err.1` and truncates the live file, including while a run is still
 writing. A crash every 10 seconds cannot accumulate past those two files.

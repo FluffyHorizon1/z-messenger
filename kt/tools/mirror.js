@@ -59,9 +59,10 @@ const { Mirror, Divergence, makeFetchJson, defaultMaxEntries, FETCH_TIMEOUT_MS }
 const { privateKeyFromSeed } = require('../lib/log.js');
 const { modeFromEnv } = require('../lib/handles.js');
 
-// Client material is handed to siem-entrypoint.sh and then removed from this
-// process. Render's Docker command is `node tools/mirror.js`, which replaces
-// the image entrypoint, so the witness has to start the wrapper itself.
+// Defence in depth. Render passes the Docker command to the image
+// ENTRYPOINT, which already drops these variables before exec. A witness
+// started without that entrypoint still hands them to the entrypoint's own
+// environment and deletes them here, before the spawn.
 const SIEM_SECRET_ENV = ['SIEM_CLIENT_KEY_B64', 'SIEM_CLIENT_CERT_B64', 'SIEM_CA_CERT_B64'];
 
 /**
@@ -89,7 +90,7 @@ function launchSiemEntrypoint(options = {}) {
     for (const name of SIEM_SECRET_ENV) {
       if (Object.prototype.hasOwnProperty.call(saved, name)) childEnv[name] = saved[name];
     }
-    spawn('/usr/local/bin/siem-entrypoint.sh', ['true'], {
+    spawn('/usr/local/bin/siem-entrypoint.sh', ['z-kt', 'true'], {
       stdio: 'inherit',
       env: childEnv,
     });
@@ -362,9 +363,6 @@ if (require.main === module) {
       }
     }
   }
-  try {
-    spawnSync('/usr/local/bin/z-kt-prepare', [], { stdio: 'ignore' });
-  } catch (_) { /* the data-dir helper is optional outside the image */ }
   main().then(
     (code) => process.exit(code),
     (e) => {
