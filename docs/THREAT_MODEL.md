@@ -225,6 +225,15 @@ recipient device so the relay does not learn who sent it.
 - **Traffic analysis / global passive adversary.** Z is not an anonymity
   network. Timing and volume correlations are possible for someone who can
   watch both ends.
+- **The in-app WireGuard tunnel does not cover the app's other traffic.**
+  It is switched off in every release build. When a debug or profile build
+  enables it and the tunnel is up, it carries the relay WebSocket only. Key
+  transparency, handles and update checks go direct, on their own
+  connections. Push notifications go through Google Play services, and
+  through Apple Push Notification service on iOS once that is enabled; they
+  are not carried by the tunnel. If the tunnel is not up, the relay
+  WebSocket is dialled directly, and a cleartext relay address is not
+  carried.
 - **Denial of service.** A hostile relay can refuse to deliver, or drop
   queued messages. It cannot read them, but availability depends on the relay
   you choose. A relay (or anyone) can also inject garbage that costs a
