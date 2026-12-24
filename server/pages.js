@@ -1379,7 +1379,8 @@ const PRIVACY_HTML = page(
   recovery code itself is shown to you once and stored nowhere, by us or by
   the app. Anyone can look a handle up. The log keeps every record for good,
   as a log must; giving a handle up publishes a last record that takes no
-  requests. When you claim, change or look up a handle, the log's operator
+  requests.</p>
+  <p>When you claim, change or look up a handle, the log's operator
   sees your IP address — and of a lookup, up to four groups of handles, the
   one asked about among decoys the app chooses and counts itself, not a size
   the log names. Those groups are one group, every handle in the log, while
@@ -1388,7 +1389,8 @@ const PRIVACY_HTML = page(
   log's operator also sees your IP address each time the phone that holds a
   handle reads the handle's inbox — a few seconds after you open the app, then
   about every 15 minutes while it is open — because the app reads the
-  handle's record from the log first. The log's witness (a separate service
+  handle's record from the log first.</p>
+  <p>The log's witness (a separate service
   that checks the log, run by the same operator, so not an independent check)
   is asked for its latest record when a lookup has none from the last ten
   minutes, and a record that checked out is reused until then. The app holds
@@ -1396,7 +1398,8 @@ const PRIVACY_HTML = page(
   the witness again. The phone that holds a handle reads the log when you open
   the handle's screen and before each change, and, if the handle is taking
   requests, about every 15 minutes while the app is open, before each read of
-  its inbox. The witness is asked at each of those reads, by the same rule. If
+  its inbox. The witness is asked at each of those reads, by the same rule.</p>
+  <p>If
   you send a request to a handle before the app has seen the witness confirm
   the log's answer, the app, on whichever device sent it, checks that answer
   again each time it reads the log, until it is settled, and at most twice on
@@ -1407,10 +1410,12 @@ const PRIVACY_HTML = page(
   tried again while the app is open, at most every ten minutes, and given up
   only when a try a day or more after the first failed one fails too. From
   these checks the log's operator can tell that a request was sent, and
-  roughly when. So the log's operator and the witness's host each see your
+  roughly when.</p>
+  <p>So the log's operator and the witness's host each see your
   IP address and roughly when the app is open;
   the witness never sees which handle. Nothing goes to either if
-  you never claim or look up a handle. Requests to your handle go to an inbox at the relay made for
+  you never claim or look up a handle.</p>
+  <p>Requests to your handle go to an inbox at the relay made for
   the handle, not to your own mailbox. The relay stores that inbox as a
   routing id and how much work a request must cost, not the handle's name,
   and sees how many arrive and when,
