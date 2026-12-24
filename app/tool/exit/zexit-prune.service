@@ -1,0 +1,13 @@
+# /etc/systemd/system/zexit-prune.service — frees the addresses of wg-z peers that never connected (after a few hours) or have been idle for 9 days.
+[Unit]
+Description=Z exit: free unused and idle wg-z peers
+
+[Service]
+Type=oneshot
+ExecStart=/opt/zexit/prune-peers.sh
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/zexit /etc/wireguard
+ProtectHome=true
+PrivateTmp=true

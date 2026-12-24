@@ -1,0 +1,211 @@
+name: play-promote
+
+# Updates Google Play Data Safety (from app/distribution/play-data-safety.csv)
+# and/or promotes an ALREADY-UPLOADED versionCode from the Play internal
+# testing track to production — without rebuilding or re-uploading an AAB.
+#
+# Uses the same PLAY_SERVICE_ACCOUNT_JSON secret and play-production
+# environment as play-release.yml. Run manually on main or a v* tag only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'Already-uploaded Play versionCode to promote (e.g. 257)'
+        type: string
+        required: true
+      update_data_safety:
+        description: 'Upload app/distribution/play-data-safety.csv via Android Publisher API before promoting'
+        type: boolean
+        default: true
+      promote_to_production:
+        description: 'Promote version_code from internal testing to production'
+        type: boolean
+        default: true
+      production_rollout:
+        description: 'Production rollout fraction, 0.01-1 (1 = full release). Matches play-release.yml default (0.1).'
+        type: string
+        default: '0.1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-release
+  cancel-in-progress: false
+
+env:
+  PACKAGE_NAME: 'com.zmessenger.www'
+
+jobs:
+  promote:
+    name: Update Data safety & promote internal -> production
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: play-production
+    steps:
+      - name: Only tags and main may run
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          case "$REF" in
+            refs/tags/v*|refs/heads/main) ;;
+            *)
+              echo "Refusing to run from $REF - run this on a v* tag or on main." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Validate inputs
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+          ROLLOUT: ${{ inputs.production_rollout }}
+          DO_PROMOTE: ${{ inputs.promote_to_production }}
+        run: |
+          if [ "$DO_PROMOTE" = "true" ]; then
+            if ! printf '%s' "$VERSION_CODE" | grep -Eq '^[0-9]+$'; then
+              echo "version_code must be a positive integer." >&2
+              exit 1
+            fi
+            if ! printf '%s' "$ROLLOUT" | grep -Eq '^(1(\.0+)?|0?\.[0-9]+)$' \
+               || ! awk -v r="$ROLLOUT" 'BEGIN { exit !(r >= 0.01 && r <= 1) }'; then
+              echo "production_rollout must be a number from 0.01 to 1." >&2
+              exit 1
+            fi
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Upload Play Data safety declaration
+        if: ${{ inputs.update_data_safety }}
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          CSV_PATH: app/distribution/play-data-safety.csv
+        run: |
+          if [ -z "$PLAY_JSON" ]; then
+            echo "Missing repository secret: PLAY_SERVICE_ACCOUNT_JSON" >&2
+            exit 1
+          fi
+          if [ ! -f "$CSV_PATH" ]; then
+            echo "Missing Data safety CSV: $CSV_PATH" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time, urllib.error, urllib.parse, urllib.request
+
+          sa = json.loads(os.environ["PLAY_JSON"])
+          pkg = os.environ["PACKAGE_NAME"]
+          csv_path = os.environ["CSV_PATH"]
+          with open(csv_path, "r", encoding="utf-8") as f:
+              safety_labels = f.read()
+
+          def b64u(b: bytes) -> str:
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+          now = int(time.time())
+          header = b64u(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+          claim = b64u(json.dumps({
+              "iss": sa["client_email"],
+              "scope": "https://www.googleapis.com/auth/androidpublisher",
+              "aud": sa.get("token_uri", "https://oauth2.googleapis.com/token"),
+              "iat": now,
+              "exp": now + 300,
+          }, separators=(",", ":")).encode())
+          signing_input = f"{header}.{claim}".encode("ascii")
+
+          fd, key_path = tempfile.mkstemp(prefix="sa-", suffix=".pem")
+          try:
+              os.chmod(key_path, 0o600)
+              with os.fdopen(fd, "w", encoding="utf-8") as kf:
+                  kf.write(sa["private_key"])
+              sig = subprocess.check_output(
+                  ["openssl", "dgst", "-sha256", "-sign", key_path],
+                  input=signing_input,
+              )
+          finally:
+              if os.path.exists(key_path):
+                  os.unlink(key_path)
+
+          assertion = f"{header}.{claim}.{b64u(sig)}"
+          token_req = urllib.request.Request(
+              sa.get("token_uri", "https://oauth2.googleapis.com/token"),
+              data=urllib.parse.urlencode({
+                  "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                  "assertion": assertion,
+              }).encode("ascii"),
+              headers={"Content-Type": "application/x-www-form-urlencoded"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(token_req, timeout=30) as resp:
+                  token = json.loads(resp.read().decode("utf-8"))["access_token"]
+          except urllib.error.HTTPError as e:
+              print(f"OAuth token exchange failed: HTTP {e.code}", file=os.sys.stderr)
+              print(e.read().decode("utf-8", errors="replace"), file=os.sys.stderr)
+              raise SystemExit(1)
+
+          url = f"https://androidpublisher.googleapis.com/androidpublisher/v3/applications/{pkg}/dataSafety"
+          body = json.dumps({"safetyLabels": safety_labels}).encode("utf-8")
+          ds_req = urllib.request.Request(
+              url,
+              data=body,
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(ds_req, timeout=60) as resp:
+                  print(f"Data safety upload succeeded: HTTP {resp.status}")
+                  out = resp.read().decode("utf-8", errors="replace").strip()
+                  if out:
+                      print(out)
+          except urllib.error.HTTPError as e:
+              print(f"Data safety upload failed: HTTP {e.code}", file=os.sys.stderr)
+              print(e.read().decode("utf-8", errors="replace"), file=os.sys.stderr)
+              raise SystemExit(1)
+          PY
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        if: ${{ inputs.promote_to_production }}
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+          working-directory: app/android/fastlane
+
+      - name: Promote the release to production
+        if: ${{ inputs.promote_to_production }}
+        working-directory: app/android/fastlane
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          ROLLOUT: ${{ inputs.production_rollout }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          if [ -z "$PLAY_JSON" ]; then
+            echo "Missing repository secret: PLAY_SERVICE_ACCOUNT_JSON" >&2
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/play-key.json"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PLAY_JSON" > "$key"
+          if awk -v r="$ROLLOUT" 'BEGIN { exit !(r >= 1) }'; then
+            status=completed
+          else
+            status=inProgress
+          fi
+          bundle exec fastlane supply \
+            --json_key "$key" \
+            --package_name "$PACKAGE_NAME" \
+            --track internal \
+            --track_promote_to production \
+            --track_promote_release_status "$status" \
+            --rollout "$ROLLOUT" \
+            --version_code "$VERSION_CODE" \
+            --skip_upload_apk true \
+            --skip_upload_aab true \
+            --skip_upload_metadata true \
+            --skip_upload_changelogs true \
+            --skip_upload_images true \
+            --skip_upload_screenshots true

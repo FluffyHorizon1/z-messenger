@@ -551,7 +551,7 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the two public logs store what is published to them');
 });
 
-test('the privacy policy says what Android push sends, and that release builds have no tunnel', async () => {
+test('the privacy policy says what Android push and the 5.1.0 in-app tunnel send', async () => {
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
   assert.ok(/Push is on by default on Android/.test(privacy), 'push defaults on, on Android');
   assert.ok(/There is no iOS build, and desktop builds do not register for push/.test(privacy),
@@ -563,8 +563,10 @@ test('the privacy policy says what Android push sends, and that release builds h
   assert.ok(/A handle's inbox is never registered for push/.test(privacy),
     'an introduction mailbox is not woken');
   assert.ok(!/you have mail/.test(privacy), 'the wake is not described as the words you have mail');
-  assert.ok(/The in-app WireGuard tunnel is switched off in every release build/.test(privacy),
-    'release builds leave the in-app tunnel off');
+  assert.ok(/From 5\.1\.0, Android release builds carry an in-app WireGuard tunnel, on by default and switchable off in Settings/.test(privacy),
+    'Android release builds from 5.1.0 carry the in-app tunnel on by default');
+  assert.ok(/pruning unused registrations after 4 hours and idle peers after 9 days/.test(privacy),
+    'exit peer retention is stated');
   assert.ok(/carries the relay WebSocket only/.test(privacy),
     'when the tunnel is up it carries the relay WebSocket only');
   assert.ok(/Key transparency, handles and update checks go direct/.test(privacy),

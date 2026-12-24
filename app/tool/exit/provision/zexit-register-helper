@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Root-side half of anonymous provisioning. Run by systemd for each connection
+# to zexit-register.socket (see systemd/), never by hand and never through sudo.
+#
+# Fixed argv, no arguments at all: the one thing it accepts is a single line on
+# stdin, a WireGuard public key (or the word "status", answered with pool counts). It validates that key (base64 of 32 bytes),
+# hands it to add-peer.sh as an argument (no shell, no eval, no interpolation),
+# and writes add-peer.sh's JSON, or {"error": "..."}, to stdout. The provisioning
+# service (unprivileged) reads that answer; it never touches wg or the peer db.
+#
+# Reads no environment of its own: add-peer.sh loads /etc/zexit/zexit.env.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=../zexit-lib.sh
+. "$here/../zexit-lib.sh"
+umask 077
+
+key=""
+# At most 64 characters, one line, five seconds. Anything longer is not a key.
+IFS= read -r -t 5 -n 64 key || true
+key="${key%$'\r'}"
+
+# The one other thing it answers: how full the address pool is, as counts only.
+if [ "$key" = "status" ]; then
+  zexit_load_env
+  used=0
+  [ -r "$ZEXIT_DB" ] && used="$(wc -l < "$ZEXIT_DB")"
+  printf '{"poolUsed": %s, "poolCapacity": %s}\n' "$used" "$(zexit_pool_capacity)"
+  exit 0
+fi
+
+if ! zexit_valid_key "$key"; then
+  echo '{"error": "bad_key"}'
+  exit 0
+fi
+rc=0
+out="$("$here/../add-peer.sh" "$key")" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  printf '%s\n' "$out"
+elif [ "$rc" -eq 3 ]; then
+  echo '{"error": "pool_full"}'
+else
+  echo '{"error": "failed"}'
+fi
