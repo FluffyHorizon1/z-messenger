@@ -40,9 +40,13 @@
 // copy nobody asked for. So the window is kept from capture while the
 // passphrase shows, with the switch on or off.
 //
-// Android only. Windows and macOS have their own ways of keeping a window out
-// of a capture, which nothing here asks for yet; Linux has none a program can
-// rely on. (There is no iOS build.)
+// Android and iOS. On iOS the same channel is answered by
+// `ios/Runner/ScreenGuard.swift`: it hosts the window in the secure canvas of
+// a secure text field, which the system leaves out of screenshots, recordings
+// and mirroring, and covers the window as the app stops being active so the
+// app-switcher snapshot shows no chat. Windows and macOS have their own ways
+// of keeping a window out of a capture, which nothing here asks for yet;
+// Linux has none a program can rely on.
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -52,9 +56,12 @@ import 'prefs.dart';
 /// Whether this platform has the flag at all — what decides whether Settings
 /// offers the switch.
 bool get screenSecurityAvailable =>
-    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    !kIsWeb && _hasScreenGuard(defaultTargetPlatform);
 
-/// Whether Z's window is to be kept from capture: on Android, while the
+bool _hasScreenGuard(TargetPlatform platform) =>
+    platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+
+/// Whether Z's window is to be kept from capture: on Android and iOS, while the
 /// vault is open, unless the person turned [setting] off — and while the
 /// unlock screen shows the passphrase ([passphraseShown]), whatever the
 /// setting.
@@ -66,14 +73,14 @@ bool screenSecureFor({
   bool isWeb = kIsWeb,
 }) =>
     !isWeb &&
-    platform == TargetPlatform.android &&
+    _hasScreenGuard(platform) &&
     (passphraseShown || (vaultOpen && setting));
 
 /// Applies [screenSecureFor] to the window, through the `z/screen` channel
 /// the main activity answers (`MainActivity.kt`, `secure`: FLAG_SECURE on or
-/// off). Follows [prefs] as it changes; the bootstrapper says when the vault
-/// is open ([vaultOpened]) and when the unlock screen shows the passphrase
-/// ([passphraseShown]).
+/// off; `ScreenGuard.swift` on iOS). Follows [prefs] as it changes; the
+/// bootstrapper says when the vault is open ([vaultOpened]) and when the
+/// unlock screen shows the passphrase ([passphraseShown]).
 class ScreenSecurity {
   ScreenSecurity(this.prefs, {TargetPlatform? platform})
       : _platform = platform {

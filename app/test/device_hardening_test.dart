@@ -330,7 +330,7 @@ void main() {
   // -------------------------------------------------------------------
 
   test(
-      '1. the policy: kept from capture on Android while the vault is open '
+      '1. the policy: kept from capture on Android and iOS while the vault is open '
       'with the setting on, and while the passphrase is shown whatever the '
       'setting; the window is told only when that changes', () async {
     for (final platform in TargetPlatform.values) {
@@ -345,7 +345,8 @@ void main() {
                 passphraseShown: shown,
                 isWeb: false,
               ),
-              platform == TargetPlatform.android &&
+              (platform == TargetPlatform.android ||
+                      platform == TargetPlatform.iOS) &&
                   (shown || (open && setting)),
               reason: '${platform.name}, vault ${open ? 'open' : 'shut'}, '
                   'setting ${setting ? 'on' : 'off'}, passphrase '
@@ -390,7 +391,7 @@ void main() {
 
     await screen.vaultOpened();
     await desktop.vaultOpened();
-    expect(told, ['secure:true'], reason: 'Android only, once');
+    expect(told, ['secure:true'], reason: 'Android and iOS, once');
     await screen.vaultOpened();
     expect(told, ['secure:true'], reason: 'nothing changed, nothing said');
     await prefs.setScreenSecurity(false);

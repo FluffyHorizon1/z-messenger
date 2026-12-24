@@ -399,6 +399,7 @@
   "stNotifications": "Notificaciones",
   "stPush": "Notificaciones push",
   "stPushOnHelp": "Cuando te espera un mensaje con Z cerrada, el relay pide a Firebase Cloud Messaging de Google que despierte este dispositivo, usando un token que este dispositivo le dio. El aviso no lleva ningún mensaje ni remitente: Google solo sabe que este dispositivo fue despertado, y cuándo. El relay guarda el token hasta 30 días después de la última conexión de este dispositivo, o hasta que desactives las notificaciones push.",
+  "stPushOnHelpApple": "Cuando te espera un mensaje con Z cerrada, el relay pide al servicio de notificaciones push de Apple que muestre en este dispositivo un aviso genérico de mensaje nuevo, usando un token que este dispositivo le dio. El aviso no lleva ningún mensaje ni remitente: Apple solo sabe que este dispositivo recibió un aviso, y cuándo. El relay guarda el token hasta 30 días después de la última conexión de este dispositivo, o hasta que desactives las notificaciones push.",
   "stPushOffHelp": "Desactivadas. El relay no guarda ningún token push de este dispositivo y nada lo despierta: Z descarga tus mensajes cuando la abres.",
   "stPushOffPendingHelp": "Desactivadas. Se le pedirá al relay que olvide el token push de este dispositivo la próxima vez que este esté en línea; hasta entonces aún puede despertarlo.",
   "stPushNotAllowedHelp": "Las notificaciones no están permitidas para Z, así que este dispositivo no está registrado para push y nada lo despierta: Z descarga tus mensajes cuando la abres. Permite las notificaciones de Z en los ajustes de Android para usar push.",
@@ -963,5 +964,12 @@
   "chatPickReadFailed": "No se pudo leer el archivo que elegiste, así que no se envió nada. Vuelve a intentarlo.",
   "@chatPickReadFailed": {"description": "Shown in a chat when a file was chosen in the file browser but the copy it handed over could not be read. Nothing was sent; no detail of the failure is shown, and the person can try again."},
   "chatFileReceiving": "Recibiendo {got} de {total}…",
-  "@chatFileReceiving": {"description": "Under the name of a file in a chat while it is still arriving: how many of its parts have come so far, and how many it has. {got} and {total} are those two numbers. Replaced by the file's size once every part has come.", "placeholders": {"got": {"type": "int"}, "total": {"type": "int"}}}
+  "@chatFileReceiving": {"description": "Under the name of a file in a chat while it is still arriving: how many of its parts have come so far, and how many it has. {got} and {total} are those two numbers. Replaced by the file's size once every part has come.", "placeholders": {"got": {"type": "int"}, "total": {"type": "int"}}},
+  "wgTileTitle": "Túnel de salida (prototipo)",
+  "wgConfigTitle": "Configuración del túnel de salida",
+  "wgConfigSubtitle": "Pega el JSON de la salida; copia la clave pública WG de este dispositivo",
+  "wgPublicKeyLabel": "Clave pública WG de este dispositivo:",
+  "wgCopyPublicKey": "Copiar clave pública",
+  "wgClear": "Borrar",
+  "wgSave": "Guardar"
 }

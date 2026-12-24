@@ -1,116 +1,234 @@
 #!/bin/sh
-# SCS SIEM container entrypoint wrapper (SeaHorseClient v5.1.1).
+# Root entrypoint for the relay (service user "node") and the KT image
+# (service user "z-kt").
 #
-# Sits in front of the service's normal start command. When the SIEM env
-# vars are present it decodes this service's mTLS material into
-# /tmp/scs-siem, writes the agent config, and starts the agent in a quiet
-# background restart loop. It then always exec's the original command, so
-# PID 1, signal handling and health checks are exactly as before.
+# Render's Docker command replaces the image CMD and is passed here as
+# "$@", so `node tools/mirror.js` still reaches this script. The process
+# starts as root, may start SeaHorseClient as scs-siem, then replaces
+# itself with the service command via su-exec.
 #
-# Enable with SIEM_ENABLED=1, or simply by providing all of:
-#   SIEM_CLIENT_CERT_B64  this service's client certificate (base64 PEM, or raw PEM)
-#   SIEM_CLIENT_KEY_B64   this service's client private key (base64 PEM, or raw PEM)
-#   SIEM_CA_CERT_B64      the SIEM CA certificate          (base64 PEM, or raw PEM)
-#   SIEM_DEVICE_ID        the device id bound to the certificate (e.g. 7108)
-# Optional:
-#   SIEM_HOST (default 132.243.162.92)  SIEM_PORT (default 65432)
-#   SIEM_SERVICE_NAME     label only, used in the wrapper's own messages
-# SIEM_ENABLED=0 always disables the agent, even if certs are present.
-#
-# With none of those set (local dev, CI, tests) nothing is started and the
-# wrapper is a plain "exec". Any agent failure is logged and ignored: the
-# agent must never stop the Node.js service from starting.
-#
-# Never commit certificates or keys; they are supplied only as env vars.
+# $1 is the service account, baked into ENTRYPOINT. The rest is the command.
 
-SIEM_DIR=/tmp/scs-siem
+set -eu
+
 SIEM_BIN=/opt/scs-siem/SeaHorseClient
+SIEM_DIR=/run/scs-siem
+SIEM_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 siem_log() { echo "[scs-siem] $*" >&2; }
 
-# Write $2 (base64 PEM or raw PEM) to file $1. Never prints the value.
-siem_write_pem() {
-  case "$2" in
-    *"-----BEGIN"*) printf '%s\n' "$2" > "$1" ;;
-    *) printf '%s' "$2" | base64 -d > "$1" 2>/dev/null ;;
+SIEM_SERVICE_USER=${1:-}
+if [ -z "$SIEM_SERVICE_USER" ]; then
+  siem_log "entrypoint needs the service user"
+  exit 1
+fi
+shift
+if [ "$#" -eq 0 ]; then
+  siem_log "entrypoint needs a command"
+  exit 1
+fi
+
+# Hostname, IPv4, or IPv6. Letters, digits, dot, colon, hyphen only.
+siem_host_ok() {
+  h=${1:-}
+  [ -n "$h" ] || return 1
+  [ "${#h}" -le 253 ] || return 1
+  case "$h" in
+    *[!A-Za-z0-9.:-]*) return 1 ;;
   esac
-  [ -s "$1" ] && grep -q -- '-----BEGIN' "$1"
+  case "$h" in
+    *[A-Za-z0-9]*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
-siem_setup() {
-  umask 077
-  mkdir -p "$SIEM_DIR/certs" "$SIEM_DIR/state" || return 1
-  chmod 700 "$SIEM_DIR" "$SIEM_DIR/certs" || return 1
-  siem_write_pem "$SIEM_DIR/certs/ca.crt" "$SIEM_CA_CERT_B64" || return 1
-  siem_write_pem "$SIEM_DIR/certs/client.crt" "$SIEM_CLIENT_CERT_B64" || return 1
-  siem_write_pem "$SIEM_DIR/certs/client.key" "$SIEM_CLIENT_KEY_B64" || return 1
-  chmod 644 "$SIEM_DIR/certs/ca.crt" "$SIEM_DIR/certs/client.crt" || return 1
-  chmod 600 "$SIEM_DIR/certs/client.key" || return 1
-  case "$SIEM_DEVICE_ID" in
-    ''|*[!0-9]*) siem_log "SIEM_DEVICE_ID missing or not numeric"; return 1 ;;
-  esac
-  cat > "$SIEM_DIR/client.conf" <<EOF || return 1
-# Written at container start by siem-entrypoint.sh
-server_ip = ${SIEM_HOST:-132.243.162.92}
-port      = ${SIEM_PORT:-65432}
-device_id = $SIEM_DEVICE_ID
-ca_path     = $SIEM_DIR/certs/ca.crt
-client_crt  = $SIEM_DIR/certs/client.crt
-client_key  = $SIEM_DIR/certs/client.key
-log_file      = $SIEM_DIR/client.log
-log_max_bytes = 1048576
-log_max_files = 2
-backoff_base_ms = 1000
-backoff_max_ms  = 60000
-hmac_enabled         = true
-heartbeat_interval_s = 15
-heartbeat_timeout_s  = 45
-fim_enabled = true
-process_monitor_enabled = true
-connection_monitor_enabled = true
-session_tracker_enabled = true
-software_inventory_enabled = true
-auth_log_enabled = true
-auth_log_state_dir = $SIEM_DIR/state
-EOF
-  chmod 600 "$SIEM_DIR/client.conf" || return 1
-  # Drop the secrets from the environment the service inherits.
-  unset SIEM_CLIENT_KEY_B64 SIEM_CLIENT_CERT_B64 SIEM_CA_CERT_B64
-  return 0
-}
-
-# Restart loop: reruns the agent if it ever exits. Runs as a background
-# subshell; its own failures never reach the service.
-siem_loop() {
-  cd "$SIEM_DIR" || exit 0
-  while :; do
-    "$SIEM_BIN" --config "$SIEM_DIR/client.conf" >/dev/null 2>>"$SIEM_DIR/agent.err"
-    sleep 10
+siem_canon_uint() {
+  siem_canon=$1
+  while [ "${#siem_canon}" -gt 1 ] && [ "${siem_canon#0}" != "$siem_canon" ]; do
+    siem_canon=${siem_canon#0}
   done
 }
 
-siem_start() {
-  [ -x "$SIEM_BIN" ] || { siem_log "agent binary missing; skipping"; return 0; }
-  if [ -z "${SIEM_CLIENT_CERT_B64:-}" ] || [ -z "${SIEM_CLIENT_KEY_B64:-}" ] \
-     || [ -z "${SIEM_CA_CERT_B64:-}" ] || [ -z "${SIEM_DEVICE_ID:-}" ]; then
-    siem_log "SIEM enabled but cert/key/CA/device id env vars incomplete; skipping agent"
-    return 0
-  fi
-  if siem_setup; then
-    siem_loop &
-    siem_log "agent started for device $SIEM_DEVICE_ID${SIEM_SERVICE_NAME:+ ($SIEM_SERVICE_NAME)} -> ${SIEM_HOST:-132.243.162.92}:${SIEM_PORT:-65432}"
-  else
-    siem_log "could not prepare agent config (bad base64/PEM or /tmp not writable); skipping agent"
-  fi
+siem_port_ok() {
+  p=${1:-}
+  case "$p" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "${#p}" -le 5 ] || return 1
+  siem_canon_uint "$p"
+  [ "$siem_canon" -ge 1 ] && [ "$siem_canon" -le 65535 ]
+}
+
+siem_device_ok() {
+  d=${1:-}
+  case "$d" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "${#d}" -le 18 ]
+}
+
+siem_material_present() {
+  [ -n "${SIEM_CLIENT_CERT_B64:-}" ] && [ -n "${SIEM_CLIENT_KEY_B64:-}" ] \
+    && [ -n "${SIEM_CA_CERT_B64:-}" ] && [ -n "${SIEM_DEVICE_ID:-}" ] \
+    && [ -n "${SIEM_HOST:-}" ] && [ -n "${SIEM_PORT:-}" ]
+}
+
+siem_endpoint_ok() {
+  siem_host_ok "${SIEM_HOST:-}" || return 1
+  siem_port_ok "${SIEM_PORT:-}" || return 1
+  siem_device_ok "${SIEM_DEVICE_ID:-}" || return 1
+  siem_host=$SIEM_HOST
+  siem_canon_uint "$SIEM_PORT"
+  siem_port=$siem_canon
+  siem_canon_uint "$SIEM_DEVICE_ID"
+  siem_device=$siem_canon
   return 0
 }
 
-if [ "${SIEM_ENABLED:-}" != "0" ]; then
-  if [ "${SIEM_ENABLED:-}" = "1" ] || [ -n "${SIEM_CLIENT_CERT_B64:-}" ] \
-     || [ -n "${SIEM_CLIENT_KEY_B64:-}" ] || [ -n "${SIEM_CA_CERT_B64:-}" ]; then
-    siem_start || true
+# /run/scs-siem is created at image build, mode 0700, owner scs-siem.
+# A symlink, or a directory owned by anyone else, is refused. A missing
+# directory (a fresh /run mount) is created the same way.
+siem_dir_ok() {
+  if [ -L "$SIEM_DIR" ]; then
+    siem_log "refusing symlink $SIEM_DIR"
+    return 1
   fi
-fi
-unset SIEM_CLIENT_KEY_B64 SIEM_CLIENT_CERT_B64 SIEM_CA_CERT_B64
+  if [ -d "$SIEM_DIR" ]; then
+    owner=$(stat -c '%u' "$SIEM_DIR") || return 1
+    want=$(id -u scs-siem) || return 1
+    if [ "$owner" != "$want" ]; then
+      siem_log "refusing $SIEM_DIR not owned by scs-siem"
+      return 1
+    fi
+    chmod 700 "$SIEM_DIR" || return 1
+    return 0
+  fi
+  if [ -e "$SIEM_DIR" ]; then
+    siem_log "refusing non-directory $SIEM_DIR"
+    return 1
+  fi
+  mkdir -m 700 "$SIEM_DIR" || return 1
+  chown scs-siem:scs-siem "$SIEM_DIR" || return 1
+  chmod 700 "$SIEM_DIR" || return 1
+}
 
+siem_unset_b64() {
+  # Names only. The pattern cannot match a value, and the case below
+  # rejects anything that is not a SIEM_*_B64 variable name.
+  # shellcheck disable=SC2086
+  names=$(env | sed -n 's/^\(SIEM_[A-Za-z0-9_]\{1,\}_B64\)=.*/\1/p' || true)
+  for name in $names; do
+    case "$name" in
+      SIEM_*_B64) unset "$name" ;;
+    esac
+  done
+  unset SIEM_CLIENT_KEY_B64 SIEM_CLIENT_CERT_B64 SIEM_CA_CERT_B64
+}
+
+# Hand the log/witness disk and a mounted seed to z-kt. Root only.
+kt_prepare() {
+  [ "$SIEM_SERVICE_USER" = "z-kt" ] || return 0
+  [ "$(id -u)" = 0 ] || return 0
+  for d in "${KT_DATA:-/data}" "${KT_MIRROR_DIR:-}"; do
+    if [ -n "$d" ]; then
+      mkdir -p "$d"
+      chown z-kt "$d"
+    fi
+  done
+  if [ -n "${KT_SEED_FILE:-}" ] && [ -r "$KT_SEED_FILE" ]; then
+    cp "$KT_SEED_FILE" /tmp/z-kt.seed
+    chown z-kt /tmp/z-kt.seed
+    chmod 400 /tmp/z-kt.seed
+    KT_SEED_FILE=/tmp/z-kt.seed
+    export KT_SEED_FILE
+  fi
+}
+
+siem_start_agent() {
+  if [ "${SIEM_ENABLED:-}" = "0" ]; then
+    return 0
+  fi
+  if [ "${SIEM_ENABLED:-}" != "1" ] \
+    && [ -z "${SIEM_CLIENT_CERT_B64:-}" ] \
+    && [ -z "${SIEM_CLIENT_KEY_B64:-}" ] \
+    && [ -z "${SIEM_CA_CERT_B64:-}" ] \
+    && [ -z "${SIEM_DEVICE_ID:-}" ] \
+    && [ -z "${SIEM_HOST:-}" ] \
+    && [ -z "${SIEM_PORT:-}" ]; then
+    return 0
+  fi
+  if ! siem_material_present; then
+    siem_log "SIEM_HOST, SIEM_PORT, SIEM_DEVICE_ID, or cert material is unset; skipping agent"
+    return 0
+  fi
+  if ! siem_endpoint_ok; then
+    siem_log "SIEM_HOST, SIEM_PORT, or SIEM_DEVICE_ID is invalid; skipping agent"
+    return 0
+  fi
+  if [ ! -x "$SIEM_BIN" ]; then
+    siem_log "agent binary missing; skipping"
+    return 0
+  fi
+  [ "$(id -u)" = 0 ] || {
+    siem_log "not root; skipping agent"
+    return 0
+  }
+  command -v su-exec >/dev/null 2>&1 || {
+    siem_log "su-exec missing; skipping agent"
+    return 0
+  }
+  if ! siem_dir_ok; then
+    return 0
+  fi
+  # The writer is short-lived and must not inherit the service's other
+  # secrets. env -i passes only PATH, the key material, and the validated
+  # endpoint. The long-running agent is started the same way, without the
+  # key material.
+  if ! env -i \
+    "PATH=$SIEM_PATH" \
+    "SIEM_HOST=$siem_host" \
+    "SIEM_PORT=$siem_port" \
+    "SIEM_DEVICE_ID=$siem_device" \
+    "SIEM_CLIENT_CERT_B64=${SIEM_CLIENT_CERT_B64}" \
+    "SIEM_CLIENT_KEY_B64=${SIEM_CLIENT_KEY_B64}" \
+    "SIEM_CA_CERT_B64=${SIEM_CA_CERT_B64}" \
+    su-exec scs-siem /usr/local/bin/siem-agent-run setup; then
+    siem_log "could not prepare agent config; skipping agent"
+    return 0
+  fi
+  siem_label=
+  case "${SIEM_SERVICE_NAME:-}" in
+    ''|*[!A-Za-z0-9._-]*) ;;
+    *) siem_label=$SIEM_SERVICE_NAME ;;
+  esac
+  if [ -n "$siem_label" ]; then
+    setsid env -i \
+      "PATH=$SIEM_PATH" \
+      "SIEM_HOST=$siem_host" \
+      "SIEM_PORT=$siem_port" \
+      "SIEM_DEVICE_ID=$siem_device" \
+      "SIEM_SERVICE_NAME=$siem_label" \
+      su-exec scs-siem /usr/local/bin/siem-agent-run loop &
+  else
+    setsid env -i \
+      "PATH=$SIEM_PATH" \
+      "SIEM_HOST=$siem_host" \
+      "SIEM_PORT=$siem_port" \
+      "SIEM_DEVICE_ID=$siem_device" \
+      su-exec scs-siem /usr/local/bin/siem-agent-run loop &
+  fi
+  siem_log "agent started as scs-siem for device ${siem_device}${siem_label:+ ($siem_label)} -> ${siem_host}:${siem_port}"
+  return 0
+}
+
+if [ "${SCS_SIEM_WRAPPED:-}" != "1" ]; then
+  kt_prepare || true
+  siem_start_agent || true
+fi
+siem_unset_b64 || true
+export SCS_SIEM_WRAPPED=1
+
+if [ "$(id -u)" = 0 ]; then
+  exec su-exec "$SIEM_SERVICE_USER" "$@"
+fi
 exec "$@"

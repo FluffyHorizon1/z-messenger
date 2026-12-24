@@ -16332,6 +16332,23 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
     final pq = await pqIdentity();
     if (pq == null) return; // not the root, or a pre-v3 account
     try {
+      // Re-sharing this list must not mint another signature. ML-DSA is
+      // randomized, so a second signature of the same list is a different
+      // string, and a contact who already verified the first holds the
+      // second in its place. One signature stands for as long as it
+      // verifies; [_repairOwnListPqSignature] re-makes one that does not.
+      final stored = await vault.kvGet('own_list_mlsig');
+      if (stored != null) {
+        try {
+          final existing = HybridDeviceListSignature.fromJson(
+            (jsonDecode(stored) as Map).cast<String, Object?>(),
+          );
+          if (await existing.verifies(list, pq.publicKey.mlPub)) {
+            _schedulePqListDelivery();
+            return;
+          }
+        } catch (_) {}
+      }
       final sig = await HybridDeviceListSignature.sign(
         accountKey: pq,
         list: list,

@@ -28,7 +28,8 @@
 //      with its unused bits set, not hex, too many buckets — is refused;
 //   5. a bucket over 4096 labels is refused `bucket_too_large` while one of
 //      4096 is served, a POST's buckets are held to 4096 between them, and
-//      the handle log's are held to a byte bound as well;
+//      the handle log's are held to a byte bound as well, 1 MiB exactly
+//      unless the operator raised it, which a mistyped setting does not;
 //   6. `/kt/v1/sth` carries `bucketBits`, max(0, ⌊log₂(labels / 32)⌋),
 //      capped at the largest k a reader may ask for;
 //   7. `POST /kt/v1/entries` serves entries by index, in the order asked,
@@ -47,6 +48,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const { verifyInclusion } = require('../lib/merkle.js');
 const {
@@ -470,23 +472,56 @@ test('5. 4096 labels in a bucket are served, 4097 are bucket_too_large, and the 
   }
 
   // The handle log: a leaf is a record and an audit path, so an answer is
-  // held to the bound a label's history is held to, in bytes, as well.
-  const { log: hlog } = handleLog(400);
+  // held to a bound in bytes as well, 1 MiB as the log estimates it: a claim
+  // 572, and 47 for each of the eleven levels of a log of 1,025 to 2,048
+  // entries, is 1,089 a label, and 962 of them the most that fit. (What
+  // claims can fill a bucket to is `handle_mode.test.js` criterion 10.)
+  const { log: hlog, put } = claimsOnly(962, 1100);
   const h = await serve(hlog);
   try {
+    assert.deepEqual([hlog.map.size, hlog.size], [962, 1100]);
     const all = await h.get('/kt/v1/bucket?prefix=&bits=0');
-    assert.equal(all.status, 400, 'four hundred records is more than one answer may carry');
-    assert.equal(all.body.error, 'bucket_too_large');
+    assert.equal(all.status, 200, JSON.stringify(all.body).slice(0, 200));
+    assert.equal(all.body.leaves.length, 962);
+    assert.ok(Buffer.byteLength(JSON.stringify(all.body)) <= 1024 * 1024);
+    verifyBucketAnswer({ mode: 'handles', logPub: hlog.publicKey, asked: [{ prefix: '', bits: 0 }], json: all.body });
+    put('one more');
+    const over = await h.get('/kt/v1/bucket?prefix=&bits=0');
+    assert.equal(over.status, 400, '963 records is more than one answer may carry');
+    assert.equal(over.body.error, 'bucket_too_large');
     for (const p of ['0', '4', '8', 'c']) {
       const q = await h.get(`/kt/v1/bucket?prefix=${p}&bits=2`);
       assert.equal(q.status, 200);
-      assert.ok(Buffer.byteLength(JSON.stringify(q.body)) <= MAX_HISTORY_PAGE_BYTES);
       verifyBucketAnswer({ mode: 'handles', logPub: hlog.publicKey, asked: [{ prefix: p, bits: 2 }], json: q.body });
     }
   } finally {
     await h.stop();
   }
+  // An operator can raise it (KT_MAX_BUCKET_BYTES), and a value that is not
+  // a size the app reads refuses the start rather than meaning "no bound".
+  const raised = await serve(hlog, { maxHandleBucketBytes: 2 * 1024 * 1024 });
+  try {
+    assert.equal((await raised.get('/kt/v1/bucket?prefix=&bits=0')).body.leaves.length, 963);
+  } finally {
+    await raised.stop();
+  }
+  for (const bad of ['1MiB', '0', '262143', '4194305']) {
+    const r = spawnSync(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, KT_MODE: 'handles', KT_EPHEMERAL: '1', KT_SEED: sha('a start').toString('hex'), KT_MAX_BUCKET_BYTES: bad }, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(r.status, 1, bad);
+    assert.match(r.stderr, /KT_MAX_BUCKET_BYTES must be/, bad);
+  }
 });
+
+/** A handle log of [labels] claims and, by updates of the first, [entries] entries: every latest record a claim's size. */
+function claimsOnly(labels, entries) {
+  const log = new KtLog({ store: new MemoryStore(), signingKey: handleLogKey, mode: 'handles', now: () => 1_800_000_000_000 });
+  const owner = privateKeyFromSeed(sha('owner'));
+  const rc = rcOf(rawPublicKey(privateKeyFromSeed(sha('recovery'))));
+  const publish = (name, version, k) => log.publish(makeHandlePublish({ label: sha(`claim ${name}`), version, ownerKey: owner, k, introSeed: sha('intro'), rc }));
+  for (let i = 0; i < labels; i++) publish(i, 1, 'claim');
+  for (let v = 2; log.size < entries; v++) publish(0, v, 'update');
+  return { log, put: (name) => publish(name, 1, 'claim') };
+}
 
 // --- 6 ------------------------------------------------------------------------
 

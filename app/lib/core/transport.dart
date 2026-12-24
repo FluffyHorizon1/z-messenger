@@ -48,9 +48,15 @@ class Transport extends ChangeNotifier {
   Timer? _senderRetry;
   bool _announcedUp = false;
 
-  /// Opaque FCM push token, if push is enabled. Re-registered on every
-  /// (re)connect because the relay holds tokens in RAM only.
+  /// Opaque push token (FCM on Android, APNs on iOS), if push is enabled.
+  /// Re-registered on every (re)connect because the relay holds tokens in RAM
+  /// only.
   String? _pushToken;
+
+  /// Which push service [_pushToken] belongs to, as the relay's
+  /// `push-register` names it: 'android' (FCM), or 'apns-production' /
+  /// 'apns-sandbox' (APNs, and which of Apple's environments).
+  String _pushPlatform = 'android';
 
   /// The relay may hold a token for this device that it must forget: push
   /// was turned off, or notifications were taken away. Said on this
@@ -295,8 +301,9 @@ class Transport extends ChangeNotifier {
   /// Store this device's push token and register it now if connected. It is
   /// re-registered automatically on every future reconnect. Null forgets it
   /// here and says nothing to the relay — [unregisterPush] does that.
-  void setPushToken(String? token) {
+  void setPushToken(String? token, {String platform = 'android'}) {
     _pushToken = token;
+    _pushPlatform = platform;
     if (token != null) _pushWithdrawDue = false;
     _syncPush();
   }
@@ -323,7 +330,7 @@ class Transport extends ChangeNotifier {
     final Future<void> op;
     if (token != null) {
       if (token == _pushConfirmed || token == _pushRefused) return;
-      op = c.registerPushAcked(token: token);
+      op = c.registerPushAcked(token: token, platform: _pushPlatform);
     } else if (_pushWithdrawDue) {
       op = c.unregisterPushAcked();
     } else {

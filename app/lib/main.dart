@@ -26,6 +26,7 @@ import 'core/prefs.dart';
 import 'core/push_service.dart';
 import 'core/release_log.dart';
 import 'core/relay_url.dart';
+import 'core/wireguard/wg_exit.dart';
 import 'core/screen_security.dart';
 import 'core/transport.dart';
 import 'core/vault.dart';
@@ -413,6 +414,11 @@ class _BootstrapperState extends State<Bootstrapper>
     for (final rid in [...service.contacts.keys, ...service.groups.keys]) {
       await service.loadMessages(rid);
     }
+    // WireGuard exit prototype (debug builds only, off unless enabled in
+    // developer settings or by --dart-define=Z_WG_PROTOTYPE=true). Runs in
+    // the background: the relay link above does not wait for it, and any
+    // failure leaves Z talking to the relay directly.
+    unawaited(WgExit.start(vault, transport));
     // Push (Android): registers this device's wake token with the relay.
     final push = PushService(transport: transport, vault: vault);
     unawaited(push.init());

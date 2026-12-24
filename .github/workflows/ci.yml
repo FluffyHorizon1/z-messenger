@@ -41,7 +41,7 @@ jobs:
     # the pre-3.7 style). That is why this job used to be report-only.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -79,7 +79,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Android and iOS version numbers match
+        run: |
+          python3 tool/test_check_version_parity.py
+          python3 tool/check_version_parity.py
+      - name: iOS Secure Enclave and macOS keychain are wired
+        run: python3 tool/check_ios_readiness.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: npm audit (relay)
@@ -123,7 +129,17 @@ jobs:
             -L app/pubspec.lock \
             -L protocol/pubspec.lock \
             -L server/package-lock.json \
-            -L kt/package-lock.json
+            -L kt/package-lock.json \
+            -L app/android/fastlane/Gemfile.lock
+      # Both lockfiles pin the crypto packages. A caret once let protocol's
+      # CI test a pqcrypto the app does not ship. This fails the audit job,
+      # which ci-pass already requires, so a drift does not wait for the
+      # long test job.
+      - name: Protocol and app crypto pins agree
+        run: |
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
+          python3 tool/test_check_crypto_pins.py
+          python3 tool/check_crypto_pins.py
 
   # One name a ruleset can require for this workflow. It needs every job
   # above, all three of which gate, and fails unless each one succeeded.
