@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:z_protocol/z_protocol.dart';
@@ -77,16 +78,25 @@ class FakeTransport extends Transport {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late GateEngine engine;
   late FakeTransport transport;
   late Vault vault;
+  late Directory vaultDir;
 
   setUp(() async {
     engine = GateEngine()..handshakeMs = DateTime.now().millisecondsSinceEpoch;
     transport = FakeTransport(identity: await ZIdentity.generate());
-    vault = Vault();
+    vaultDir = await Directory.systemTemp.createTemp('z_wg_route_');
+    vault = await Vault.open(rootOverride: vaultDir);
     await vault.kvPut(wgDevEnabledKey, '1');
     await vault.kvPut(wgDevConfigKey, _cfg());
+  });
+
+  tearDown(() async {
+    await vault.db.close();
+    if (vaultDir.existsSync()) vaultDir.deleteSync(recursive: true);
   });
 
   Future<WgExit> open() async {
