@@ -277,8 +277,8 @@ renumbered when they were written.
   From 4.11.0 the witness's host (the same operator, a separate service)
   sees the address of a fetch of its record. A lookup, a drain's read and
   an owner's read reuse a record that verified in the last ten minutes,
-  which the app holds in memory only, so a restart asks again; a kept
-  head's check asks afresh.
+  which the app holds in memory only, so the first of them after a restart
+  asks again; a kept head's check asks afresh.
 - **R50** — The handle log is unwitnessed until phase 19 has an operator: a
   log that shows two people different records for one handle is caught only
   by a witness, as R7 says of the KT log. (2026‑10‑19: a witness runs, at
@@ -392,7 +392,7 @@ would have been a construction new to Z.
    that holds a handle, while its app is open: the device reads the handle's
    record from the log before each drain, and asks the witness for its record
    then too, unless the running app holds one that verified in the last ten
-   minutes (in memory only, so a restart asks again).
+   minutes (in memory only, so the first read after a restart asks again).
 2. **Wire: additive.** A log mode, a relay frame and a send member (37), one
    optional member in a `creq` (`ia`), a new vector file. Nothing an older
    client computes changes: it never claims or resolves, and it ignores `ia`.
