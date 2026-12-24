@@ -148,7 +148,7 @@ const MAX_HISTORY_PAGE_BYTES = 256 * 1024;
  * each of up to CLAIM_COARSER_BITS fewer.
  *
  * A handle's label is the client's Argon2id of the handle, so to the log it
- * is any 32 bytes a claim names, and a claim costs one fresh key. Until
+ * is any 32 bytes a claim names, and a claim costs one signature. Until
  * 2026-12-24 nothing bounded how many labels shared a handle's bucket: a few
  * hundred claims on labels with the handle's first 24 bits made its bucket
  * too large to answer at every bits a reader may ask, and every lookup of

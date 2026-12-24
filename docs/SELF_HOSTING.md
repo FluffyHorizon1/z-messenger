@@ -1248,7 +1248,10 @@ header, `/health` and its alarms — with these differences:
   11,047 handles): **1.81 KB retained an entry**, 167.9 MiB resident; what the
   owner rule keeps is per handle — 64 bytes each (720,896 bytes for 11,047),
   nothing per entry. Size it like the transparency log, at 4 KB an entry plus
-  128 MiB.
+  128 MiB. A label claimed next to another on purpose costs more, up to 11 KB,
+  so watch `rssBytes` against `memLimitBytes` in `/health` and not the count
+  alone. A log that has outgrown its instance starts on a larger one with
+  nothing lost.
 - **The gates count handles.** `PUBLISH_PER_ACCT_PER_DAY` is one handle's
   publishes a day, and as many recoveries again, counted apart so that whoever
   holds a handle's owner key cannot spend its recovery; `PUBLISH_NEW_ACCOUNTS_PER_MIN` and its per‑address share
@@ -1296,7 +1299,10 @@ header, `/health` and its alarms — with these differences:
     `PUBLISH_NEW_ACCOUNTS_PER_MIN` slows junk in proportion, and the app
     tries a claim that finds the minute spent again five minutes later; but
     not under 4, because one address's share is never less than one, and at 1
-    a single address can hold every claim off.
+    a single address can hold every claim off. `PUBLISH_PER_MIN_TOTAL` (120)
+    bounds how fast the log can grow at all, updates included; a log of a few
+    handles loses nothing at 30, with `PUBLISH_PER_MIN` at 8 so that no one
+    address can hold it.
   - *Junk from before this.* It stays: nothing leaves a log, and the rule
     refuses only what would be added. Look at `labels` before deploying it,
     against the handles you know of. A bucket junk has filled is answered if
@@ -1311,6 +1317,9 @@ header, `/health` and its alarms — with these differences:
   one and the app holds the log to it — a build pinning the two together, or
   Settings setting them — the handle log is unwitnessed (R50), as the
   transparency log was until a build pinned its witness on 2026‑10‑17 (G3).
+  On 512 MB set its `KT_MIRROR_MAX_ENTRIES` to 40000: its default counts 4 KB
+  an entry, and past a ceiling it can hold it keeps its head and says so,
+  where past its memory it stops.
 - **Repairs.** `KT_MODE=handles node tools/repair.js <entries.jsonl>`, so the
   file is checked under the handle log's rules.
 

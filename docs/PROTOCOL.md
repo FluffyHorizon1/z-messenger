@@ -6467,7 +6467,11 @@ to buckets the dense part could not answer.
 A claim is refused the same way when its label shares its first 48 bits with
 one the log holds. The map keeps a node for every bit two labels go on
 sharing, for good, and some eight thousand labels made to share most of
-theirs were more than an instance of 512 MB could start with.
+theirs were more than an instance of 512 MB could start with. This rule can
+be aimed: a claim near the label of a handle nobody holds, at the price of
+claiming the handle itself, leaves that handle nobody's to claim, and a
+lookup of it still finds it free. A client can tell, since the near label is
+in the bucket it verified; none looks yet.
 
 Every gate the claim passed is given back. A real handle's label falls at
 random: it meets the first bound about once in sixty thousand claims at
@@ -7055,8 +7059,9 @@ later. Any other refusal — `400 bucket_full` (§21.5) among them, which
 clients to 5.0.0 do not know by name — the client reads the label back as
 for `taken`, and a claim that is not there it holds, with the refusal as
 its problem, for the person to publish again or cancel: one refused for its
-bucket is refused again until the log has grown, so the way on is to cancel
-it and pick other digits. A restore never publishes a claim it carries
+bucket is refused again until the log has grown, and one refused for being
+near a held label is refused for good, so the way on is to cancel it and pick
+other digits. A restore never publishes a claim it carries
 (below).
 
 **The introduction mailbox.** Only the account's root device holds
