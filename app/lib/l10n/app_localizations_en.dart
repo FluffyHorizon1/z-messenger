@@ -3014,6 +3014,15 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String hdlRefusedBody(String handle) {
+    return 'The handle service would not take @$handle. Nothing was published for you. Choose other digits.';
+  }
+
+  @override
+  String get hdlPublishAgainHelp =>
+      'The service may take it if you try again later.';
+
+  @override
   String hdlTakenBody(String handle) {
     return 'Someone else claimed @$handle before your claim was published. Nothing was published for you.';
   }

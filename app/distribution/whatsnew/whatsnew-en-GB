@@ -1,3 +1,4 @@
 - New: built-in WireGuard tunnel for Z's own relay connection (no VPN permission needed). On by default, showing Protected or Direct in Settings with automatic fallback and retry.
 - Each device generates its own tunnel key on your phone. The exit is run by the same operator as our relay and covers only Z's connection.
 - Updated encrypted database, notifications, QR scanner, photo picker and biometric unlock components.
+- Fixed: after reconnecting, Z could briefly show itself as offline again.

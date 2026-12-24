@@ -646,7 +646,15 @@ void main() {
         );
         expect((await c.start()).reason, WgDirectReason.startFailed);
         expect(c.retryScheduled, isTrue);
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+        // A retry sets connecting, then direct again once the start fails.
+        // A fixed wait can land in connecting when the runner is busy; wait
+        // until one retry has finished and the tunnel is direct again.
+        final until = DateTime.now().add(const Duration(seconds: 2));
+        while (DateTime.now().isBefore(until)) {
+          final starts = p.calls.where((x) => x == 'start').length;
+          if (starts > 1 && c.status.state == WgState.direct) break;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
         expect(c.status.state, WgState.direct); // still failing, still trying
         expect(p.calls.where((x) => x == 'start').length, greaterThan(1));
         p.startError = null;

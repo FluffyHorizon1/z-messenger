@@ -159,10 +159,12 @@ UNCITED_OK = {
         "still throws on any other database error — a teardown race, not a "
         "claim about secrecy",
     "app/test/transport_early_close_test.dart":
-        "that a try to connect whose socket closed before the relay's welcome "
-        "is over before the next is made, so its timeout does not take down "
-        "the link the next one brought up — availability of the app's own "
-        "link, not a claim about secrecy; that the client's wait ends at the "
+        "that a try to connect counts only while it is the link's: one that "
+        "failed, ran out of time or was given up takes nothing down later, "
+        "and one made directly while the in-app WireGuard tunnel comes up "
+        "does not become the link — availability of the app's own link, and "
+        "the route Settings names, which THREAT_MODEL.md states and the "
+        "brief makes no claim about; that the client's wait ends at the "
         "close is relay_connect_close_test's (C8)",
     "app/test/transport_late_close_test.dart":
         "that a connection the app's link has given up — a try out of its "

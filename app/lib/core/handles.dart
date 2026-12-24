@@ -960,9 +960,11 @@ enum HandlePhase {
   /// Claimed here and waiting for its moment to be published.
   pending,
 
-  /// A claim that was pending when the backup this device was restored from
-  /// was made: a restore publishes nothing by itself, so it waits for the
-  /// person to publish it or let it go.
+  /// A claim that is not published and waits for the person, for one of three
+  /// reasons: it was pending when the backup this device was restored from was
+  /// made, and a restore publishes nothing by itself; the log refused it
+  /// ([OwnHandle.refused]); or the witness contradicted its read-back
+  /// ([HandleFailure.forked]).
   held,
 
   /// In the log under this device's owner key, and taking requests.
@@ -1019,6 +1021,13 @@ class OwnHandle {
   /// Derived from [introSeed], not stored: the mailbox, and the keys the
   /// record carries.
   late String introRid;
+
+  /// Whether the claim is held because the log refused it. It was sent, then,
+  /// where one held after a restore is one this device has never sent.
+  bool get refused =>
+      phase == HandlePhase.held &&
+      (problem == HandleFailure.refused.name ||
+          problem == HandleFailure.bucketFull.name);
 
   OwnHandle({
     required this.handle,
@@ -1690,9 +1699,16 @@ enum HandleFailure {
   /// kept or sent.
   forked,
 
-  /// The log refused an entry this device made, for a reason waiting will
-  /// not change.
+  /// The log refused an entry this device made, for a reason this build does
+  /// not know by name. The log's own reasons seldom pass; what stands in front
+  /// of it may refuse for one that does.
   refused,
+
+  /// The log refused a claim `400 bucket_full` (§21.5): too many labels share
+  /// its bucket already, or one is nearly its own. The same claim is refused
+  /// again, until the log has grown or for good, so the way on is other
+  /// digits. Only ever the problem of a held claim: never thrown.
+  bucketFull,
 
   /// Someone else's claim is in the log.
   taken,
@@ -3463,18 +3479,20 @@ class HandleService extends ChangeNotifier {
   }
 
   /// A free handle for [nick] with random [digitCount] digits, trying a few
-  /// draws; null when every draw was taken.
+  /// draws; null when every draw was taken. Never [except]: when the log
+  /// refused it for its bucket, a lookup still says it is free (§21.5).
   Future<Handle?> availableWithRandomDigits(
     String nick, {
     int digitCount = 2,
     int tries = 5,
+    Handle? except,
   }) async {
     for (var i = 0; i < tries; i++) {
       final digits = [
         for (var d = 0; d < digitCount; d++) random.nextInt(10),
       ].join();
       final h = Handle.parse('$nick.$digits');
-      if (await isAvailable(h)) return h;
+      if (h != except && await isAvailable(h)) return h;
     }
     return null;
   }
@@ -3534,8 +3552,8 @@ class HandleService extends ChangeNotifier {
         notifyListeners();
       });
 
-  /// Drop a claim that is not published: pending, held after a restore, or
-  /// beaten to the log. Nothing was published, so nothing needs undoing.
+  /// Drop a claim that is not published: pending, held, or beaten to the log.
+  /// Nothing was published, so nothing needs undoing.
   Future<void> cancelClaim() => _serial(() async {
         final o = own;
         if (o == null) return;
@@ -3550,8 +3568,7 @@ class HandleService extends ChangeNotifier {
         notifyListeners();
       });
 
-  /// A claim held after a restore (or refused for a reason waiting would not
-  /// change), published now because the person said so.
+  /// A held claim, published now because the person said so.
   Future<void> publishHeld() => _serial(() async {
         final o = own;
         if (o == null || o.phase != HandlePhase.held) return;
@@ -3633,11 +3650,17 @@ class HandleService extends ChangeNotifier {
       _drainSoon();
       return;
     }
-    o.phase =
-        status == 409 && code == 'taken' ? HandlePhase.taken : HandlePhase.held;
+    // Someone else's claim is in the log, or the log would not take this one:
+    // for its bucket, which it says by name and says again of the same claim,
+    // or for a reason this build does not know (§21.8).
+    final refusal = switch ((status, code)) {
+      (409, 'taken') => null,
+      (400, 'bucket_full') => HandleFailure.bucketFull,
+      _ => HandleFailure.refused,
+    };
+    o.phase = refusal == null ? HandlePhase.taken : HandlePhase.held;
     o.publishAt = null;
-    o.problem =
-        o.phase == HandlePhase.taken ? null : HandleFailure.refused.name;
+    o.problem = refusal?.name;
     await _saveOwn();
     notifyListeners();
   }
@@ -6006,7 +6029,9 @@ abstract final class HandleBackup {
   /// [pendingRids], the requests the archive restored. A claim that was still
   /// waiting to be published comes back [HandlePhase.held]: a restore
   /// publishes nothing by itself (it may have been published since, from the
-  /// device the backup was taken on, or overtaken there).
+  /// device the backup was taken on, or overtaken there). One the log had
+  /// refused comes back the same, without the refusal: this device has sent
+  /// nothing, and how the claim stands now is for the log to say again.
   static Map<String, String> restore(
     Map<String, Object?> record,
     Set<String> pendingRids,
@@ -6022,6 +6047,7 @@ abstract final class HandleBackup {
           o.phase = HandlePhase.held;
           o.publishAt = null;
         }
+        if (o.refused) o.problem = null;
         out['handle'] = jsonEncode(o.toJson());
       } catch (_) {}
     }
