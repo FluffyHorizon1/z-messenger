@@ -2930,7 +2930,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get hdlIntro =>
-      'Un alias es un nombre por el que la gente puede encontrarte, como @alex.42. Es opcional, y puedes pausarlo o renunciar a él más adelante.';
+      'Un alias es un nombre por el que la gente puede encontrarte, como @alex.42. Es opcional, y puedes pausarlo o renunciar a él más adelante, pero su registro se queda para siempre en el registro público.';
 
   @override
   String get hdlWhatItShows =>

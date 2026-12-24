@@ -75,7 +75,12 @@
 //      request sent on an earlier answer may have relied on that history, and
 //      to see the warning on it, in the danger tone, in English and in
 //      Spanish; an answer never confirmed for another reason leaves the
-//      refused lookup's sentence as it was.
+//      refused lookup's sentence as it was;
+//  16. before a claim, the handle screen says that a handle given up is not
+//      removed: with no handle, on the main device, its opening paragraph
+//      says the handle's record stays in the public log for good, in English
+//      and in Spanish; and at 360×640 with text at twice its size nothing
+//      overflows and Claim can be reached.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -175,7 +180,12 @@ void main() {
     dirs.clear();
   });
 
-  Widget wrap(ChatService svc, Widget child, {Locale? locale}) =>
+  Widget wrap(
+    ChatService svc,
+    Widget child, {
+    Locale? locale,
+    double? textScale,
+  }) =>
       ChangeNotifierProvider<ChatService>.value(
         value: svc,
         child: MaterialApp(
@@ -184,6 +194,16 @@ void main() {
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          // The size the person set their text to, as the platform hands
+          // it over.
+          builder: textScale == null
+              ? null
+              : (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(textScale)),
+                    child: child!,
+                  ),
           home: Scaffold(body: child),
         ),
       );
@@ -1846,6 +1866,104 @@ void main() {
       );
       expect(l.stHdlWitnessForkedRelied('x'), isNot(l.stHdlWitnessForked('x')));
       expect(l.stHdlWitnessForkedRelied('x'), isNot(contains('Nothing from')));
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets(
+      '16. before a claim, the screen says a handle given up is not removed: '
+      'its record stays in the public log for good, in both languages, and '
+      'at 360×640 with text at twice its size nothing overflows and Claim '
+      'can be reached', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    // The words themselves, not the getter: a paragraph that lost them would
+    // still be found by its own text.
+    const stays = {
+      'en': 'its record stays in the public log for good',
+      'es': 'su registro se queda para siempre en el registro público',
+    };
+    final languages = <(AppLocalizations, Locale)>[
+      (l, const Locale('en')),
+      (es, const Locale('es')),
+    ];
+    // One block: a sentence missing below ends the test there, before the
+    // overflow check takes the binding's pending exception.
+    await tester.runAsync(() async {
+      final svc = await service(config: silent);
+      expect(svc.handles.canManage, isTrue);
+      expect(svc.handles.own, isNull);
+      for (final (words, locale) in languages) {
+        final lang = words.localeName;
+        await tester.pumpWidget(
+          wrap(svc, HandleScreen(key: UniqueKey()), locale: locale),
+        );
+        await until(
+          tester,
+          () => find.text(words.hdlClaim).evaluate().isNotEmpty,
+          'the handle screen with no handle ($lang)',
+        );
+        expect(
+          find.textContaining(stays[lang]!).hitTestable(),
+          findsOneWidget,
+          reason: 'giving a handle up does not remove its record, and the '
+              'screen that offers the claim has to say so ($lang)',
+        );
+        expect(
+          find.text(words.hdlIntro),
+          findsOneWidget,
+          reason: 'in the opening paragraph ($lang)',
+        );
+      }
+      expect(es.hdlIntro, isNot(l.hdlIntro));
+
+      // A small phone, the text at twice its size: the paragraph is longer
+      // now, in a list that scrolls.
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      final seen = <String>[];
+      for (final (words, locale) in languages) {
+        final lang = words.localeName;
+        await tester.pumpWidget(
+          wrap(
+            svc,
+            HandleScreen(key: UniqueKey()),
+            locale: locale,
+            textScale: 2,
+          ),
+        );
+        final said = find.textContaining(stays[lang]!);
+        await until(
+          tester,
+          () => said.evaluate().isNotEmpty,
+          'the opening paragraph at twice the text size ($lang)',
+        );
+        expect(
+          MediaQuery.textScalerOf(tester.element(said)),
+          const TextScaler.linear(2),
+          reason: 'the paragraph is laid out at the size asked for ($lang)',
+        );
+        expect(
+          tester.getSize(find.byType(HandleScreen)),
+          const Size(360, 640),
+          reason: 'on the small screen ($lang)',
+        );
+        final claim = find.text(words.hdlClaim);
+        await tester.scrollUntilVisible(
+          claim,
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pump();
+        final overflow = tester.takeException();
+        final reached = claim.hitTestable().evaluate().isNotEmpty;
+        seen.add(
+          '$lang: overflow: ${overflow == null ? 'none' : 'some'}; '
+          'Claim: ${reached ? 'reached' : 'out of reach'}',
+        );
+      }
+      expect(seen, [
+        for (final (words, _) in languages)
+          '${words.localeName}: overflow: none; Claim: reached',
+      ]);
       await tester.pumpWidget(const SizedBox());
     });
   });
