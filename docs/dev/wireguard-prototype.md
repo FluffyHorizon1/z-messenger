@@ -1,8 +1,11 @@
 # WireGuard exit tunnel: prototype (in-app, userspace)
 
-Status: **prototype, debug builds only.** It is off in every release build
-(`kReleaseMode`, read as `dart.vm.product`, forces it off). Not for
-distribution. Exit-side design: [wireguard-exit.md](wireguard-exit.md).
+Status: **prototype, debug builds only.** The prototype path (a pasted
+config and the developer switch) is off in every release build
+(`kReleaseMode`, read as `dart.vm.product`). From 5.1.0, Android release
+builds that carry the exit's configuration (`ZWG_SERVER_PUBKEY` and
+`ZWG_PROVISION_URL`) run the managed tunnel instead, on by default, with
+each device registering its own key; see `wg_flag.dart`. Exit-side design: [wireguard-exit.md](wireguard-exit.md).
 
 ## What it does
 
@@ -191,8 +194,8 @@ Go unit tests: `cd app/native/wgnet && go test ./...`.
   processes on SCS's instructions (a service provider, not sharing), say so
   in the form. If nothing is retained, the processing is ephemeral: it is
   declared, but not shown on the listing.
-- Do not describe this prototype in a store listing. It stays switched off
-  in every release build, so release 5.0.0 does not ship it. Do not claim
+- Do not describe this prototype in a store listing. The prototype stays
+  switched off in every release build, so release 5.0.0 does not ship it. Do not claim
   that it routes a connection, that it is hosted in Switzerland, or that
   Swiss law applies, and make no audit claims.
 
@@ -229,7 +232,8 @@ provisioning, a system VPN consent prompt, and App Store review as a VPN app
 (Guideline 5.4), all for a capability Z does not want. The in-process engine
 needs none of that and builds with `--no-codesign`.
 
-Release builds keep the prototype off on iOS too (`kWgIsRelease`). Not yet
+Release builds keep the prototype off on iOS too (`kWgIsRelease`), and the
+managed release tunnel is Android-only for now. Not yet
 done: a run on a real device and a measurement of the engine's memory and
 battery cost in the iOS app lifecycle (the engine stops when iOS suspends the
 app, and the tunnel comes back on resume, as on Android).
