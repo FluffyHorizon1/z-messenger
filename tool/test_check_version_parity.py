@@ -38,7 +38,16 @@ class VersionParityTest(unittest.TestCase):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / rel, dest)
             plist = root / parity.FRAMEWORK_PLIST
-            text = plist.read_text().replace("<string>256</string>", "<string>1</string>")
+            # The current build number, so a version bump does not turn this
+            # drift into a no-op.
+            parsed = parity.pubspec_version((root / parity.PUBSPEC).read_text())
+            self.assertIsNotNone(parsed)
+            build = parsed[1]
+            current = f"<string>{build}</string>"
+            text = plist.read_text()
+            self.assertIn(current, text)
+            drifted = "1" if build != "1" else "2"
+            text = text.replace(current, f"<string>{drifted}</string>")
             plist.write_text(text)
             found = parity.problems(root)
             self.assertTrue(any("AppFrameworkInfo.plist" in item for item in found), found)
