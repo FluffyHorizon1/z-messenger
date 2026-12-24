@@ -226,8 +226,10 @@ recipient device so the relay does not learn who sent it.
   network. Timing and volume correlations are possible for someone who can
   watch both ends.
 - **The in-app WireGuard tunnel does not cover the app's other traffic.**
-  It is switched off in every release build. When a debug or profile build
-  enables it and the tunnel is up, it carries the relay WebSocket only. Key
+  From 5.1.0, Android release builds that carry the exit's configuration run
+  it, on by default; other release builds, and debug or profile builds that
+  do not enable it, do not. When the tunnel is up, it carries the relay
+  WebSocket only. Key
   transparency, handles and update checks go direct, on their own
   connections. Push notifications go through Google Play services, and
   through Apple Push Notification service on iOS once that is enabled; they

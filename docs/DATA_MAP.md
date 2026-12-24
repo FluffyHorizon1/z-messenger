@@ -166,14 +166,23 @@ inbox, which reads its record first, and at a kept head's checks (above); the
 handle log's witness, `handle-witness.zmessengers.com`, at those same moments,
 at most once in ten minutes, save that a kept head's check asks it afresh;
 and, if push is on, which on Android is the default, the platform push
-service. The in-app WireGuard tunnel is switched off in every release
-build, and a release makes no tunnel call. When a debug or profile build
-enables it and the tunnel is up, it carries the relay WebSocket only. Key
-transparency, handles and update checks go direct. Push notifications go
-through Google Play services, and through Apple Push Notification service
-on iOS once that is enabled; they are not carried by the tunnel. If the
-tunnel is not up, the relay WebSocket is dialled directly, and a cleartext
-relay address is not carried.
+service. From 5.1.0, Android release builds (Play and the tagged GitHub
+release) carry an in-app WireGuard tunnel, on by default and switchable off
+in Settings. On first use the app registers this device's own tunnel public
+key with the provisioning service whose address is set when the app is built,
+then sends its relay connection through the WireGuard exit on UDP 51821. When
+the tunnel is up, it carries the relay WebSocket only. Key transparency,
+handles and update checks go direct. Push notifications go through Google
+Play services, and through Apple Push Notification service on iOS once that
+is enabled; they are not carried by the tunnel. The provisioning service and
+the exit are run by the same operator as the relay: they see the device's
+real IP address and its tunnel public key, and the exit sees when and how
+much the device sends. With the tunnel up the relay sees the exit's address
+rather than the device's, but because one operator runs all three this is
+not a promise that the operator cannot learn your IP address. If the tunnel
+is not up, the relay WebSocket is dialled directly, a cleartext relay
+address is not carried, and Settings shows Direct. Desktop, iOS and builds
+made without that configuration make no tunnel call.
 The public relay, the
 transparency log, the handle log and its witness are all reached through
 Cloudflare, above. There are no fonts fetched at
@@ -193,6 +202,7 @@ dependency-metadata blob in the APK either.
 | A delivery or read receipt | Inner message: the 1 024 bucket naming one to three messages, 4 096 naming four to sixty‑four (measured, `adr/0028`) | Same as a short message, or one of a hundred characters or more; and when — since phase 41 never sooner than 5 s after the message it answers, at a random moment up to a minute (`adr/0028`) |
 | Linking a device (pairing v3, 44.4; `PROTOCOL.md` §10.2) | Four unpadded frames between two throwaway mailboxes the pairing code derives: the new device's commitment beside a fresh ML‑KEM‑768 key (`commit-v3`, 1 656 bytes), the existing device's ephemeral and encapsulation (`reply-v3`, 1 530), the opening (`open-v3`, 246) and the enrolment — the account, the new device's certificate and `pqdc`, and every contact as the phone holds them — sealed under a channel hybrid with ML‑KEM‑768 | That a device is being linked, when, and that both devices run 44.4 or later (R57); each frame's size; when the new device's person confirmed the digits, from when it acknowledges the reply; the new device's keys, which its opening carries in the clear — `ded`, whose SHA‑256 is its routing id, `dx`, and `sk`, the hash of its sealing key — as v2's opening carried `ded` and `dx`; nothing that names the account, the existing device or a contact. Each frame is acknowledged once read — the reply once the new device's person has confirmed, the enrolment once the new device has installed it, which is what the existing device lists it on — so the relay holds none once the link is done; of a link that stopped part‑way it can hold, for the 72 hours, a frame never read, a frame read whose acknowledgement never reached it, and a 192‑byte receipt for a side that had gone (`PROTOCOL.md` §10.2). A new device that installed the enrolment while the existing device never heard that it did — its own acknowledgement lost as its connection dropped, the existing device's connection closed once the enrolment had gone up or the relay restarted in between, or an install slower than what was left of the existing device's wait — holds the account unlisted, and what it sends is not delivered, until it is wiped (Settings → Wipe everything) and linked again (`PROTOCOL.md` §10.2) |
 | A contact request to a handle (phase 38), or through a public link once a release turns links on (phase 39) | A sealed envelope to the handle's or the link's introduction mailbox, padded, with a proof‑of‑work stamp beside it, on an anonymous connection opened for it and closed after — sent through a link only once you press Send request | Its recipient — the introduction mailbox, which anyone who looks the handle up, or has a copy of the link, can compute — its arrival time, its bucket and the address it came from; the stamp is checked, kept with the envelope and handed to the owner with it |
+| Tunnel registration (Android, 5.1.0+, once per device and then about weekly) | HTTPS to the provisioning service: this device's WireGuard public key and a proof-of-work token; no account, handle or Z identity | Not sent to the relay. The provisioning service and the exit, run by the same operator, see the device's IP address and that key |
 
 ## Erasure
 

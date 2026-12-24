@@ -310,10 +310,30 @@ type Proxy struct {
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
 	closed bool
-	sem    chan struct{}
+	// sem bounds the connections that passed the token check; only those
+	// ever hold one of its slots.
+	sem chan struct{}
+	// pending: connections still sending their request, with when they
+	// were accepted. At most maxPending; the oldest is closed for a new one.
+	pending map[net.Conn]time.Time
 }
 
-const maxConns = 32
+const (
+	// maxConns bounds authenticated tunnels at once.
+	maxConns = 32
+	// maxPending bounds connections that have not sent a valid request yet.
+	maxPending = 64
+	// minPendingAge: a waiting connection younger than this is never closed
+	// to make room. When all are younger, new connections wait in the
+	// listen queue (accepted as soon as one finishes) instead of being
+	// dropped.
+	minPendingAge = 250 * time.Millisecond
+	// requestTimeout is how long a new connection has to send its whole
+	// CONNECT request, token included. Z sends it at once.
+	requestTimeout = time.Second
+	// maxRequestBytes caps the request line and headers.
+	maxRequestBytes = 4096
+)
 
 // NewProxy listens on 127.0.0.1:0 with a fresh 32-byte random token.
 func NewProxy(cfg *Config, d Dialer) (*Proxy, error) {
@@ -327,13 +347,14 @@ func NewProxy(cfg *Config, d Dialer) (*Proxy, error) {
 	}
 	tok := hex.EncodeToString(raw)
 	p := &Proxy{
-		cfg:   cfg,
-		dial:  d,
-		ln:    ln,
-		token: tok,
-		auth:  []byte("Basic " + base64.StdEncoding.EncodeToString([]byte("z:"+tok))),
-		conns: map[net.Conn]struct{}{},
-		sem:   make(chan struct{}, maxConns),
+		cfg:     cfg,
+		dial:    d,
+		ln:      ln,
+		token:   tok,
+		auth:    []byte("Basic " + base64.StdEncoding.EncodeToString([]byte("z:"+tok))),
+		conns:   map[net.Conn]struct{}{},
+		sem:     make(chan struct{}, maxConns),
+		pending: map[net.Conn]time.Time{},
 	}
 	p.wg.Add(1)
 	go p.serve()
@@ -368,6 +389,81 @@ func (p *Proxy) track(c net.Conn, add bool) bool {
 	return true
 }
 
+// room waits until a new connection can be taken in as pending. When
+// maxPending are already waiting, the oldest one is closed if it has waited
+// at least minPendingAge; otherwise this waits, and new connections stay in
+// the listen queue, which a connection that sends its request promptly
+// gets through. False once the proxy is closed.
+func (p *Proxy) room() bool {
+	for {
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			return false
+		}
+		if len(p.pending) < maxPending {
+			p.mu.Unlock()
+			return true
+		}
+		var oldest net.Conn
+		var at time.Time
+		for pc, t := range p.pending {
+			if oldest == nil || t.Before(at) {
+				oldest, at = pc, t
+			}
+		}
+		if time.Since(at) >= minPendingAge {
+			oldest.Close()
+			delete(p.pending, oldest)
+			p.mu.Unlock()
+			return true
+		}
+		p.mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// admit tracks a new connection as pending. Only the accept loop adds
+// pending connections, after room, so there is space for it.
+func (p *Proxy) admit(c net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.pending[c] = time.Now()
+	p.conns[c] = struct{}{}
+	return true
+}
+
+// promote moves an authenticated connection out of pending and into one
+// of the maxConns slots. False when all of those are taken.
+func (p *Proxy) promote(c net.Conn) bool {
+	p.mu.Lock()
+	delete(p.pending, c)
+	p.mu.Unlock()
+	select {
+	case p.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *Proxy) drop(c net.Conn) {
+	p.mu.Lock()
+	delete(p.pending, c)
+	delete(p.conns, c)
+	p.mu.Unlock()
+}
+
+// pendingCount is for tests.
+func (p *Proxy) pendingCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.pending)
+}
+
 func (p *Proxy) serve() {
 	defer p.wg.Done()
 	for {
@@ -375,16 +471,20 @@ func (p *Proxy) serve() {
 		if err != nil {
 			return
 		}
-		select {
-		case p.sem <- struct{}{}:
-		default:
+		// Make room only once a new connection has actually arrived: doing it
+		// before Accept would close the oldest waiting connection with no
+		// replacement in sight.
+		if !p.room() {
+			c.Close()
+			return
+		}
+		if !p.admit(c) {
 			c.Close()
 			continue
 		}
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
-			defer func() { <-p.sem }()
 			p.handle(c)
 		}()
 	}
@@ -395,14 +495,12 @@ func reply(c net.Conn, status string, extra string) {
 }
 
 func (p *Proxy) handle(c net.Conn) {
-	if !p.track(c, true) {
-		c.Close()
-		return
-	}
-	defer p.track(c, false)
+	defer p.drop(c)
 	defer c.Close()
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
-	br := bufio.NewReaderSize(c, 4096)
+	c.SetDeadline(time.Now().Add(requestTimeout))
+	// Only the request is read through the limit; after it, the tunnel
+	// reads c directly.
+	br := bufio.NewReaderSize(&io.LimitedReader{R: c, N: maxRequestBytes}, maxRequestBytes)
 	req, err := http.ReadRequest(br)
 	if err != nil {
 		reply(c, "400 Bad Request", "")
@@ -413,6 +511,12 @@ func (p *Proxy) handle(c net.Conn) {
 		reply(c, "407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"z\"\r\n")
 		return
 	}
+	if !p.promote(c) {
+		reply(c, "503 Service Unavailable", "")
+		return
+	}
+	defer func() { <-p.sem }()
+	c.SetDeadline(time.Time{})
 	if req.Method != http.MethodConnect {
 		reply(c, "405 Method Not Allowed", "")
 		return
@@ -444,7 +548,6 @@ func (p *Proxy) handle(c net.Conn) {
 		return
 	}
 	defer p.track(up, false)
-	c.SetReadDeadline(time.Time{})
 	io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
 	done := make(chan struct{}, 2)
 	go func() {
