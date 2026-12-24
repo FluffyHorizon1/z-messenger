@@ -44,8 +44,9 @@
 //      `TimeoutException`; given up, before it closed or after, in
 //      `RelayAbandoned`, and no sooner;
 //   7. what the relay said first stands: its refusal followed by its close
-//      is the refusal, with the relay's code, and a connection welcomed and
-//      then closed was welcomed, its `onClosed` called once;
+//      is the refusal, with the relay's code and at once, with `abandon`
+//      given or not, and a connection welcomed and then closed was welcomed,
+//      its `onClosed` called once;
 //   8. a try that ends for another reason — its time run out, or given up
 //      before its answer — ends in that reason, the close `connect` then
 //      makes itself changing nothing; and neither that close nor anything
@@ -434,8 +435,21 @@ void main() {
           ws.close(4001, 'bad auth');
         });
       });
-      final refused = await tryConnect(refusing.port, timeout: patience);
-      print('refused, then closed: ${refused.line}');
+      final refusals = [
+        ('refused', await tryConnect(refusing.port, timeout: patience)),
+        // With no word from the relay this one would wait its time out (6).
+        (
+          'abandon given, refused',
+          await tryConnect(
+            refusing.port,
+            timeout: patience,
+            abandon: Completer<void>().future,
+          ),
+        ),
+      ];
+      for (final (what, t) in refusals) {
+        print('$what, then closed: ${t.line}');
+      }
       final welcoming = await scripted((ws) {
         ws.add(challenge());
         ws.listen((d) {
@@ -460,20 +474,22 @@ void main() {
         },
       );
       print('welcomed, then closed: ${welcomed.line}');
-      expect(
-        refused.error,
-        isA<RelayException>()
-            .having((e) => e.message, 'message', 'auth failed: bad_auth')
-            .having((e) => e.code, 'code', 'bad_auth'),
-        reason: 'the refusal, not the close that followed it',
-      );
-      expect(refused.took, lessThan(atOnce));
-      expect(
-        refused.closedAt,
-        hasLength(1),
-        reason: 'onClosed called for the close after the refusal, once',
-      );
-      expect(refused.uncaught, isEmpty, reason: 'nothing left uncaught');
+      for (final (what, t) in refusals) {
+        expect(
+          t.error,
+          isA<RelayException>()
+              .having((e) => e.message, 'message', 'auth failed: bad_auth')
+              .having((e) => e.code, 'code', 'bad_auth'),
+          reason: '$what: the refusal, not the close that followed it',
+        );
+        expect(t.took, lessThan(atOnce), reason: '$what: at once');
+        expect(
+          t.closedAt,
+          hasLength(1),
+          reason: '$what: onClosed called for the close after it, once',
+        );
+        expect(t.uncaught, isEmpty, reason: '$what: nothing left uncaught');
+      }
       expect(welcomed.error, isNull, reason: 'the relay welcomed it');
       expect(welcomed.client?.routingId, 'x');
       expect(
