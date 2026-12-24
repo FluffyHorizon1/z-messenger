@@ -232,7 +232,11 @@ test('tokens: single use, bound to the key, expiring, unforgeable, and costly', 
     const token = c.challenge + ':' + counter;
 
     // another key cannot use this work
-    let r = await s.call('POST', '/v1/wg/register', { pubkey: newKey(), token });
+    let otherKey = newKey();
+    while (leadingZeroBits(powDigest(c.challenge, otherKey, String(counter))) >= 8) {
+      otherKey = newKey();
+    }
+    let r = await s.call('POST', '/v1/wg/register', { pubkey: otherKey, token });
     assert.equal(r.status, 403);
     assert.equal(r.json.error, 'token_invalid');
     // the wrong counter, not enough work
