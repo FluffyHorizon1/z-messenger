@@ -131,7 +131,8 @@ jobs:
       # long test job.
       - name: Protocol and app crypto pins agree
         run: |
-          python3 -m pip install --quiet PyYAML
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
+          python3 tool/test_check_crypto_pins.py
           python3 tool/check_crypto_pins.py
 
   # One name a ruleset can require for this workflow. It needs every job

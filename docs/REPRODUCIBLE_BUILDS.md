@@ -112,6 +112,19 @@ python3 ../tool/verify_reproducible.py \
     <ours>.apk build/app/outputs/flutter-apk/app-release.apk
 ```
 
+**The WireGuard configuration is a build input from 5.1.0.** A tagged (`v*`)
+Android release APK and AAB, and the four reproducible-build slots on that tag,
+are built with `--dart-define` values `ZWG_SERVER_PUBKEY` and
+`ZWG_PROVISION_URL` (both required on a `v*` tag, which fails without them)
+and `ZWG_ENDPOINT` (an optional override of the endpoint the provisioning
+service returns). All three come from GitHub Actions secrets of the same names
+and are never stored in the repository. They are public configuration, not
+signing keys, but they are part of what `libapp.so` contains, so a rebuild
+matches the release only when it is given the same values. Branch and pull
+request builds get none of them and are Direct-only. The exit and the
+provisioning service are run by the same operator as the relay and see the
+device's real IP address and its tunnel public key.
+
 **Build at the same absolute path.** That is not decoration: `libapp.so` and
 `libdartjni.so` embed the absolute build directory, so a build anywhere else
 reproduces every entry in the APK except those two. This document used to say
