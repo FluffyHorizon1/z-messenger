@@ -374,6 +374,18 @@ test('copy matches what this version of the app actually does', async () => {
   assert.ok(home.includes('there is no iOS build'), 'home omits the missing iOS build');
   assert.ok(home.includes('is optional: from version 4.11.0 you can choose to claim one'), 'home says handles are optional');
   assert.ok(!home.includes('does not offer handles'), 'home still says handles are not offered');
+  // What the service keeps: the relay holds a message's ciphertext in memory,
+  // and the transparency log and the handle log keep every record they
+  // accept (kt/lib/log.js appends; kt/server.js has no route that deletes).
+  const homeFlat = home.replace(/\s+/g, ' ');
+  assert.ok(!homeFlat.includes('Only ciphertext, briefly, in memory.'),
+    'home says the service keeps only ciphertext, which the public logs do not');
+  assert.ok(homeFlat.includes('Of your messages, only ciphertext, briefly, in memory.'),
+    'home says what is held of a message');
+  assert.ok(
+    homeFlat.includes('The two public logs keep what the app publishes to them for good: by default the list of your account\'s devices, and a handle\'s record if you claim one.'),
+    'home says the public logs keep what is published to them, a handle\'s record among it'
+  );
   const privacy = pages.find((p) => p.path === '/privacy').body;
   assert.ok(/handle[\s\S]{0,400}witness[\s\S]{0,200}IP address/.test(privacy), 'privacy says the witness sees your IP address');
   assert.ok(privacy.includes('same operator'), 'privacy does not call the witness independent');
@@ -418,6 +430,18 @@ test('copy matches what this version of the app actually does', async () => {
     !/linking a device are classical|and linking a device are classical/i.test(security),
     'security says linking a device is classical'
   );
+  // Cloudflare is in front of the handle log and its witness as well
+  // (docs/THREAT_MODEL.md R44), which the privacy page says.
+  assert.ok(
+    security.includes('to the relay, the transparency log, and the handle log and its witness, so it sees'),
+    'security names the handle log and its witness behind Cloudflare, as the privacy page does'
+  );
+  assert.ok(
+    security.includes('if you claim or look up a handle, what the handle log and its witness see (<a href="/privacy#handles">privacy policy</a>)'),
+    'security says what Cloudflare sees of handles'
+  );
+  assert.ok(!security.includes('to the relay and the log,'),
+    'security names only the relay and one log behind Cloudflare');
 
   const about = pages.find((p) => p.path === '/about').body;
   assert.ok(/not open\s+source/.test(about), 'about states the licence');
@@ -432,7 +456,16 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   // of its inbox — 3 to 30 seconds after the app comes to the front, then
   // every 10 to 20 minutes while it stays there (handleDrainEvery,
   // handleJittered) — and reuses a witness record that checked out in the
-  // last ten minutes (handleWitnessReuse). A lookup asks up to four buckets
+  // last ten minutes (handleWitnessReuse), which it holds in memory
+  // (_witnessHeld), so not across a restart. A request sent on a head the
+  // witness's record did not cover keeps that head (_keepUnwitnessed), on any
+  // device, and the head is checked on its own, twice at most (_checkBack):
+  // the log's head and the witness's record fetched afresh, 20 to 30 minutes
+  // after the request (handleWitnessCheckBack, handleWitnessCheckBackMax)
+  // and at 30 days (handleWitnessKeepFor), each at the first moment in front
+  // after that, a check without its answers tried again at most every ten
+  // minutes (handleWitnessCheckAgain) for a day (handleWitnessCheckFor). A
+  // lookup asks up to four buckets
   // (handleDecoys = 3, handleLookupBuckets). handleBitsFor is 0 below 64
   // labels, and at k = 0 those buckets are the one bucket that is the whole
   // log. A handle given up stays in the log. The page promises a new
@@ -462,6 +495,20 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the pinned service is not the same as having a handle');
   assert.ok(/last ten minutes/.test(privacy),
     'a witness record that checked out is reused for ten minutes');
+  assert.ok(/The app holds that record in memory only, so after it is restarted the next lookup asks the witness again/.test(privacy),
+    'the reuse does not outlast the run of the app that fetched the record');
+  assert.ok(!/at most once in ten minutes/.test(privacy),
+    'the witness is asked again after a restart, and afresh at a request\'s check');
+  assert.ok(/\(the witness, by the same rule, before each read of the handle's inbox\), and when the app reads its own record\./.test(privacy),
+    'before a holder\'s read of its inbox the witness is asked by the rule a lookup follows');
+  assert.ok(!/when it checks a request it sent/.test(privacy),
+    'a request\'s check is not only the handle holder\'s');
+  assert.ok(/On any device, a request you send may rest on an answer from the log that the witness had not yet confirmed\. The app checks such an answer later, at most twice/.test(privacy),
+    'a head is kept only for a request sent on an answer the record did not cover, on any device');
+  assert.ok(/the first time it is open 20 to 30 minutes or more after the request, and again the first time it is open more than 30 days after, unless it has been settled by then/.test(privacy),
+    'when a kept head is checked on its own');
+  assert.ok(/one that gets no answer is tried again while the app is open, at most every ten minutes, for a day/.test(privacy),
+    'a check without its answers is tried again');
   assert.ok(/not the handle's name/.test(privacy),
     'the relay stores the introduction mailbox, not the handle text');
   assert.ok(/the handle log and its witness — is reached through Cloudflare/.test(privacy),

@@ -760,7 +760,7 @@ const LANDING_HTML = page(
     <li class="no">No phone number, no email address, no username required, and no sign-up. A public handle (a name like @alex.42) is optional: from version 4.11.0 you can choose to claim one; Z never asks for one, and nobody needs it to add you.</li>
     <li class="no">No contact list stored on our servers, and no access to your address book — though the transparency log learns which groups of accounts your app checks, and, if you look up a handle, the handle log learns up to four groups of handles, or every handle in the log while it holds fewer than 64 (<a href="/privacy">privacy policy</a>).</li>
     <li class="no">No analytics, no advertising SDKs, no crash reporting.</li>
-    <li class="yes">Only ciphertext, briefly, in memory. <a href="/privacy">Privacy policy</a>
+    <li class="yes">Of your messages, only ciphertext, briefly, in memory. The two public logs keep what the app publishes to them for good: by default the list of your account's devices, and a handle's record if you claim one. <a href="/privacy">Privacy policy</a>
     · <a href="${REPO}/blob/main/docs/DATA_MAP.md">the published data map</a>.</li>
   </ul>
 
@@ -1036,9 +1036,12 @@ const SECURITY_HTML = page(
     are; versions before 4.1.0 asked by name. It is on by default;
     Developer mode in Settings turns it off.</li>
     <li class="no"><b>Cloudflare sits in front of this service.</b> It
-    terminates the encrypted connection to the relay and the log, so it sees
+    terminates the encrypted connection to the relay, the transparency log,
+    and the handle log and its witness, so it sees
     connection metadata — your IP address, the mailbox IDs you use and send to,
-    and which groups of accounts you ask the log about — though never message
+    which groups of accounts you ask the transparency log about, and, if you
+    claim or look up a handle, what the handle log and its witness see
+    (<a href="/privacy#handles">privacy policy</a>) — though never message
     contents.</li>
   </ul>
   </div>
@@ -1388,12 +1391,19 @@ const PRIVACY_HTML = page(
   handle's record from the log first. The log's witness (a separate service
   that checks the log, run by the same operator, so not an independent check)
   is asked for its latest record when a lookup has none from the last ten
-  minutes, and a record that checked out is reused until then. On the phone
+  minutes, and a record that checked out is reused until then. The app holds
+  that record in memory only, so after it is restarted the next lookup asks
+  the witness again. On the phone
   that holds a handle, the app still reads the log about every 15 minutes
-  while the app is open (the witness, at most once in ten minutes, before
-  each read of the handle's inbox), when the app reads its own record, and
-  when it checks a request it sent. That check asks the handle log for its
-  head and the proofs, and asks the witness for a fresh record. So the log's
+  while the app is open (the witness, by the same rule, before each read of
+  the handle's inbox), and when the app reads its own record. On any device, a
+  request you send may rest on an answer from the log that the witness had not
+  yet confirmed. The app checks such an answer later, at most twice: the first
+  time it is open 20 to 30 minutes or more after the request, and again the
+  first time it is open more than 30 days after, unless it has been settled
+  by then. Each check asks the handle log for its head and the proofs, and asks
+  the witness for a fresh record; one that gets no answer is tried again while
+  the app is open, at most every ten minutes, for a day. So the log's
   operator and the witness's host each see your IP address and roughly when
   the app is open;
   the witness never sees which handle. Nothing goes to either if
