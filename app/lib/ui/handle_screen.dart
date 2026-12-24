@@ -43,6 +43,11 @@ class _HandleScreenState extends State<HandleScreen> {
   bool? _free;
   bool _noneFree = false;
 
+  /// The handle other digits were asked for in place of. Random ones must not
+  /// come to it: when the log refused it for its bucket, a lookup still says
+  /// it is free (§21.5).
+  Handle? _except;
+
   @override
   void initState() {
     super.initState();
@@ -120,6 +125,7 @@ class _HandleScreenState extends State<HandleScreen> {
         } else {
           final found = await h.availableWithRandomDigits(
             normaliseHandleInput(_nick.text),
+            except: _except,
           );
           if (!mounted) return;
           setState(() {
@@ -331,6 +337,26 @@ class _HandleScreenState extends State<HandleScreen> {
             onTap: _busy ? null : () => _run(h.cancelClaim),
           ),
         ],
+      // Sent, and the log would not take it (§21.8): the restore's words are
+      // untrue of it too. The same claim is worth sending again only when
+      // what refused it may pass, which a full bucket does not.
+      HandlePhase.held when o.refused => [
+          _Name(handle: name),
+          _Para(l.hdlRefusedBody(name.canonical), warn: true),
+          _chooseOther(l, h, o),
+          if (o.problem != HandleFailure.bucketFull.name)
+            _Action(
+              icon: Icons.publish_outlined,
+              label: l.hdlPublishNow,
+              help: l.hdlPublishAgainHelp,
+              onTap: _busy ? null : () => _run(h.publishHeld),
+            ),
+          _Action(
+            icon: Icons.close,
+            label: l.hdlCancelClaim,
+            onTap: _busy ? null : () => _run(h.cancelClaim),
+          ),
+        ],
       HandlePhase.held => [
           _Name(handle: name),
           _Para(l.hdlHeldBody),
@@ -349,19 +375,7 @@ class _HandleScreenState extends State<HandleScreen> {
       HandlePhase.taken => [
           _Name(handle: name),
           _Para(l.hdlTakenBody(name.canonical), warn: true),
-          _Action(
-            icon: Icons.casino_outlined,
-            label: l.hdlChooseOther,
-            onTap: _busy
-                ? null
-                : () async {
-                    _nick.text = name.nick;
-                    await _run(h.cancelClaim);
-                    if (!mounted) return;
-                    setState(() => _claiming = true);
-                    await _otherDigits();
-                  },
-          ),
+          _chooseOther(l, h, o),
           _Action(
             icon: Icons.close,
             label: l.hdlDismiss,
@@ -450,6 +464,26 @@ class _HandleScreenState extends State<HandleScreen> {
         ],
     };
   }
+
+  /// The way on from a claim [o] the log did not take: drop it, and look for a
+  /// free handle of the same name with other digits.
+  Widget _chooseOther(AppLocalizations l, HandleService h, OwnHandle o) =>
+      _Action(
+        icon: Icons.casino_outlined,
+        label: l.hdlChooseOther,
+        onTap: _busy
+            ? null
+            : () async {
+                _nick.text = o.handle.nick;
+                await _run(h.cancelClaim);
+                if (!mounted) return;
+                setState(() {
+                  _claiming = true;
+                  _except = o.handle;
+                });
+                await _otherDigits();
+              },
+      );
 
   Widget _retire(AppLocalizations l, HandleService h, OwnHandle o) => _Action(
         icon: Icons.delete_outline,

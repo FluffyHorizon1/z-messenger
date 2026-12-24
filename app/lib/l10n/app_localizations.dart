@@ -4406,7 +4406,7 @@ abstract class AppLocalizations {
   /// **'@{handle}, waiting to be published'**
   String hdlRowPending(String handle);
 
-  /// Settings row subtitle: a claim restored from a backup that has not been published from this device.
+  /// Settings row subtitle: a claim that is not published and waits for the person to decide, because it was restored from a backup or because the handle service refused it.
   ///
   /// In en, this message translates to:
   /// **'@{handle}, not published'**
@@ -4700,7 +4700,7 @@ abstract class AppLocalizations {
   /// **'This claim was waiting to be published when the backup you restored was made. It has not been published from this device.'**
   String get hdlHeldBody;
 
-  /// Button: publish a claim restored from a backup.
+  /// Button: publish a claim that is not published yet: one restored from a backup, or one the handle service refused before.
   ///
   /// In en, this message translates to:
   /// **'Publish now'**
@@ -4712,13 +4712,25 @@ abstract class AppLocalizations {
   /// **'The handle service answered that @{handle} is taken, but then showed a history its witness did not see, so who holds the handle cannot be told from it. Nothing was published for you. You can publish the claim again, or cancel it.'**
   String hdlClaimForked(String handle);
 
+  /// Shown for a claim that was sent to the handle service and refused, for another reason than somebody else holding the handle (that is hdlTakenBody). Load-bearing: the claim was sent, and nothing was published for them; a claim restored from a backup, which was not sent, says hdlHeldBody instead. The last sentence names the button below it, hdlChooseOther.
+  ///
+  /// In en, this message translates to:
+  /// **'The handle service would not take @{handle}. Nothing was published for you. Choose other digits.'**
+  String hdlRefusedBody(String handle);
+
+  /// Under the hdlPublishNow button of a claim the handle service refused for a reason that may pass. Not shown, and the button not offered, when the service would refuse the same claim again.
+  ///
+  /// In en, this message translates to:
+  /// **'The service may take it if you try again later.'**
+  String get hdlPublishAgainHelp;
+
   /// Shown when the claim lost the race to the handle service.
   ///
   /// In en, this message translates to:
   /// **'Someone else claimed @{handle} before your claim was published. Nothing was published for you.'**
   String hdlTakenBody(String handle);
 
-  /// Button after a lost claim: claim the same name with other digits.
+  /// Button after a claim somebody else won, or one the handle service refused: claim the same name with other digits.
   ///
   /// In en, this message translates to:
   /// **'Choose other digits'**

@@ -61,7 +61,17 @@
 //      mailbox, not requests, addressed elsewhere, sealed by someone other
 //      than their signer) are acknowledged and dropped without wedging the
 //      mailbox: the request behind them is filed and nothing is handed over
-//      again.
+//      again;
+//  14. a claim the log refuses for its bucket (`400 bucket_full`, provoked by
+//      a claim on a label next to its own) is held with that as its problem,
+//      by name, though a lookup found the handle free; nothing of it is in the
+//      log, and the same claim published again is refused again; a claim
+//      refused any other way is held as refused, and published again it goes
+//      live once what refused it has passed;
+//  15. and on the handle screen, from the log's own refusal: it is said in
+//      English and in Spanish, and one tap on other digits offers a free
+//      handle to claim — not the one refused, which a lookup still finds free,
+//      though its digits are drawn first.
 @Tags(['integration'])
 @Timeout(Duration(minutes: 4))
 library;
@@ -69,11 +79,14 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' show Ed25519;
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:provider/provider.dart';
 import 'package:zapp/core/archive.dart';
 import 'package:zapp/core/chat_service.dart';
 import 'package:zapp/core/handles.dart';
@@ -83,6 +96,11 @@ import 'package:zapp/core/restore.dart';
 import 'package:zapp/core/system_messages.dart';
 import 'package:zapp/core/transport.dart';
 import 'package:zapp/core/vault.dart';
+import 'package:zapp/l10n/app_localizations.dart';
+import 'package:zapp/l10n/app_localizations_en.dart';
+import 'package:zapp/l10n/app_localizations_es.dart';
+import 'package:zapp/ui/handle_screen.dart';
+import 'package:zapp/ui/theme.dart';
 import 'package:z_protocol/z_protocol.dart';
 
 /// One connection through the tap, as the relay saw it.
@@ -187,6 +205,34 @@ class _CountingFetcher implements KtFetcher {
     urls.add(url);
     return KtResponse(500, '{}');
   }
+}
+
+/// The real fetcher, but for what is published while [instead] is set: that is
+/// answered so, as by something in front of the log, which never sees it.
+class _Front implements KtFetcher {
+  final _inner = HttpKtFetcher();
+  KtResponse? instead;
+  @override
+  Future<KtResponse> get(Uri url) => _inner.get(url);
+  @override
+  Future<KtResponse> post(Uri url, String jsonBody) async =>
+      instead ?? await _inner.post(url, jsonBody);
+}
+
+/// Draws [_digits] first where a digit is asked for, and at random from then
+/// on and everywhere else.
+class _DigitsFirst implements Random {
+  _DigitsFirst(this._digits);
+  final List<int> _digits;
+  final _rest = Random();
+  @override
+  int nextInt(int max) => max == 10 && _digits.isNotEmpty
+      ? _digits.removeAt(0)
+      : _rest.nextInt(max);
+  @override
+  double nextDouble() => _rest.nextDouble();
+  @override
+  bool nextBool() => _rest.nextBool();
 }
 
 Matcher failsWith(HandleFailure f) =>
@@ -450,6 +496,43 @@ void main() {
       what: '$handle\'s mailbox drained and flagged',
     );
     return draft;
+  }
+
+  /// A claim of a stranger's on the label next to [handle]'s, straight into
+  /// the log: it then refuses [handle]'s own claim `400 bucket_full`, for
+  /// good, and a lookup of [handle] still finds it free (§21.5).
+  Future<void> crowdOut(Handle handle) async {
+    final beside = Uint8List.fromList(await handleLabel(handle));
+    beside[31] ^= 1;
+    final owner = randomBytes(32);
+    final intro = await handleIntroIdentity(randomBytes(32));
+    final entry = await signHandleEntry(
+      label: beside,
+      version: 1,
+      record: HandleRecord.claim(
+        owner: await handleKeyPublic(owner),
+        intro: intro.edPub,
+        xintro: intro.xPub,
+        pow: 16,
+        rc: randomBytes(32),
+      ),
+      ownerSeed: owner,
+    );
+    final r = await HttpKtFetcher().post(
+      Uri.parse('http://127.0.0.1:$logPort/kt/v1/publish'),
+      jsonEncode(entry.toPublishJson()),
+    );
+    expect(r.status, 201, reason: r.body);
+  }
+
+  /// Claim [handle] on [s], and wait until it is refused and held — in the
+  /// vault, which is written after the phase has changed.
+  Future<void> refusedClaim(ChatService s, Handle handle) async {
+    await s.handles.commitClaim(await s.handles.prepareClaim(handle, pow: 16));
+    await waitUntil(
+      () async => (await s.vault.kvGet('handle'))!.contains('"phase":"held"'),
+      what: '${handle.canonical} refused and held',
+    );
   }
 
   /// [asker] holds [owner] as the contact its request to [handle] made: the
@@ -1428,5 +1511,94 @@ void main() {
       0,
       reason: 'nothing left for the relay to hand over again',
     );
+  });
+
+  test(
+      '14. a claim refused for its bucket is held by that name, and refused '
+      'again; one refused any other way goes live once that has passed',
+      () async {
+    final gil = await boot('Gil');
+    await connected([gil]);
+    final handle = Handle.parse('gil.14');
+    await crowdOut(handle);
+    final before = await logSize();
+    expect(await gil.handles.isAvailable(handle), isTrue);
+    await refusedClaim(gil, handle);
+    // The word a vault and a backup carry, which later builds read back.
+    expect(gil.handles.own!.problem, 'bucketFull');
+    expect(
+      await gil.vault.kvGet('handle'),
+      contains('"problem":"bucketFull"'),
+    );
+    await gil.handles.publishHeld();
+    expect(gil.handles.own!.phase, HandlePhase.held);
+    expect(gil.handles.own!.problem, 'bucketFull');
+    expect(await logLeaf(gil.handles.own!.label), isNull);
+    expect(await logSize(), before, reason: 'nothing was published');
+
+    // Refused by something else, which says nothing this build knows.
+    final front = _Front()..instead = KtResponse(403, '<html>No.</html>');
+    final hal = await boot('Hal', fetcher: front);
+    await connected([hal]);
+    await refusedClaim(hal, Handle.parse('hal.14'));
+    expect(hal.handles.own!.problem, 'refused');
+    expect(await logLeaf(hal.handles.own!.label), isNull);
+    front.instead = null;
+    await hal.handles.publishHeld();
+    expect(hal.handles.own!.phase, HandlePhase.live);
+    expect(hal.handles.own!.problem, isNull);
+    expect(await logLeaf(hal.handles.own!.label), isNotNull);
+  });
+
+  testWidgets(
+      '15. the screen of a claim the log refused: said in both languages, and '
+      'one tap offers other digits', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.runAsync(() async {
+      final ivy = await boot('Ivy');
+      await connected([ivy]);
+      await crowdOut(Handle.parse('ivy.15'));
+      await refusedClaim(ivy, Handle.parse('ivy.15'));
+
+      Future<void> shown(Finder f, String what) => waitUntil(() async {
+            await tester.pump();
+            return f.evaluate().isNotEmpty;
+          }, what: what);
+
+      for (final (l, locale) in <(AppLocalizations, Locale)>[
+        (AppLocalizationsEn(), const Locale('en')),
+        (AppLocalizationsEs(), const Locale('es')),
+      ]) {
+        await tester.pumpWidget(
+          ChangeNotifierProvider<ChatService>.value(
+            value: ivy,
+            child: MaterialApp(
+              theme: ZTheme.light(),
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const HandleScreen(),
+            ),
+          ),
+        );
+        await shown(find.text(l.hdlCancelClaim), 'the held claim, $locale');
+        expect(find.text(l.hdlHeldBody), findsNothing);
+        expect(find.text(l.hdlRefusedBody('ivy.15')), findsOneWidget);
+        expect(find.text(l.hdlPublishNow), findsNothing);
+      }
+
+      final l = AppLocalizationsEs();
+      ivy.handles.random = _DigitsFirst([1, 5, 7, 3]);
+      await tester.tap(find.text(l.hdlChooseOther));
+      await shown(
+        find.textContaining(l.hdlClaimThis('ivy.')),
+        'a free handle offered',
+      );
+      expect(find.text(l.hdlClaimThis('ivy.15')), findsNothing);
+      expect(find.text(l.hdlClaimThis('ivy.73')), findsOneWidget);
+      expect(ivy.handles.own, isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }

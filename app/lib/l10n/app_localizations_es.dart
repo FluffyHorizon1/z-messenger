@@ -3042,6 +3042,15 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
+  String hdlRefusedBody(String handle) {
+    return 'El servicio de alias no aceptó @$handle. No se ha publicado nada a tu nombre. Elige otros dígitos.';
+  }
+
+  @override
+  String get hdlPublishAgainHelp =>
+      'Puede que el servicio lo acepte si lo intentas más tarde.';
+
+  @override
   String hdlTakenBody(String handle) {
     return 'Otra persona reservó @$handle antes de que se publicara tu reserva. No se ha publicado nada a tu nombre.';
   }

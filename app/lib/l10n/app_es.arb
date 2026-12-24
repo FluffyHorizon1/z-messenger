@@ -790,6 +790,8 @@
   "hdlHeldBody": "Esta reserva estaba pendiente de publicar cuando se hizo la copia de seguridad que restauraste. No se ha publicado desde este dispositivo.",
   "hdlPublishNow": "Publicar ahora",
   "hdlClaimForked": "El servicio de alias respondió que @{handle} ya está reservado, pero luego mostró un historial que su testigo no vio, así que por él no se puede saber quién tiene el alias. No se ha publicado nada a tu nombre. Puedes volver a publicar la reserva o cancelarla.",
+  "hdlRefusedBody": "El servicio de alias no aceptó @{handle}. No se ha publicado nada a tu nombre. Elige otros dígitos.",
+  "hdlPublishAgainHelp": "Puede que el servicio lo acepte si lo intentas más tarde.",
   "hdlTakenBody": "Otra persona reservó @{handle} antes de que se publicara tu reserva. No se ha publicado nada a tu nombre.",
   "hdlChooseOther": "Elegir otros dígitos",
   "hdlDismiss": "Descartar",
