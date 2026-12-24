@@ -136,14 +136,23 @@ at other addresses, and those addresses are not required to be https: whoever
 is on that path can read the requests.) The handle service keeps every handle's
 public record for good, and sees the network address a claim or a lookup comes
 from — and, on
-the phone that holds a handle, the address Z reads the handle's record from
-before each read of the handle's inbox, a few seconds after Z comes to the
-front and then about every 15 minutes while it is open. The handle service's
-witness is asked for its record at most once in ten minutes: a lookup or one
-of those reads reuses a record that already checked out, and a check of a
-request already sent asks for a fresh record. Its host too sees your address
-and roughly when Z is open — never which handle. The same operator runs it; see
-`docs/DATA_MAP.md`.
+the phone that holds a handle, the address Z reads the handle's record from:
+when the handle's screen opens, before each change and, if the handle is
+taking requests, before each read of its inbox, a few seconds after Z comes to
+the front and then about every 15 minutes while it is open. The handle service's
+witness is asked for its record as well: a lookup or one of those reads reuses
+one from the last ten minutes that checked out, which Z holds in memory only,
+so it asks again after a restart. Its host too sees your address and roughly
+when Z is open — never which handle. The same operator runs it; see
+`docs/DATA_MAP.md`. If you send a request to a handle before Z has seen the
+witness confirm the handle service's answer, Z, on whichever device sent it,
+checks that answer again each time it reads from the handle service, until it
+is settled, and at most twice on its own: the first time it is open 20 to 30
+minutes or more after the request, and again the first time it is open about
+30 days or more after. Each check of its own asks both the handle service and
+its witness, the witness for a fresh record; one that does not get all its
+answers is tried again while Z is open, at most every ten minutes, and given
+up only when a try a day or more after the first failed one fails too.
 If you never claim or look up a handle, nothing goes to either. A request through a handle is an ordinary contact
 request, so it is not post-quantum protected; messages in a conversation are,
 after its first exchange.
@@ -250,10 +259,14 @@ reads the handle's record before opening its inbox.
   your devices, or a reinstall without a backup, look up the same handle:
   each picks its own groups, and the one they share is that handle's. A
   service that claims handles of its own can make the groups smaller than
-  they look. If
+  they look. From Z's checks of an answer you sent a request on (above), it
+  can tell that a request was sent, and roughly when. If
   it changes who holds a handle you looked up before, without that handle's
   recovery code, your phone says so and sends nothing; the first time you
   look a handle up, it cannot tell.
+* **The handle service's witness**, which the same operator runs, sees the
+  internet address your phone asks for its record from, and so roughly when
+  Z is open — never which handle: its record is the same for everyone.
 * **The relay** sees how many requests your handle's inbox gets and when, and
   the address your phone reads it from — the same address your own
   connection comes from. Nothing at the relay or the handle service links the
@@ -1035,7 +1048,10 @@ No phone number, no email, no contacts-list upload, no analytics, no crash
 reporter, no advertising identifier. The app talks to the relay you configure,
 to the transparency log and its witness (the log learns which buckets of
 accounts you ask about, among decoys, not who your contacts are: above), to a
-handle service only when you claim, change or look up a handle (above), and to
+handle service and its witness only if you claim or look up a handle — when
+you claim, change or look one up; on the phone that holds a handle, when its
+screen opens and before each read of its inbox; and, on any device, when Z
+checks a request it sent (above) — and to
 your platform's notification service, which learns that a device should wake
 and nothing else. On Android push is on unless you turn it off in Settings —
 but only if you allow Z notifications: without them the app registers nothing,

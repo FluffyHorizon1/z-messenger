@@ -5257,8 +5257,9 @@ part of it. It MUST refuse a malformed prefix, or a `k` past 24, with
 `400 bad_request`; and a bucket of more than 4096 leaves — or the buckets of
 one `POST` with more than 4096 between them — with `400 bucket_too_large`.
 It MAY refuse an answer past a size it states with the same code (the
-reference handle log refuses one past 256 KiB, the bound of a label's
-history). The reader then asks with more bits, or for fewer buckets at once.
+reference handle log refuses one past 1 MiB, and bounds what claims can put
+in a bucket so that few come near it: §21.5). The reader then asks with more
+bits, or for fewer buckets at once.
 These are routes a client's check depends on: a log MUST NOT refuse them on
 a budget other readers can spend (§19.7). `/kt/v1/sth` carries `bucketBits`,
 the log's recommendation `max(0, ⌊log₂(labels / 32)⌋)`, at most 24 — 32 to 64
@@ -6443,6 +6444,7 @@ on every route of §19.) It refuses, the first that applies:
 | `403 owner_rule` | an update or a recover on a label with no entry; an update whose `owner` or `rc` is not the current one |
 | `403 bad_recovery` | a recover whose `rpub` is not the one the current `rc` commits to |
 | `409 stale_version` | `v` is not the label's next version — 1 for a claim, the latest + 1 after it |
+| `400 bucket_full` | a claim no rule above refuses, that would leave a bucket too full or a label too near another ("A full bucket", below); the reference log's admission, as its gates are |
 
 — §21.4's order, so the refusal is the one a mirror and a client name — and
 answers a publish it accepts `201 { "index", "sth" }`, as §19.6. The
@@ -6451,6 +6453,41 @@ they count accounts: one handle's publishes a day, and first publishes —
 claims — a minute; and one handle's recovers a day apart from its other
 publishes, so that whoever holds the owner key cannot keep the recovery out
 by spending the handle's day.
+
+**A full bucket.** A label is whatever 32 bytes a claim names, so the owner
+rule bounds nothing about how many labels share a bucket, and a bucket's
+answer is bounded in size (§19.9): labels claimed beside a handle could make
+every bucket that holds it too large to answer, and nothing leaves a log.
+The reference log therefore refuses a claim `400 bucket_full` when it would
+leave a bucket fuller than chance leaves an honest log's. With *n* labels in
+the log once the claim is written, a bucket of *b* bits holds *m* = *n* / 2ᵇ
+of them on average, and may hold ⌊*m* + 5√*m*⌋, at each *b* from the
+`bucketBits` the log then recommends down to five fewer, and never below 1.
+So no bucket at the recommended bits holds more than 103 labels, and none at
+one, two or three fewer more than 184, 335 or 625; a label costs an answer
+its latest record and an audit path, some 2,180 bytes under a log of 2³⁰
+entries; and a handle's bucket is answered within 1 MiB at the recommended
+bits and at up to two fewer whatever was claimed beside it, and at three
+fewer in a log of up to half a million entries. The coarser bits are bounded
+because readers ask them: a reader sizes its buckets by counting (§21.8), and
+a log dense in one part of the label space and thin in the rest would lead it
+to buckets the dense part could not answer.
+
+A claim is refused the same way when its label shares its first 48 bits with
+one the log holds. The map keeps a node for every bit two labels go on
+sharing, for good, and some eight thousand labels made to share most of
+theirs were more than an instance of 512 MB could start with. This rule can
+be aimed: a claim near the label of a handle nobody holds, at the price of
+claiming the handle itself, leaves that handle nobody's to claim, and a
+lookup of it still finds it free. A client can tell, since the near label is
+in the bucket it verified; none looks yet.
+
+Every gate the claim passed is given back. A real handle's label falls at
+random: it meets the first bound about once in sixty thousand claims at
+worst, and the second about never. Both are the log's admission and not the owner
+rule's: a mirror and a witness do not hold a log to them, and a log replays a
+file that breaks them. Whoever is refused picks other digits (§21.8). What
+they do not bound is how much of a log is junk (`THREAT_MODEL.md` R58).
 
 **The owner rule** — enforced by the log on the wire AND on replay of its own
 file, by every mirror and witness, and by a client over whatever history it
@@ -6482,7 +6519,8 @@ clear, and it stores nothing it does not serve: an `<entry>` is
 rule. Every route of §19.7 answers in that form, and a bucket's leaves carry
 the record, `ts`, `sig` and `audit` (§19.9). A resolver MUST resolve a handle
 by bucket: `/kt/v1/lookup` and `/kt/v1/history` name the label. `/health`
-says `"mode": "handles"`.
+says `"mode": "handles"`, and in `bucketFull` how many claims it has refused
+`bucket_full` since it started.
 
 **Mirrors and witnesses.** A mirror of the handle log does §19.10's checks
 under these contexts, and holds every entry it replicates to the owner rule.
@@ -6811,7 +6849,8 @@ verify, and a lookup that fails sends nothing, so nothing of it is kept on
 which a later lookup would ask again (below). The record is fetched from the address
 exactly as configured, at most once a lookup, and one that verified serves
 every lookup under the same log key, witness address and witness key for
-**10 minutes** after it was fetched: the log re‑signs its head at least that
+**10 minutes** after it was fetched (the reference client holds it in memory
+only, so the first lookup after a restart fetches again): the log re‑signs its head at least that
 often and the reference witness syncs every five minutes, so a record that
 old is a sync or two behind, while each fetch tells the witness's host the
 address and moment of one more step — the up to five checks of a free name
@@ -7026,7 +7065,14 @@ label back, and a record naming its own owner key is its claim, published
 by an earlier attempt whose answer was lost; any other is someone else's,
 and the person picks other digits — a new claim, with a new code, since a
 code's key depends on the label. `429`, `5xx` or no answer: five minutes
-later. A restore never publishes a claim it carries (below).
+later. Any other refusal — `400 bucket_full` (§21.5) among them, which
+clients to 5.0.0 do not know by name — the client reads the label back as
+for `taken`, and a claim that is not there it holds, with the refusal as
+its problem, for the person to publish again or cancel: one refused for its
+bucket is refused again until the log has grown, and one refused for being
+near a held label is refused for good, so the way on is to cancel it and pick
+other digits. A restore never publishes a claim it carries
+(below).
 
 **The introduction mailbox.** Only the account's root device holds
 `ownerSeed` and `introSeed` and drains the mailbox (v1). A drain first
@@ -7151,8 +7197,7 @@ the label's bucket without naming it (`app/lib/core/handle_lookups.dart`):
   SHA‑256(key ‖ "z-handle-decoy-v1:" ‖ label ‖ i), i = 0, 1, 2, under a key
   of 32 random bytes the install draws once and keeps. Each bucket once
   (some coincide at a small k), in prefix order, one `GET /kt/v1/bucket`
-  each (four buckets of a large log can be more than the 256 KiB one `POST`
-  may carry). A function of the label and the key: fresh decoys would leave
+  each, so that each has an answer's 1 MiB to itself. A function of the label and the key: fresh decoys would leave
   the handle's bucket as what two lookups of it have in common, and one
   kept set as what lookups of two handles do not. So the same handle asks
   the same buckets again — at a finer k, a child of each — and another

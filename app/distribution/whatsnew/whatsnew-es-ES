@@ -1,0 +1,3 @@
+- Nuevo: túnel WireGuard integrado para la conexión de Z a su relé (sin permiso VPN). Activado por defecto, muestra Protegido o Directo en Ajustes, con respaldo y reintento automáticos.
+- Cada dispositivo genera su propia clave en el teléfono. La salida la gestiona el mismo operador que el relé y solo cubre la conexión de Z.
+- Componentes actualizados: base cifrada, notificaciones, escáner QR, selector de fotos y desbloqueo biométrico.

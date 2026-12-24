@@ -2902,7 +2902,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hdlIntro =>
-      'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later.';
+      'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later, but its record stays in the public log for good.';
 
   @override
   String get hdlWhatItShows =>
@@ -3676,4 +3676,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get wgSave => 'Save';
+
+  @override
+  String get wgSwitchTitle => 'Connect through Z\'s WireGuard server';
+
+  @override
+  String get wgStateProtected => 'Protected';
+
+  @override
+  String get wgStateDirect => 'Direct';
+
+  @override
+  String get wgStateConnecting => 'Connecting…';
+
+  @override
+  String get wgHelpProtected =>
+      'Z reaches its relay through its WireGuard server, so the relay does not see your IP address. The server\'s operator sees it instead. Messages are end-to-end encrypted either way.';
+
+  @override
+  String get wgHelpDirect =>
+      'Z connects to its relay directly, so the relay can see your IP address. Messages are still end-to-end encrypted.';
+
+  @override
+  String get wgHelpOff =>
+      'Turned off. Z connects to its relay directly, so the relay can see your IP address.';
 }

@@ -4538,10 +4538,10 @@ abstract class AppLocalizations {
   /// **'Only your main device can hold a handle. Claim or manage it there; the people you meet through it appear here too.'**
   String get hdlLinkedDevice;
 
-  /// Opening paragraph of the handle screen when the account has none: what a handle is.
+  /// Opening paragraph of the handle screen when the account has none: what a handle is. Load-bearing: keep the last clause. Giving a handle up does not remove it, because the handle log keeps every record, and no other text says so before the claim.
   ///
   /// In en, this message translates to:
-  /// **'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later.'**
+  /// **'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later, but its record stays in the public log for good.'**
   String get hdlIntro;
 
   /// What claiming a handle makes public, stated before the claim: requests from anyone, an inbox separate from the account, the handle's existence public, and the operators seeing the device's IP address. Load-bearing; keep every clause.
@@ -5725,6 +5725,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Save'**
   String get wgSave;
+
+  /// Settings, Privacy section: the switch (on by default) for routing Z's connection to its relay through Z's WireGuard server using an in-app WireGuard tunnel. This is not a system VPN and other apps are unaffected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect through Z\'s WireGuard server'**
+  String get wgSwitchTitle;
+
+  /// Settings, under the WireGuard server switch: the state when Z's connection to its relay currently goes through the WireGuard server. One word; it is read aloud by screen readers as the connection state.
+  ///
+  /// In en, this message translates to:
+  /// **'Protected'**
+  String get wgStateProtected;
+
+  /// Settings, under the WireGuard server switch: the state when Z connects to its relay directly, without the WireGuard server (turned off, not available, or still trying). Contrast with Protected. One word.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get wgStateDirect;
+
+  /// Settings, under the WireGuard server switch: the state while the tunnel to the WireGuard server is being set up. Z still connects directly meanwhile.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get wgStateConnecting;
+
+  /// Settings: help text under the Protected state. The claims are exact and must not be strengthened: the relay does not see the IP; the operator of the WireGuard server does; message content is end-to-end encrypted regardless. No anonymity claim.
+  ///
+  /// In en, this message translates to:
+  /// **'Z reaches its relay through its WireGuard server, so the relay does not see your IP address. The server\'s operator sees it instead. Messages are end-to-end encrypted either way.'**
+  String get wgHelpProtected;
+
+  /// Settings: help text under the Direct state when the switch is on. Z falls back to a direct connection whenever the tunnel is not available.
+  ///
+  /// In en, this message translates to:
+  /// **'Z connects to its relay directly, so the relay can see your IP address. Messages are still end-to-end encrypted.'**
+  String get wgHelpDirect;
+
+  /// Settings: help text under the Direct state when the user has switched the WireGuard server off.
+  ///
+  /// In en, this message translates to:
+  /// **'Turned off. Z connects to its relay directly, so the relay can see your IP address.'**
+  String get wgHelpOff;
 }
 
 class _AppLocalizationsDelegate

@@ -1,2 +1,3 @@
-- New: optional public handles (@alex.42); Z never asks for one. The handle log keeps your record for good and sees your IP when you claim or look up. Its witness sees it at lookups. With a handle, both see it every ~15 min while the app is open.
-- Handle requests are ordinary contact requests, so not post-quantum. Still classical: the opening exchange, contact requests, invites this version creates, the sealed-sender layer, and a linked device's channel if its first key offer is lost.
+- New: built-in WireGuard tunnel for Z's own relay connection (no VPN permission needed). On by default, showing Protected or Direct in Settings with automatic fallback and retry.
+- Each device generates its own tunnel key on your phone. The exit is run by the same operator as our relay and covers only Z's connection.
+- Updated encrypted database, notifications, QR scanner, photo picker and biometric unlock components.

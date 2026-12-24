@@ -81,6 +81,7 @@ MIGRATED = {
     # Developer settings › the WireGuard exit prototype (debug builds only).
     # Never shown in a release build; localised anyway, like every screen.
     "wg_dev_tile.dart",
+    "wg_status_tile.dart",
 }
 
 # Literals that look user-visible and are not.

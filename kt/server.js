@@ -22,7 +22,8 @@
  *                                            (the handle log: {label, v, value, sig} — lib/handles.js)
  *   GET  /kt/v1/pub                          the log's public key (for a first pin; clients ship it)
  *   GET  /health                             {state, size, labels, sthTs, rssBytes, memLimitBytes,
- *                                            diskBytes, diskFreeBytes, full}; while the log replays,
+ *                                            diskBytes, diskFreeBytes, full}, and in the handle log
+ *                                            {mode, bucketFull}; while the log replays,
  *                                            503 {state: "replaying", replayed, rssBytes, memLimitBytes}
  *
  * Run it:
@@ -139,6 +140,86 @@ const MAX_PAGE_BYTES = 4 * 1024 * 1024;
  * and it pays a page at a time like everyone else.
  */
 const MAX_HISTORY_PAGE_BYTES = 256 * 1024;
+/**
+ * How full a claim may leave the buckets it falls in, in the handle log: no
+ * fuller than chance leaves an honest log's. That is CLAIM_BUCKET_SPREAD
+ * standard deviations over the mean (`claimBucketMax`), at the bits the log
+ * recommends once the claim is written (`bucketBits`, PROTOCOL §19.9) and at
+ * each of up to CLAIM_COARSER_BITS fewer.
+ *
+ * A handle's label is the client's Argon2id of the handle, so to the log it
+ * is any 32 bytes a claim names, and a claim costs one signature. Until
+ * 2026-12-24 nothing bounded how many labels shared a handle's bucket: a few
+ * hundred claims on labels with the handle's first 24 bits made its bucket
+ * too large to answer at every bits a reader may ask, and every lookup of
+ * the handle, and every lookup that drew its bucket as a decoy, failed — for
+ * as long as the log exists, since nothing leaves it.
+ *
+ * Why at coarser bits as well. A reader takes nobody's word for how fine a
+ * bucket to ask: it counts random ones, and asks coarser where they look
+ * thin (§21.8). A bound at the recommended bits alone leaves junk free to
+ * fill one half of the label space and starve the other, and a reader that
+ * counted in the starved half asks buckets so coarse that the full half's
+ * cannot be answered: measured in a log of two handles, a thousand claims
+ * and their updates refused half of all lookups. Bounded at six sizes, no
+ * region can run that far ahead of the rest.
+ *
+ * What it costs an honest claim: a handle's label falls at random, so about
+ * one claim in sixty thousand at worst finds its bucket this full by chance,
+ * and the person chooses other digits. What it does not bound is how much
+ * junk there is, which is the claim gates' (THREAT_MODEL R58).
+ */
+const CLAIM_BUCKET_SPREAD = 5;
+const CLAIM_COARSER_BITS = 5;
+/**
+ * And how much of its label a claim may share with one the log holds: not
+ * the first 48 bits. The map keeps a node for every bit two labels go on
+ * sharing (`smt.js`), so a label made to share 255 of them with another
+ * costs the process some hundred KB for as long as the log exists, where one
+ * that falls at random costs five, and a restart takes it all back in: some
+ * eight thousand such labels, fourteen hours of the claim gate, were more
+ * than an instance of 512 MB could start with. It bounds what counting a bucket
+ * costs as well, which is a walk over those nodes. Two labels that fall at
+ * random share 48 bits once in 2^48.
+ */
+const CLAIM_SHARED_BITS = 48;
+
+/** The most labels a claim may leave in a bucket at [bits] bits, in a log it leaves with [labels]. */
+function claimBucketMax(labels, bits) {
+  const mean = labels / 2 ** bits;
+  return Math.floor(mean + CLAIM_BUCKET_SPREAD * Math.sqrt(mean));
+}
+
+/** Whether a claim on [label], which [map] does not hold, would leave a bucket fuller than that or a label sharing more than that. */
+function claimOverfills(map, label) {
+  if (map.bucket(label, CLAIM_SHARED_BITS, 0) === null) return true;
+  const labels = map.size + 1;
+  const recommended = bucketBits(labels);
+  for (let bits = recommended; bits >= 1 && bits >= recommended - CLAIM_COARSER_BITS; bits--) {
+    if (map.bucket(label, bits, claimBucketMax(labels, bits) - 1) === null) return true;
+  }
+  return false;
+}
+
+/**
+ * The bytes a bucket answer in the handle log may come to, as `buckets`
+ * estimates them before it reads anything, unless KT_MAX_BUCKET_BYTES says
+ * otherwise.
+ *
+ * Claims leave at most 103 labels in a bucket at the bits the log
+ * recommends, and at one, two and three fewer at most 184, 335 and 625
+ * (`claimBucketMax`, where the mean is just under 64 at the recommended
+ * bits and doubles with each bit fewer). A label costs an answer its latest
+ * record and an audit path: 2,182 bytes, a recover (772, as estimated) under
+ * a log of 2^30 entries (47 a level). So whatever was claimed beside a
+ * handle, its bucket is answered at the recommended bits and at up to two
+ * fewer however large the log, and at three fewer in a log of up to half a
+ * million entries. Until 2026-12-24 the bound was a history page, 256 KiB,
+ * which a few hundred claims came to. This is the cost of one request still
+ * — some ten milliseconds, less than sixty-four empty buckets cost — and
+ * the app reads an answer of up to 4 MiB.
+ */
+const MAX_HANDLE_BUCKET_BYTES = 1024 * 1024;
 
 function json(res, status, body, extra = {}) {
   const text = JSON.stringify(body);
@@ -395,6 +476,7 @@ function createServer({
   readBytesPerMinuteTotal = 128 * 1024 * 1024,
   maxPublishInFlight = 256,
   requestTimeoutMs = 60_000,
+  maxHandleBucketBytes = MAX_HANDLE_BUCKET_BYTES,
   clientIpHeader = null,
   now = Date.now,
   statfs = fs.statfsSync,
@@ -507,6 +589,10 @@ function createServer({
   // publishing with `busy` — or the reverse.
   let readsInFlight = 0;
   const handleMode = log.mode === 'handles';
+  // Claims refused `bucket_full` since the start, for `/health`: real handles
+  // meet that about once in sixty thousand claims at worst, so more than a stray
+  // one is somebody filling a region of the log.
+  let bucketFull = 0;
   /**
    * The head as `/kt/v1/sth` serves it: the signed head, and `bucketBits`,
    * the bucket size this log recommends for its number of labels (§19.9).
@@ -516,10 +602,10 @@ function createServer({
   const headJson = (sth) => ({ ...sthToJson(sth), bucketBits: bucketBits(log.map.size) });
   // A bucket answer is bounded by its leaves in both logs, and in the handle
   // log — where a leaf is a record, a signature and an audit path — by its
-  // size as well, at the bound a label's history is held to: these are
+  // size as well (MAX_HANDLE_BUCKET_BYTES, and why it is that): these are
   // routes a client's check depends on, so what bounds them is the cost of
   // one answer, never a budget somebody else can spend (`reads` below).
-  const bucketLimits = { maxLeaves: MAX_BUCKET_LEAVES, maxBytes: handleMode ? MAX_HISTORY_PAGE_BYTES : Infinity };
+  const bucketLimits = { maxLeaves: MAX_BUCKET_LEAVES, maxBytes: handleMode ? maxHandleBucketBytes : Infinity };
   /** A read route's body, under its own in-flight bound; null when `busy` was answered. */
   const readBodyOf = async (req, res) => {
     if (readsInFlight >= maxPublishInFlight) {
@@ -609,6 +695,7 @@ function createServer({
             ...(handleMode ? { mode: 'handles' } : {}),
             size: log.size,
             labels: log.map.size,
+            ...(handleMode ? { bucketFull } : {}),
             sthTs: sth.ts,
             ...memory(),
             ...(d ? { diskBytes: d.bytes, diskFreeBytes: d.free, full: d.full } : {}),
@@ -794,6 +881,17 @@ function createServer({
           if (!gate(newAccounts, 'all', `at most ${newAccountsPerMinute} new ${who}s a minute`)) return undefined;
         }
         if (!gate(total, 'all', `at most ${publishPerMinuteTotal} publishes a minute in total`, fresh ? 0 : firstPublishReserve)) return undefined;
+        // A claim the log would accept, and that would leave a bucket fuller
+        // than an honest log's, is refused, after the gates and like them:
+        // what they took is given back. Nothing below awaits, so no other
+        // publish lands between the count and the write. Only such a claim:
+        // every other publish is refused by the rule it breaks, below.
+        const claims = handleMode && fresh && checked.record.k === 'claim' && req_.version === 1;
+        if (claims && claimOverfills(log.map, req_.label)) {
+          for (const [l, kk] of taken) l.refund(kk);
+          bucketFull += 1;
+          return fail(res, 400, 'bucket_full', "too many handles already share this one's bucket: choose other digits");
+        }
         let entry;
         try {
           entry = log.publish(req_);
@@ -949,6 +1047,14 @@ async function main() {
   const maxHeadAgeMin = Number(process.env.KT_MAX_HEAD_AGE_MIN || 30);
   if (!(maxHeadAgeMin >= 0)) throw new Error('KT_MAX_HEAD_AGE_MIN must be a number of minutes (0 turns the check off)');
   const confirmHead = confirmHeadFromEnv(process.env.KT_CONFIRM_HEAD);
+  // The handle log's answer bound: the one of its numbers an operator may
+  // need to raise on the day, without a build (SELF_HOSTING.md, "A full
+  // bucket refuses claims"). Never under what it was, nor over what the app
+  // reads; and not a number is not "no bound".
+  const maxHandleBucketBytes = Number(process.env.KT_MAX_BUCKET_BYTES || MAX_HANDLE_BUCKET_BYTES);
+  if (!Number.isInteger(maxHandleBucketBytes) || maxHandleBucketBytes < 256 * 1024 || maxHandleBucketBytes > 4 * 1024 * 1024) {
+    throw new Error('KT_MAX_BUCKET_BYTES must be a number of bytes from 262144 to 4194304');
+  }
   // KT_PORT first; then PORT, which cloud hosts inject (render.kt.yaml).
   const host = process.env.KT_HOST || '127.0.0.1';
   const progress = { replayed: 0 };
@@ -975,6 +1081,7 @@ async function main() {
     readBytesPerMinute: +(process.env.READ_BYTES_PER_MIN || 32 * 1024 * 1024),
     readBytesPerMinuteTotal: +(process.env.READ_BYTES_PER_MIN_TOTAL || 128 * 1024 * 1024),
     maxPublishInFlight: +(process.env.KT_MAX_PUBLISH_IN_FLIGHT || 256),
+    maxHandleBucketBytes,
     clientIpHeader: (process.env.KT_CLIENT_IP_HEADER || '').trim().toLowerCase() || null,
   });
   await listen(httpServer, port, host);
@@ -1007,7 +1114,17 @@ async function main() {
   console.log(`z-kt: listening on http://${host}:${port}`);
 }
 
-module.exports = { createServer, RateLimiter, MAX_BODY, MAX_READ_BODY, MAX_PAGE, MAX_PAGE_BYTES, MAX_HISTORY_PAGE_BYTES };
+module.exports = {
+  createServer,
+  RateLimiter,
+  MAX_BODY,
+  MAX_READ_BODY,
+  MAX_PAGE,
+  MAX_PAGE_BYTES,
+  MAX_HISTORY_PAGE_BYTES,
+  MAX_HANDLE_BUCKET_BYTES,
+  claimOverfills,
+};
 
 if (require.main === module) {
   main().catch((e) => {
