@@ -36,6 +36,13 @@ BRIEF = ROOT / "docs" / "AUDIT_SCOPE.md"
 # Test files that deliberately back no public claim. Each needs a reason: an
 # exemption without one is how this check gets hollowed out.
 UNCITED_OK = {
+    "server/test/nexus-heartbeat.test.js":
+        "the optional SCS Nexus status heartbeat the relay image sends when "
+        "NEXUS_INGEST_TOKEN is set: status mapping, instance names and the "
+        "request shape. Operations monitoring, not a claim about secrecy",
+    "kt/test/nexus-heartbeat.test.js":
+        "the same optional SCS Nexus status heartbeat in the KT and witness "
+        "image. Operations monitoring, not a claim about secrecy",
     "app/test/screenshots_test.dart":
         "renders theme screenshots for the README; asserts no security property",
     "app/test/a11y_test.dart":
