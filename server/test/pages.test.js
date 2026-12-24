@@ -381,6 +381,14 @@ test('copy matches what this version of the app actually does', async () => {
   assert.ok(/Nothing goes to either if\s+you never claim or look up a handle/.test(privacy), 'privacy keeps handles optional');
   assert.ok(!/independent witness/i.test(privacy), 'privacy claims an independent witness');
   assert.ok(home.includes('Post-quantum after the first round trip'), 'PQ heading');
+  assert.ok(
+    home.includes('Linking a device mixes an ML-KEM-768 secret'),
+    'home still calls device linking classical'
+  );
+  assert.ok(
+    !/linking a device[^.]{0,40}classical/i.test(home),
+    'home says linking a device is classical'
+  );
 
   const download = pages.find((p) => p.path === '/download').body;
   assert.ok(download.includes('reproducible Android builds'), 'download scopes the rebuild');
@@ -394,6 +402,22 @@ test('copy matches what this version of the app actually does', async () => {
   const security = pages.find((p) => p.path === '/security').body.replace(/\s+/g, ' ');
   assert.ok(security.includes('Reproducible Android builds'), 'security scopes the rebuild');
   assert.ok(/from a conversation's first round trip/i.test(security), 'PQ starts after the round trip');
+  assert.ok(
+    /Linking a device mixes an ML-KEM-768 secret into that ceremony/.test(security),
+    'security still calls device linking classical'
+  );
+  assert.ok(
+    /ceremony of an invite this version makes stay classical/.test(security),
+    'security does not scope the classical invite to the one this version makes'
+  );
+  assert.ok(
+    /invite of version 3, which this version opens/.test(security),
+    'security omits that this version opens a version-3 invite'
+  );
+  assert.ok(
+    !/linking a device are classical|and linking a device are classical/i.test(security),
+    'security says linking a device is classical'
+  );
 
   const about = pages.find((p) => p.path === '/about').body;
   assert.ok(/not open\s+source/.test(about), 'about states the licence');
@@ -414,7 +438,7 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   // log. A handle given up stays in the log. The page promises a new
   // effective date for a material change.
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
-  assert.ok(privacy.includes('Effective 13 December 2026'),
+  assert.ok(privacy.includes('Effective 24 December 2026'),
     'the effective date is the date the handle text changed');
   assert.ok(/applies to the Z app[^<]*handles\.zmessengers\.com[^<]*handle-witness\.zmessengers\.com/.test(privacy),
     'the scope line names the handle log and its witness');
@@ -422,6 +446,12 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the handle log is asked at every read of a holder\'s inbox, not only the witness');
   assert.ok(/a phone that holds a handle contacts both about every 15 minutes while the app is open/.test(privacy),
     'the choices list says a holder contacts the log as well as the witness');
+  assert.ok(/if you never claim or look up a handle, nothing goes to the handle log/.test(privacy),
+    'the choices list does not treat claiming as the only contact');
+  assert.ok(!/if you never claim one/.test(privacy),
+    'claiming is not the only way a handle contacts the log or its witness');
+  assert.ok(/asks the handle log for its head and the proofs, and asks the witness for a fresh record/.test(privacy),
+    'a kept-head check names the log and a fresh witness record');
   assert.ok(/up to four groups of handles/.test(privacy),
     'a lookup asks for the handle\'s bucket and three decoys');
   assert.ok(/every handle in the log, while it holds fewer than 64/.test(privacy),
@@ -453,12 +483,38 @@ test('the privacy policy says what Android push sends, and that release builds h
   assert.ok(/A handle's inbox is never registered for push/.test(privacy),
     'an introduction mailbox is not woken');
   assert.ok(!/you have mail/.test(privacy), 'the wake is not described as the words you have mail');
-  const pages = [];
-  for (const path of ALL_PAGES) pages.push((await get(path)).body);
-  const all = pages.join('\n');
-  assert.ok(!/Swiss/i.test(all), 'the site makes a Swiss claim');
-  assert.ok(!/WireGuard/i.test(all), 'the site presents WireGuard');
-  assert.ok(!/\bVPN\b/.test(all), 'the site makes a VPN claim');
+  assert.ok(/The in-app WireGuard tunnel is switched off in every release build/.test(privacy),
+    'release builds leave the in-app tunnel off');
+  assert.ok(/carries the relay WebSocket only/.test(privacy),
+    'when the tunnel is up it carries the relay WebSocket only');
+  assert.ok(/Key transparency, handles and update checks go direct/.test(privacy),
+    'key transparency, handles and update checks stay off the tunnel');
+  assert.ok(/Google Play services/.test(privacy),
+    'push wakes go through Google Play services');
+  assert.ok(/Apple Push Notification service on iOS once that is enabled/.test(privacy),
+    'APNs is the iOS path once push is enabled there');
+  assert.ok(/cleartext relay address is not carried/.test(privacy),
+    'a cleartext relay address is dialled directly');
+  // Every page still refuses a VPN, a Swiss-hosting or Swiss-law claim, and
+  // any line that the relay never sees your IP. The word WireGuard is allowed
+  // only on /privacy, and only as the factual disclosure above: the tunnel is
+  // off in a release build and, when up, carries the relay WebSocket only.
+  const banned = [
+    [/Swiss/i, 'a Swiss claim'],
+    [/Swiss[- ]hosting/i, 'a Swiss-hosting claim'],
+    [/Swiss[- ]law/i, 'a Swiss-law claim'],
+    [/\bVPN\b/, 'a VPN claim'],
+    [/never sees your IP/i, 'a claim that the relay never sees your IP'],
+  ];
+  for (const path of ALL_PAGES) {
+    const body = (await get(path)).body;
+    for (const [re, why] of banned) {
+      assert.ok(!re.test(body), `${path} makes ${why}`);
+    }
+    if (path !== '/privacy') {
+      assert.ok(!/WireGuard/i.test(body), `${path} presents WireGuard`);
+    }
+  }
 });
 
 test('the features page states the group cap and the file-to-group cap', async () => {

@@ -742,10 +742,10 @@ const LANDING_HTML = page(
     <div class="card"><h3>Post-quantum after the first round trip</h3>
     <p>From a conversation's first round trip, every message key mixes in an
     ML-KEM-768 secret, so the messages after it, captured today, stay closed to
-    a future quantum computer. The opening exchange and a few other steps —
-    adding a contact, linking a device — are still classical, and the threat
-    model lists them. Identities carry an ML-DSA-65 key beside the classical
-    one.</p></div>
+    a future quantum computer. The opening exchange, and adding a contact,
+    stay classical. Linking a device mixes an ML-KEM-768 secret into that
+    ceremony. The threat model lists the rest. Identities carry an ML-DSA-65
+    key beside the classical one.</p></div>
 
     <div class="card"><h3>Your devices, one identity</h3>
     <p>Link a laptop to your phone by comparing a short code. Both send and
@@ -986,9 +986,10 @@ const SECURITY_HTML = page(
     what.</li>
     <li class="yes">Recorded messages decrypted later, including by a quantum
     computer: from a conversation's first round trip, every message key mixes
-    in an ML-KEM-768 secret. The opening exchange, contact requests, the invite
-    ceremony and linking a device are classical; the threat model lists
-    them.</li>
+    in an ML-KEM-768 secret. The opening exchange, contact requests, and the
+    ceremony of an invite this version makes stay classical. Linking a device
+    mixes an ML-KEM-768 secret into that ceremony, and so does an invite of
+    version 3, which this version opens. The threat model lists the rest.</li>
     <li class="yes">A stolen key: the double ratchet moves keys forward
     constantly, so a compromise reaches neither past nor future messages.</li>
     <li class="yes">A substituted key: safety numbers let two people detect it
@@ -1287,7 +1288,7 @@ const PRIVACY_HTML = page(
   "No number, email or contacts. See the full data map of what exists and where it lives.",
   `
   <h1>Privacy policy</h1>
-  <p class="muted">Effective 13 December 2026 · applies to the Z app, the relay
+  <p class="muted">Effective 24 December 2026 · applies to the Z app, the relay
   service at zmessengers.com, the transparency log at kt.zmessengers.com, and
   the handle log at handles.zmessengers.com and its witness at
   handle-witness.zmessengers.com</p>
@@ -1391,8 +1392,10 @@ const PRIVACY_HTML = page(
   that holds a handle, the app still reads the log about every 15 minutes
   while the app is open (the witness, at most once in ten minutes, before
   each read of the handle's inbox), when the app reads its own record, and
-  when it checks a request it sent. So the log's operator and the
-  witness's host each see your IP address and roughly when the app is open;
+  when it checks a request it sent. That check asks the handle log for its
+  head and the proofs, and asks the witness for a fresh record. So the log's
+  operator and the witness's host each see your IP address and roughly when
+  the app is open;
   the witness never sees which handle. Nothing goes to either if
   you never claim or look up a handle. Requests to your handle go to an inbox at the relay made for
   the handle, not to your own mailbox. The relay stores that inbox as a
@@ -1423,6 +1426,16 @@ const PRIVACY_HTML = page(
   terms</a>; Google never receives message content. With push off, none of
   this exists, and the app fetches your messages when you open it. A handle's
   inbox is never registered for push.</p>
+
+  <h2>In-app tunnel</h2>
+  <p>The in-app WireGuard tunnel is switched off in every release build. It
+  can be turned on only in a debug or profile build. When it is on and the
+  tunnel is up, it carries the relay WebSocket only. Key transparency,
+  handles and update checks go direct. Push notifications go through Google
+  Play services, and through Apple Push Notification service on iOS once
+  that is enabled. If the tunnel is not up, the relay WebSocket is dialled
+  directly, the same as in a release build, and a cleartext relay address
+  is not carried.</p>
 
   <h2>What the operator could technically observe</h2>
   <p>Honesty requires stating this: like any server on the internet, a running
@@ -1455,11 +1468,11 @@ const PRIVACY_HTML = page(
     who write to you then see one tick, never two.</li>
     <li>Turn the transparency log off, or point it at your own, in Settings
     once Developer mode is on.</li>
-    <li>Handles are optional: if you never claim one, nothing goes to the
-    handle log or its witness. Looking one up contacts both, and a phone that
-    holds a handle contacts both about every 15 minutes while the app is open;
-    the witness is a separate service run by the same operator, and both see
-    your IP address.</li>
+    <li>Handles are optional: if you never claim or look up a handle, nothing
+    goes to the handle log or its witness, and a phone that holds a handle
+    contacts both about every 15 minutes while the app is open; the witness
+    is a separate service run by the same operator, and both see your IP
+    address.</li>
     <li><a href="/self-host">Point the app at your own relay</a> so no traffic
     touches ours.</li>
     <li>Delete everything at any time with Settings → Wipe everything. There is

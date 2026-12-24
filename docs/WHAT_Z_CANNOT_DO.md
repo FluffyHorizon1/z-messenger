@@ -78,9 +78,13 @@ memory.
 
 ## It cannot hide that you are using it
 
-Z is not an anonymity network and does not claim to be. Release 5.0.0 does
-not ship an in-app WireGuard tunnel. That code stays switched off in every
-release build.
+Z is not an anonymity network and does not claim to be. The in-app WireGuard
+tunnel is switched off in every release build. When a debug or profile build
+enables it and the tunnel is up, it carries the relay WebSocket only. Key
+transparency, handles and update checks go direct. Push notifications go
+through Google Play services, and through Apple Push Notification service on
+iOS once that is enabled. If the tunnel is not up, the relay WebSocket is
+dialled directly, and a cleartext relay address is not carried.
 
 Someone watching your network sees you connect to a relay. Someone running the
 relay sees which mailbox an envelope is for, how big it is (rounded to one of
@@ -150,7 +154,9 @@ What Google is sent is the token and a data message whose only field is
 was woken, and when. The relay keeps the token and the platform name
 `android` in memory for 30 days after the app last registered them, and the
 app registers again on every new connection. Desktop does not register for
-push. There is no iOS release, and the iOS code does not register a token.
+push. There is no iOS release. An iOS build can register an Apple push token
+with the relay; the relay does not ask Apple to wake a device until an APNs
+key is configured.
 Turning push off, or taking the notification permission away, tells the relay
 to drop the token and deletes it at Google. With push off, the app fetches
 when you open it.

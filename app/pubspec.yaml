@@ -19,26 +19,33 @@ dependencies:
   cryptography: ^2.7.0
   # dart:ffi helpers for the in-app WireGuard engine (core/wireguard/wg_ffi.dart).
   ffi: ^2.1.0
-  provider: ^6.1.2
+  provider: ^6.1.6
 
   # Encrypted local vault.
-  sqflite_common_ffi: ^2.4.7
+  sqflite_common_ffi: ^2.4.8
   # 2.x pairs with sqlite3_flutter_libs (compiled from source on
   # Linux/Windows, bundled on Android/macOS) — no binary downloads at build.
+  # 3.9.3 does not resolve on Flutter 3.44.7: it needs hooks ^2.2.0, which
+  # needs record_use ^1.0.0, which needs meta ^1.19.0, and flutter_test pins
+  # meta 1.18.0. Stay on 3.5.2 (hooks 2.0.2, record_use 0.6.0).
   sqlite3: ^3.5.2
   sqlite3_flutter_libs: ^0.6.0+eol
   path_provider: ^2.1.4
   path: ^1.9.0
-  flutter_secure_storage: ^10.3.4
+  # 11.x, file_picker 13 and package_info_plus 10 move together: each one's
+  # Windows plugin needs win32 6, and the previous majors pin win32 5, so
+  # none of the three resolves on its own. The Android options in
+  # core/secure_storage.dart keep the custom-cipher store 10.3.4 wrote.
+  flutter_secure_storage: ^11.2.0
 
   # Contact exchange. mobile_scanner 7.x brings ML Kit 17.3 / CameraX 1.6,
   # whose native libraries are 16 KB-page aligned — a Play requirement for
   # Android 15+ targets, checked on every build by app/tool/check_16k.sh.
   qr_flutter: ^4.1.0
-  mobile_scanner: ^7.5.0
+  mobile_scanner: ^7.5.1
 
   # Attachments.
-  file_picker: ^10.2.4
+  file_picker: ^13.6.1
   # Richer media (continuous-b): a camera + photo/video gallery picker, so
   # attaching a photo is not a trip through the generic file browser. Camera
   # capture is mobile-only (Android/iOS); on desktop image_picker falls back to
@@ -79,17 +86,17 @@ dependencies:
   # (AndroidManifest / Info.plist), for the "you're behind" check. Reads what
   # the build already carries, so it cannot drift the way a hardcoded string
   # did ("1.0.0 for eighteen releases").
-  package_info_plus: ^9.0.1
+  package_info_plus: ^10.2.2
 
   intl: ^0.20.2
-  firebase_core: ^4.13.0
-  firebase_messaging: ^16.7.1
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
   flutter_local_notifications: ^23.0.4
 
   # App lock (7.8): fingerprint / face / device-PIN prompt. Android, iOS,
   # macOS and Windows Hello; no Linux implementation, so the feature is
   # hidden there and the Linux CI build is unaffected.
-  local_auth: ^3.0.2
+  local_auth: ^3.0.3
 
 dev_dependencies:
   flutter_test:
