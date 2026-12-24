@@ -6,6 +6,19 @@ import 'package:z_protocol/z_protocol.dart';
 
 import 'models.dart';
 
+/// One try to bring up a half of the link. It is the link's while [Transport]
+/// names it, and nobody's once the link is stopped, its route changes, or the
+/// next try is made.
+class _Dial {
+  final _givenUp = Completer<void>();
+
+  /// Its connection closed, or the try threw: said once.
+  bool failed = false;
+
+  Future<void> get givenUp => _givenUp.future;
+  void giveUp() => _givenUp.complete();
+}
+
 /// Maintains this device's links to the relay with exponential-backoff
 /// reconnection: the authenticated link, which owns this device's mailbox and
 /// carries everything the relay may attribute to it (receiving, acks, push
@@ -41,9 +54,18 @@ class Transport extends ChangeNotifier {
   int _attempt = 0;
   Timer? _retryTimer;
 
+  /// The last try to sign in, until it is up; and the anonymous one under
+  /// way. What a try comes to counts only while it is named here ([_Dial]).
+  /// Until 2026-12-24 it always did: one made directly while the WireGuard
+  /// tunnel was coming up became the link when it was answered, and stayed
+  /// direct with Settings saying Protected; one that had run out of time
+  /// took the next one's link down when its connection closed at last; and a
+  /// link stopped while it dialled came up.
+  _Dial? _dial;
+  _Dial? _senderDial;
+
   /// The anonymous sender link.
   RelayClient? _sender;
-  bool _senderConnecting = false;
   int _senderAttempt = 0;
   Timer? _senderRetry;
   bool _announcedUp = false;
@@ -136,13 +158,21 @@ class Transport extends ChangeNotifier {
     _senderRetry?.cancel();
     _pushRetry?.cancel();
     _announcedUp = false;
+    // The tries under way go with it: one the relay has not had its answer
+    // from yet is closed now, and signs in nowhere; one that comes up all the
+    // same is closed as it does.
+    _dial?.giveUp();
+    _dial = null;
+    _senderDial = null;
     final c = _client;
     _client = null;
     final sn = _sender;
     _sender = null;
+    // Said before the closes are waited for: a [start] made meanwhile is
+    // under way by then, and is not to be told that the link is down.
+    _setStatus(LinkStatus.disconnected);
     if (c != null) await c.close();
     if (sn != null) await sn.close();
-    _setStatus(LinkStatus.disconnected);
   }
 
   /// Change relay and reconnect.
@@ -160,7 +190,7 @@ class Transport extends ChangeNotifier {
       _retryTimer?.cancel();
       _connect();
     }
-    if (!isSenderConnected && !_senderConnecting) {
+    if (!isSenderConnected && _senderDial == null) {
       _senderAttempt = 0;
       _senderRetry?.cancel();
       _connectSender();
@@ -180,26 +210,44 @@ class Transport extends ChangeNotifier {
   Future<void> _connectSender() async {
     if (!_shouldRun ||
         _hold != null ||
-        _senderConnecting ||
+        _senderDial != null ||
         isSenderConnected) {
       return;
     }
-    _senderConnecting = true;
-    try {
-      final sender = await RelayClient.connectAnonymous(
-        serverUrl,
-        identity,
-        onClosed: _handleSenderClosed,
-      );
-      _sender = sender;
-      _senderAttempt = 0;
-      _maybeAnnounceUp();
-    } catch (_) {
+    final dial = _senderDial = _Dial();
+    RelayClient? mine;
+    void failed() {
+      if (!identical(_senderDial, dial)) return;
+      _senderDial = null;
       _sender = null;
       _scheduleSenderRetry();
-    } finally {
-      _senderConnecting = false;
     }
+
+    final RelayClient sender;
+    try {
+      sender = await RelayClient.connectAnonymous(
+        serverUrl,
+        identity,
+        onClosed: () {
+          if (mine == null) {
+            failed();
+          } else if (identical(_sender, mine)) {
+            _handleSenderClosed();
+          }
+        },
+      );
+    } catch (_) {
+      failed();
+      return;
+    }
+    if (!identical(_senderDial, dial)) {
+      unawaited(sender.close());
+      return;
+    }
+    _senderDial = null;
+    _sender = mine = sender;
+    _senderAttempt = 0;
+    _maybeAnnounceUp();
   }
 
   void _handleSenderClosed() {
@@ -227,30 +275,61 @@ class Transport extends ChangeNotifier {
       return;
     }
     _setStatus(LinkStatus.connecting);
+    final dial = _dial = _Dial();
+    RelayClient? mine;
+    final RelayClient client;
     try {
-      final client = await RelayClient.connect(
+      client = await RelayClient.connect(
         serverUrl,
         identity,
-        onClosed: _handleClosed,
+        abandon: dial.givenUp,
+        onClosed: () {
+          if (mine == null) {
+            // Before it was up. [RelayClient.connect] may wait on, for a
+            // connection that closed once it had answered: the link does not.
+            _dialFailed(dial, RelayException('connection closed'));
+          } else if (identical(_client, mine)) {
+            _handleClosed();
+          }
+        },
       );
-      _client = client;
-      _attempt = 0;
-      lastError = null;
-      client.messages.listen((m) => onMessage?.call(m));
-      client.delivered.listen((r) => onDelivered?.call(r));
-      _setStatus(LinkStatus.connected);
-      _maybeAnnounceUp();
-      // A new connection: whatever the relay acknowledged on the last one is
-      // said again — a registration because the relay keeps tokens in RAM,
-      // a withdrawal that never got its answer because that is the point.
-      _pushConfirmed = null;
-      _syncPush();
     } catch (e) {
-      lastError = e;
-      _client = null;
-      _setStatus(LinkStatus.disconnected);
-      _scheduleRetry();
+      _dialFailed(dial, e);
+      return;
     }
+    if (!identical(_dial, dial) || dial.failed) {
+      unawaited(client.close());
+      return;
+    }
+    _dial = null;
+    _client = mine = client;
+    _attempt = 0;
+    lastError = null;
+    client.messages.listen((m) => onMessage?.call(m));
+    client.delivered.listen((r) => onDelivered?.call(r));
+    _setStatus(LinkStatus.connected);
+    _maybeAnnounceUp();
+    // A new connection: whatever the relay acknowledged on the last one is
+    // said again — a registration because the relay keeps tokens in RAM,
+    // a withdrawal that never got its answer because that is the point.
+    _pushConfirmed = null;
+    _syncPush();
+  }
+
+  /// [dial] did not bring the link up. A connection the relay closes over a
+  /// refusal says so twice, the close and then why: the second is the error
+  /// to show, and the next try is scheduled once.
+  void _dialFailed(_Dial dial, Object e) {
+    if (!identical(_dial, dial)) return;
+    lastError = e;
+    if (dial.failed) {
+      notifyListeners();
+      return;
+    }
+    dial.failed = true;
+    _client = null;
+    _setStatus(LinkStatus.disconnected);
+    _scheduleRetry();
   }
 
   void _handleClosed() {

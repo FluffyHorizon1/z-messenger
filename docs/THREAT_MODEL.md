@@ -235,7 +235,12 @@ recipient device so the relay does not learn who sent it.
   through Apple Push Notification service on iOS once that is enabled; they
   are not carried by the tunnel. If the tunnel is not up, the relay
   WebSocket is dialled directly, and a cleartext relay address is not
-  carried.
+  carried. When it comes up, both of the app's standing connections to the
+  relay — the one that signs in and the one that never does — are made again
+  through it, and one still being made directly is given up. Until
+  2026‑12‑24 a connection still being made then stayed direct for as long as
+  it lasted, with Settings saying Protected
+  (`app/test/transport_early_close_test.dart` 3).
 - **Denial of service.** A hostile relay can refuse to deliver, or drop
   queued messages. It cannot read them, but availability depends on the relay
   you choose. A relay (or anyone) can also inject garbage that costs a
