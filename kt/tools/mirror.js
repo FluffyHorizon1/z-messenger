@@ -54,10 +54,63 @@
  */
 
 const http = require('http');
-
+const { spawnSync } = require('child_process');
 const { Mirror, Divergence, makeFetchJson, defaultMaxEntries, FETCH_TIMEOUT_MS } = require('../lib/mirror.js');
 const { privateKeyFromSeed } = require('../lib/log.js');
 const { modeFromEnv } = require('../lib/handles.js');
+
+// Defence in depth. Render passes the Docker command to the image
+// ENTRYPOINT, which already drops these variables before exec. A witness
+// started without that entrypoint still hands them to the entrypoint's own
+// environment and deletes them here, before the spawn.
+const SIEM_SECRET_ENV = ['SIEM_CLIENT_KEY_B64', 'SIEM_CLIENT_CERT_B64', 'SIEM_CA_CERT_B64'];
+
+/**
+ * Copy the three client-material variables into the entrypoint's explicit
+ * environment and delete them from `env` before that spawn. `env` defaults
+ * to process.env. Nothing else in this process reads them.
+ * @returns {boolean} true when any of the three was a non-empty string
+ */
+function launchSiemEntrypoint(options = {}) {
+  const env = options.env || process.env;
+  const spawn = options.spawnSync || spawnSync;
+  const saved = {};
+  let had = false;
+  for (const name of SIEM_SECRET_ENV) {
+    const value = env[name];
+    if (typeof value === 'string') {
+      saved[name] = value;
+      if (value.length > 0) had = true;
+    }
+    delete env[name];
+  }
+  try {
+    if (env.SCS_SIEM_WRAPPED === '1' || env.SCS_SIEM_REEXECED === '1') return had;
+    const childEnv = { ...env };
+    for (const name of SIEM_SECRET_ENV) {
+      if (Object.prototype.hasOwnProperty.call(saved, name)) childEnv[name] = saved[name];
+    }
+    spawn('/usr/local/bin/siem-entrypoint.sh', ['z-kt', 'true'], {
+      stdio: 'inherit',
+      env: childEnv,
+    });
+    return had;
+  } finally {
+    for (const name of SIEM_SECRET_ENV) delete env[name];
+  }
+}
+
+// Linux keeps the environment from exec in /proc/pid/environ. Deleting
+// process.env does not clear that copy, so when material was present the
+// witness replaces itself with a fresh image that never had it.
+function reexecWithoutSiemMaterial() {
+  if (typeof process.execve !== 'function') {
+    throw new Error('process.execve is unavailable');
+  }
+  const env = { ...process.env, SCS_SIEM_REEXECED: '1' };
+  for (const name of SIEM_SECRET_ENV) delete env[name];
+  process.execve(process.execPath, process.argv, env);
+}
 
 function parseArgs(argv, env) {
   const num = (v) => (v !== undefined && v !== '' ? Number(v) : undefined);
@@ -296,10 +349,27 @@ async function main() {
   }
 }
 
-main().then(
-  (code) => process.exit(code),
-  (e) => {
-    console.error(e);
-    process.exit(1);
+if (require.main === module) {
+  if (process.env.SCS_SIEM_REEXECED !== '1') {
+    let hadSecrets = false;
+    try {
+      hadSecrets = launchSiemEntrypoint() === true;
+    } catch (_) { /* the agent is optional and must not stop the witness */ }
+    if (hadSecrets) {
+      try {
+        reexecWithoutSiemMaterial();
+      } catch (_) {
+        console.error('[scs-siem] could not re-exec to drop client material from the process image');
+      }
+    }
   }
-);
+  main().then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e);
+      process.exit(1);
+    }
+  );
+}
+
+module.exports = { launchSiemEntrypoint };
