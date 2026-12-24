@@ -1026,6 +1026,9 @@ void main() {
         const TlsException('certificate'),
         const HttpException('Connection closed before full header'),
         TimeoutException('no challenge'),
+        // A connection lost before the relay's welcome, as `RelayClient`
+        // says it: not a sign-in the relay refused.
+        RelayException('connection closed'),
       ]) {
         expect(
           keep(relayOfflineText(l, unreachable)),
