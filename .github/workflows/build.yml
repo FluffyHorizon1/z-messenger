@@ -243,6 +243,8 @@ jobs:
         run: python3 tool/check_ios_readiness.py
       - name: iOS privacy manifest is present and bundled
         run: python3 tool/check_ios_privacy_manifest.py
+      - name: App Store metadata draft is within Apple's limits
+        run: python3 tool/check_appstore_metadata.py
       - name: App tests (incl. concurrency regression through the real relay)
         working-directory: app
         run: |

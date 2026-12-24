@@ -1,0 +1,13 @@
+Z has no accounts, usernames or passwords. An identity is a key pair created on the device the first time the app opens.
+
+To test messaging, the reviewer needs two devices (or one device and a desktop build from https://github.com/FluffyHorizon1/z-messenger/releases):
+1. Open Z on both and finish the short setup.
+2. On device A, open Add contact and show its QR code (or copy the contact code).
+3. On device B, scan the QR code (or paste the code) and accept.
+4. Send a message, a photo and a voice message from either side.
+
+Account deletion: there is no server account. Settings > Wipe deletes the identity, messages and keys from the device.
+
+Encryption: Z uses standard end-to-end encryption (X25519, XChaCha20-Poly1305, ML-KEM-768). Export compliance information is provided in App Store Connect.
+
+Push notifications are optional and carry no message content or sender.
