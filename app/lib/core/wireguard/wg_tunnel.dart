@@ -275,14 +275,36 @@ class WgController {
 
   Future<WgStatus>? _running;
 
+  /// Bumped by [stop] and [dispose]. An attempt started under an older
+  /// value was cancelled: it changes no state, calls no route callback,
+  /// schedules no retry, and stops any session it created late.
+  int _generation = 0;
+
+  bool _cancelled(int gen) => gen != _generation || _disposed;
+
+  /// Ends every attempt in flight, so its late result is ignored.
+  void _cancelAttempts() {
+    _generation++;
+    _running = null;
+  }
+
   /// Tries to bring the tunnel up; always completes, never throws.
   Future<WgStatus> start() {
     _retryTimer?.cancel();
     _retryTimer = null;
-    return _running ??= _start().whenComplete(() {
-      _running = null;
+    final running = _running;
+    if (running != null) return running;
+    final gen = _generation;
+    late final Future<WgStatus> f;
+    f = _start(gen).whenComplete(() {
+      if (identical(_running, f)) _running = null;
     });
+    _running = f;
+    return f;
   }
+
+  /// The attempt in flight, if any.
+  Future<WgStatus>? get attemptInFlight => _running;
 
   /// Try the tunnel again now, with a fresh backoff: the network changed,
   /// or the app came back to the front. While up, checks the exit instead.
@@ -290,6 +312,9 @@ class WgController {
   Future<WgStatus> recover() async {
     if (_disposed) return _status;
     if (_status.viaExit) return checkHealth();
+    // A retry is already under way: wait for it, so a caller that holds the
+    // relay's re-dial waits for this attempt rather than returning at once.
+    if (_status.state == WgState.connecting) return _running ?? start();
     if (_status.state != WgState.direct || !_shouldRetry(_status.reason)) {
       return _status;
     }
@@ -297,19 +322,27 @@ class WgController {
     return start();
   }
 
-  Future<WgStatus> _start() async {
+  Future<WgStatus> _start(int gen) async {
     final wasUp = _status.viaExit;
     await _stopSession();
+    if (_cancelled(gen)) return _status;
     try {
-      if (!_enabled()) return _direct(WgDirectReason.disabled, wasUp);
+      if (!_enabled()) return _direct(WgDirectReason.disabled, wasUp, gen);
       final json = await _loadConfigJson();
+      if (_cancelled(gen)) return _status;
       if (json == null || json.trim().isEmpty) {
-        return _direct(WgDirectReason.noConfig, wasUp);
+        // Managed builds fetch the config from a service, and skip that
+        // when the engine library is missing: that is not a missing config.
+        if (!_engine.load()) {
+          return _direct(WgDirectReason.engineUnavailable, wasUp, gen);
+        }
+        return _direct(WgDirectReason.noConfig, wasUp, gen);
       }
       final target = _relayTarget();
       final WgConfig config;
       final String engineJson;
       final kp = await _keys.loadOrCreate();
+      if (_cancelled(gen)) return _status;
       try {
         config = WgConfig.parse(json);
         if (target == null) throw WgConfigError('relay', 'no relay host');
@@ -319,10 +352,10 @@ class WgController {
           allowPorts: [target.port],
         );
       } on WgConfigError {
-        return _direct(WgDirectReason.badConfig, wasUp);
+        return _direct(WgDirectReason.badConfig, wasUp, gen);
       }
       if (!_engine.load()) {
-        return _direct(WgDirectReason.engineUnavailable, wasUp);
+        return _direct(WgDirectReason.engineUnavailable, wasUp, gen);
       }
       _set(const WgStatus(WgState.connecting));
       final startedMs = _nowMs();
@@ -333,9 +366,19 @@ class WgController {
       } on TimeoutException {
         // A session that comes up after we gave up is stopped at once.
         unawaited(starting.then(_engine.stop, onError: (Object _) {}));
-        return _direct(WgDirectReason.timeout, wasUp);
+        if (_cancelled(gen)) return _status;
+        return _direct(WgDirectReason.timeout, wasUp, gen);
       } on WgEngineError {
-        return _direct(WgDirectReason.startFailed, wasUp);
+        if (_cancelled(gen)) return _status;
+        return _direct(WgDirectReason.startFailed, wasUp, gen);
+      }
+      if (_cancelled(gen)) {
+        // Stopped or disposed while the engine was starting: the session
+        // came up too late and is closed, not installed.
+        try {
+          await _engine.stop(s);
+        } catch (_) {}
+        return _status;
       }
       _session = s;
       _sessionHost = target.host;
@@ -348,18 +391,21 @@ class WgController {
       }
       final deadline = startedMs + handshakeTimeout.inMilliseconds;
       while (_nowMs() <= deadline) {
-        if (await _engine.lastHandshakeMs(s) > 0) {
+        final hs = await _engine.lastHandshakeMs(s);
+        if (_cancelled(gen)) return _status;
+        if (hs > 0) {
           return _upNow(verified: true);
         }
         await Future<void>.delayed(pollInterval);
       }
       await _stopSession();
-      return _direct(WgDirectReason.noHandshake, wasUp);
+      return _direct(WgDirectReason.noHandshake, wasUp, gen);
     } catch (_) {
       // Never block messaging, and never surface details that might hold
       // key material: the reason is enough.
+      if (_cancelled(gen)) return _status;
       await _stopSession();
-      return _direct(WgDirectReason.startFailed, wasUp);
+      return _direct(WgDirectReason.startFailed, wasUp, gen);
     }
   }
 
@@ -414,6 +460,9 @@ class WgController {
 
   Future<void> stop() async {
     _proxyRestarted = false;
+    _cancelAttempts();
+    _retryTimer?.cancel();
+    _retryTimer = null;
     final wasUp = _status.viaExit;
     await _stopSession();
     _direct(WgDirectReason.stopped, wasUp);
@@ -421,6 +470,7 @@ class WgController {
 
   Future<void> dispose() async {
     _disposed = true;
+    _cancelAttempts();
     _retryTimer?.cancel();
     await stop();
     await _changes.close();
@@ -444,7 +494,8 @@ class WgController {
     return s;
   }
 
-  WgStatus _direct(WgDirectReason reason, bool wasUp) {
+  WgStatus _direct(WgDirectReason reason, bool wasUp, [int? gen]) {
+    if (gen != null && _cancelled(gen)) return _status;
     final s = WgStatus(WgState.direct, reason: reason);
     _set(s);
     if (wasUp) onRouteChanged?.call(s);

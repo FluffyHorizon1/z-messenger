@@ -80,6 +80,7 @@ class WgExit extends ChangeNotifier {
     );
     _sub = controller.changes.listen((st) {
       _noteHandshake(st);
+      _noteRelayRoute(st);
       notifyListeners();
     });
     _transport.addListener(_onTransport);
@@ -232,10 +233,57 @@ class WgExit extends ChangeNotifier {
   /// [limit], whichever is sooner. Never throws. By default the limit is
   /// [wgStartupWait], or [wgProvisionWait] when this device must register
   /// first, so the relay is not dialled before registration has finished.
-  Future<void> startupWait([Duration? limit]) => waitForTunnel(
+  Future<void> startupWait([Duration? limit]) => _holdingRelay(waitForTunnel(
         _first ?? controller.start(),
         limit ?? startupLimit,
-      );
+      ));
+
+  /// How many waits for the tunnel are currently holding the relay's dial.
+  int _relayHolds = 0;
+  bool _relayWasUp = false;
+  bool _relayUsesDirect = false;
+
+  /// True while the relay's dials go out directly because the tunnel is not
+  /// up: after a wait for the tunnel ran out while it was still connecting,
+  /// or between background retries after a tunnel that was up went direct.
+  /// The tunnel attempt itself keeps running; only the route shown changes.
+  bool get relayUsesDirect => _relayUsesDirect;
+
+  Future<void> _holdingRelay(Future<void> wait) async {
+    _relayHolds++;
+    try {
+      await wait;
+    } finally {
+      _relayHolds--;
+      if (_relayHolds == 0 &&
+          controller.status.state == WgState.connecting &&
+          !_disposedExit) {
+        _relayUsesDirect = true;
+        notifyListeners();
+      }
+    }
+  }
+
+  bool _disposedExit = false;
+
+  void _noteRelayRoute(WgStatus st) {
+    if (st.viaExit) {
+      _relayWasUp = true;
+      _relayUsesDirect = false;
+    } else if (st.state == WgState.direct) {
+      if (_relayWasUp) _relayUsesDirect = true;
+      _relayWasUp = false;
+    } else if (st.state == WgState.connecting &&
+        _relayUsesDirect == false &&
+        _relayHolds == 0 &&
+        _transport.isRunning &&
+        !_firstHoldPending) {
+      // A background retry while the relay is already dialling directly.
+      _relayUsesDirect = true;
+    }
+  }
+
+  bool _firstHoldPending = true;
 
   /// The default limit for [startupWait].
   Duration get startupLimit =>
@@ -255,7 +303,9 @@ class WgExit extends ChangeNotifier {
       return;
     }
     final attempt = controller.recover();
-    _transport.holdUntil(waitForTunnel(attempt, wgStartupWait));
+    final held = waitForTunnel(attempt, wgStartupWait);
+    _transport.holdUntil(held);
+    await _holdingRelay(held);
     await attempt;
   }
 
@@ -309,8 +359,11 @@ class WgExit extends ChangeNotifier {
     if (now == _lastLink) return;
     final was = _lastLink;
     _lastLink = now;
+    if (now == LinkStatus.connecting) _firstHoldPending = false;
     if (now == LinkStatus.disconnected &&
         was == LinkStatus.connected &&
+        _transport.isRunning &&
+        !_attemptViaExit &&
         !controller.status.viaExit) {
       // A direct relay link was lost, often a network change: try the
       // tunnel before the transport re-dials.
@@ -336,6 +389,7 @@ class WgExit extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposedExit = true;
     _health?.cancel();
     _sub?.cancel();
     _transport.removeListener(_onTransport);

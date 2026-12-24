@@ -21,7 +21,10 @@ class WgStatusTile extends StatelessWidget {
         final st = exit.status;
         final on = exit.userEnabled;
         final protected = on && st.viaExit;
-        final connecting = on && st.state == WgState.connecting;
+        // Connecting only while the relay is still waiting for the tunnel;
+        // once it has fallen back to a direct dial, Direct.
+        final connecting =
+            on && st.state == WgState.connecting && !exit.relayUsesDirect;
         final String state = protected
             ? l.wgStateProtected
             : connecting

@@ -467,11 +467,15 @@ func (p *Proxy) pendingCount() int {
 func (p *Proxy) serve() {
 	defer p.wg.Done()
 	for {
-		if !p.room() {
-			return
-		}
 		c, err := p.ln.Accept()
 		if err != nil {
+			return
+		}
+		// Make room only once a new connection has actually arrived: doing it
+		// before Accept would close the oldest waiting connection with no
+		// replacement in sight.
+		if !p.room() {
+			c.Close()
 			return
 		}
 		if !p.admit(c) {
