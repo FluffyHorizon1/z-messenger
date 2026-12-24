@@ -40,6 +40,16 @@ class GateEngine implements WgEngine {
   final calls = <String>[];
   int _next = 1;
 
+  /// Holds every handshake poll until released; the poll then reports none.
+  bool gateHandshake = false;
+  final handshakeAsked = Completer<void>();
+  final releaseHandshake = Completer<void>();
+
+  /// Holds every engine stop until released.
+  bool gateStop = false;
+  final stopAsked = Completer<void>();
+  final releaseStop = Completer<void>();
+
   @override
   bool load() => loads;
 
@@ -55,11 +65,23 @@ class GateEngine implements WgEngine {
   }
 
   @override
-  Future<int> lastHandshakeMs(WgSession session) async =>
-      DateTime.now().millisecondsSinceEpoch;
+  Future<int> lastHandshakeMs(WgSession session) async {
+    if (gateHandshake) {
+      if (!handshakeAsked.isCompleted) handshakeAsked.complete();
+      await releaseHandshake.future;
+      return 0;
+    }
+    return DateTime.now().millisecondsSinceEpoch;
+  }
 
   @override
-  Future<void> stop(WgSession session) async => calls.add('stop');
+  Future<void> stop(WgSession session) async {
+    calls.add('stop');
+    if (gateStop) {
+      if (!stopAsked.isCompleted) stopAsked.complete();
+      await releaseStop.future;
+    }
+  }
 }
 
 void main() {
@@ -227,6 +249,109 @@ void main() {
     expect(s.reason, WgDirectReason.noConfig);
     expect(c.retryScheduled, isTrue);
     await c.dispose();
+  });
+
+  group('stop or dispose during the handshake wait', () {
+    int stops() => engine.calls.where((c) => c == 'stop').length;
+
+    Future<WgController> polling() async {
+      engine.gateHandshake = true;
+      final c = make();
+      unawaited(c.start());
+      await engine.handshakeAsked.future;
+      expect(c.status.state, WgState.connecting);
+      return c;
+    }
+
+    test('stop while waiting for the handshake closes the installed session',
+        () async {
+      final c = await polling();
+      await c.stop();
+      expect(stops(), 1); // stop() closed the installed session
+      engine.releaseHandshake.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(stops(), 1); // the cancelled attempt did not close it again
+      expect(c.status.reason, WgDirectReason.stopped);
+      expect(c.session, isNull);
+      expect(routes.where((r) => r.state == WgState.up), isEmpty);
+      expect(c.retryScheduled, isFalse);
+      await c.dispose();
+    });
+
+    test('dispose while waiting for the handshake closes the installed session',
+        () async {
+      final c = await polling();
+      await c.dispose();
+      expect(stops(), 1);
+      engine.releaseHandshake.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(stops(), 1);
+      expect(c.status.reason, WgDirectReason.stopped);
+      expect(c.retryScheduled, isFalse);
+    });
+
+    test('stop, then start again during the old handshake wait: new kept',
+        () async {
+      final c = await polling();
+      await c.stop();
+      engine.gateHandshake = false;
+      expect((await c.start()).state, WgState.up);
+      engine.releaseHandshake.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(c.status.state, WgState.up);
+      expect(c.session, isNotNull);
+      expect(stops(), 1); // only the old session was closed
+      await c.dispose();
+      expect(stops(), 2);
+    });
+  });
+
+  group('recover() while stop() is closing the session', () {
+    test('recover() during stop() does not start the tunnel again', () async {
+      engine.gateHandshake = true;
+      final c = make();
+      unawaited(c.start());
+      await engine.handshakeAsked.future;
+      expect(c.status.state, WgState.connecting);
+      // stop() closes the installed session and waits for the engine.
+      engine.gateStop = true;
+      final stoppingFuture = c.stop();
+      await engine.stopAsked.future;
+      expect(c.status.state, WgState.connecting);
+      final starts = engine.calls.where((x) => x == 'start').length;
+      engine.gateHandshake = false;
+      final r = await c.recover().timeout(const Duration(seconds: 1));
+      expect(engine.calls.where((x) => x == 'start').length, starts);
+      engine.releaseStop.complete();
+      await stoppingFuture;
+      engine.releaseHandshake.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(c.status.reason, WgDirectReason.stopped);
+      expect(r.state, isNot(WgState.up));
+      expect(engine.calls.where((x) => x == 'start').length, starts);
+      expect(c.session, isNull);
+      expect(c.retryScheduled, isFalse);
+      await c.dispose();
+    });
+
+    test('recover() while connecting with the attempt running still waits',
+        () async {
+      engine.gateStart = true;
+      final c = make();
+      final attempt = c.start();
+      await engine.started.future;
+      var done = false;
+      final r = c.recover().then((st) {
+        done = true;
+        return st;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(done, isFalse);
+      engine.release.complete();
+      expect((await r).state, WgState.up);
+      await attempt;
+      await c.dispose();
+    });
   });
 }
 

@@ -224,6 +224,10 @@ class WgController {
 
   WgSession? _session;
 
+  /// Handles of sessions already stopped, so a cancelled attempt does not
+  /// stop a session that stop() has closed.
+  final Set<int> _stoppedSessions = {};
+
   /// The live session while [status] is up, else null.
   WgSession? get session => _status.viaExit ? _session : null;
 
@@ -314,7 +318,14 @@ class WgController {
     if (_status.viaExit) return checkHealth();
     // A retry is already under way: wait for it, so a caller that holds the
     // relay's re-dial waits for this attempt rather than returning at once.
-    if (_status.state == WgState.connecting) return _running ?? start();
+    if (_status.state == WgState.connecting) {
+      final running = _running;
+      // No attempt in flight while connecting means stop() is under way
+      // (it cancelled the attempt and is still closing the session): do not
+      // start a new one.
+      if (running == null) return _status;
+      return running;
+    }
     if (_status.state != WgState.direct || !_shouldRetry(_status.reason)) {
       return _status;
     }
@@ -324,6 +335,7 @@ class WgController {
 
   Future<WgStatus> _start(int gen) async {
     final wasUp = _status.viaExit;
+    WgSession? started;
     await _stopSession();
     if (_cancelled(gen)) return _status;
     try {
@@ -380,6 +392,7 @@ class WgController {
         } catch (_) {}
         return _status;
       }
+      started = s;
       _session = s;
       _sessionHost = target.host;
       _proxyErrors = 0;
@@ -392,18 +405,31 @@ class WgController {
       final deadline = startedMs + handshakeTimeout.inMilliseconds;
       while (_nowMs() <= deadline) {
         final hs = await _engine.lastHandshakeMs(s);
-        if (_cancelled(gen)) return _status;
+        if (_cancelled(gen)) {
+          // Stopped or disposed during the handshake wait. stop() closed the
+          // session only if it was installed by then; close it here if it is
+          // still this attempt's, and leave a newer attempt's alone.
+          await _stopCancelledSession(s);
+          return _status;
+        }
         if (hs > 0) {
           return _upNow(verified: true);
         }
         await Future<void>.delayed(pollInterval);
+      }
+      if (_cancelled(gen)) {
+        await _stopCancelledSession(s);
+        return _status;
       }
       await _stopSession();
       return _direct(WgDirectReason.noHandshake, wasUp, gen);
     } catch (_) {
       // Never block messaging, and never surface details that might hold
       // key material: the reason is enough.
-      if (_cancelled(gen)) return _status;
+      if (_cancelled(gen)) {
+        await _stopCancelledSession(started);
+        return _status;
+      }
       await _stopSession();
       return _direct(WgDirectReason.startFailed, wasUp, gen);
     }
@@ -476,11 +502,28 @@ class WgController {
     await _changes.close();
   }
 
+  /// Closes [s], started by an attempt that was cancelled, unless a newer
+  /// attempt has installed a session of its own since.
+  Future<void> _stopCancelledSession(WgSession? s) async {
+    if (s == null) return;
+    final current = _session;
+    if (current != null && !identical(current, s)) return;
+    if (current == null) {
+      if (!_stoppedSessions.add(s.handle)) return;
+      try {
+        await _engine.stop(s);
+      } catch (_) {}
+      return;
+    }
+    await _stopSession();
+  }
+
   Future<void> _stopSession() async {
     final s = _session;
     _session = null;
     _sessionHost = null;
     if (s == null) return;
+    _stoppedSessions.add(s.handle);
     try {
       await _engine.stop(s);
     } catch (_) {}
