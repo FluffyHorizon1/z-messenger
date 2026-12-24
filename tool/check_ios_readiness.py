@@ -39,7 +39,6 @@ REQUIRED = {
     "app/lib/core/vault.dart": [
         "mOptions: MacOsOptions()",
         "isMacOS && await file.exists()",
-        "_eraseLegacyDeviceFileIfMatch",
     ],
     "app/ios/Runner/Info.plist": [
         "NSFaceIDUsageDescription",
@@ -82,6 +81,9 @@ def prompt_runs_on_main(text: str) -> list[str]:
 
 def problems(root: Path) -> list[str]:
     out: list[str] = []
+    vault = root / "app/lib/core/vault.dart"
+    if vault.is_file() and "_eraseLegacyDeviceFileIfMatch" in vault.read_text():
+        out.append("app/lib/core/vault.dart removes the legacy .device file after the keychain copy")
     # keychain-access-groups needs a provisioning profile. Without one,
     # macOS kills the app at launch, so neither macOS entitlements file may
     # claim it until a signed build has shown the entitlement is applied.
