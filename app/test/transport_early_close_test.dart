@@ -35,6 +35,9 @@
 //   5. a link stopped while it dials stays down, and keeps no connection;
 //   6. the route changed twice at once, the link up: it has one connection of
 //      each half, on the last route.
+//   7. a relay this build will not sign in to stays said so after the try's
+//      socket has closed. The close and the refusal are both heard, and the
+//      close can be the later of the two; Settings shows the refusal.
 //
 // 3 to 6 are of 2026-12-24 too. Until then whatever a try came to was the
 // link's: one dialled directly while the tunnel was coming up became the link
@@ -372,4 +375,61 @@ void main() {
     expect(last.signIns, 1, reason: 'signed in there, once');
     expect(bothUp(link), isTrue);
   });
+
+  test(
+    '7. a relay this build will not sign in to is still said so once its '
+    'socket has closed',
+    () async {
+      // auth 1: a relay too old to sign in to. The client refuses, then
+      // closes. The close can be heard after the refusal and must not
+      // become the failure Settings shows.
+      final closed = Completer<void>();
+      final relay = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => relay.close(force: true));
+      relay.listen((req) async {
+        final ws = await WebSocketTransformer.upgrade(req);
+        ws.add(
+          jsonEncode({
+            't': 'challenge',
+            'nonce': base64Encode(List<int>.filled(32, 7)),
+            'auth': 1,
+          }),
+        );
+        ws.listen(
+          (_) {},
+          onError: (Object _) {},
+          onDone: () {
+            if (!closed.isCompleted) closed.complete();
+          },
+        );
+      });
+      final link = Transport(
+        identity: await ZIdentity.generate(),
+        serverUrl: 'ws://127.0.0.1:${relay.port}',
+      );
+      addTearDown(link.stop);
+      link.start();
+      expect(
+        await within(const Duration(seconds: 5), () {
+          final e = link.lastError;
+          return e is RelayException && e.message.startsWith('relay too old');
+        }),
+        isTrue,
+        reason: 'the sign-in was refused',
+      );
+      await closed.future.timeout(const Duration(seconds: 5));
+      // The client's own close can be delivered after the server sees it.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(
+        link.lastError,
+        isA<RelayException>().having(
+          (e) => e.message,
+          'message',
+          startsWith('relay too old'),
+        ),
+        reason: 'the close did not replace the refusal',
+      );
+      expect(link.status, LinkStatus.disconnected);
+    },
+  );
 }

@@ -317,10 +317,17 @@ class Transport extends ChangeNotifier {
   }
 
   /// [dial] did not bring the link up. A connection the relay closes over a
-  /// refusal says so twice, the close and then why: the second is the error
-  /// to show, and the next try is scheduled once.
+  /// refusal says so twice, the close and then why. The why is what Settings
+  /// shows, whichever of the two is heard last: [RelayClient.connect] closes
+  /// the socket after the refusal, and that close can be heard after the
+  /// refusal. The next try is scheduled once.
   void _dialFailed(_Dial dial, Object e) {
     if (!identical(_dial, dial)) return;
+    // A close with nothing else said does not replace a reason this try
+    // already has. The reason does replace that close.
+    if (dial.failed && _connectionClosed(e) && !_connectionClosed(lastError)) {
+      return;
+    }
     lastError = e;
     if (dial.failed) {
       notifyListeners();
@@ -331,6 +338,14 @@ class Transport extends ChangeNotifier {
     _setStatus(LinkStatus.disconnected);
     _scheduleRetry();
   }
+
+  /// The socket closed before the link was up, and nothing said why: what
+  /// [onClosed] reports, and what [RelayClient.connect] throws when a
+  /// connection closes with no refusal.
+  bool _connectionClosed(Object? e) => switch (e) {
+        RelayException(code: null, message: 'connection closed') => true,
+        _ => false,
+      };
 
   void _handleClosed() {
     _client = null;
