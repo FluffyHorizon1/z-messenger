@@ -4,11 +4,26 @@ name: build
 # suite (relay + protocol + real-relay integration). Artifacts are attached to
 # each run and, on a v* tag, published to a GitHub Release with SHA-256 sums.
 #
-# Release signing is opt-in via repository secrets for everyday builds
-# (Android falls back to the debug key; desktop ships unsigned). A v* tag
-# is different: an Android build that would fall back to the debug key fails
-# instead of attaching a debug-signed APK to the release. See docs/SIGNING.md
-# for the secret names and how to generate each credential.
+# ANDROID_KEYSTORE_*, WINDOWS_CERT_* and APPLE_CERT_* (and the signing
+# secrets that travel with them: the Android key alias and passwords, the
+# Apple signing identity, Apple ID, team id and app password) are read only
+# by sign-android, sign-windows and sign-macos. Each of those jobs is gated
+# on both `github.event_name != 'pull_request'` and
+# `startsWith(github.ref, 'refs/tags/v')`, and each names the
+# `release-signing` environment — the same kind of protected environment as
+# `play-production` in play-release.yml. No other job references those
+# secrets, so a pull request or a branch build cannot see them. Those builds
+# are unchanged: Android falls back to the debug key, desktop ships unsigned.
+#
+# A v* tag still will not publish a debug-signed APK. sign-android fails
+# when the keystore is missing, and the release job waits for it. Desktop
+# tags without a certificate still ship unsigned, as they do today.
+# `release-signing` is a repository setting (Settings -> Environments). This
+# file does not create or protect it. GitHub creates a missing environment
+# with no protection rules, so these jobs do run on a v* tag and can read
+# the repository signing secrets until the owner has created release-signing
+# and protected it. Do not push a v* tag before that settings change. See
+# docs/SIGNING.md for the secret names.
 
 on:
   push:
@@ -48,7 +63,12 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Protocol and app crypto pins agree
+        run: |
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
+          python3 tool/test_check_crypto_pins.py
+          python3 tool/check_crypto_pins.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Install redis (enables the HA multi-instance relay test)
@@ -80,7 +100,7 @@ jobs:
             --test-reporter-destination=stdout \
             --test-reporter-destination=coverage/lcov.info \
             test/*.test.js
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -134,7 +154,8 @@ jobs:
       # could go green having read nothing. They now exit 1 instead, which
       # makes this line load-bearing rather than tidy.
       - name: Install PyYAML (three checks below read YAML)
-        run: python3 -m pip install --quiet PyYAML
+        run: |
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
       - name: Audit brief still describes this repository
         run: python3 tool/check_audit_scope.py
       # The content digest published with each release rests on one claim:
@@ -214,6 +235,12 @@ jobs:
       # says otherwise — that is the specific way a release checklist misleads.
       - name: The GA checklist matches the repository
         run: python3 tool/check_ga.py
+      - name: Android and iOS version numbers match
+        run: |
+          python3 tool/test_check_version_parity.py
+          python3 tool/check_version_parity.py
+      - name: iOS Secure Enclave and macOS keychain are wired
+        run: python3 tool/check_ios_readiness.py
       - name: App tests (incl. concurrency regression through the real relay)
         working-directory: app
         run: |
@@ -270,7 +297,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -278,33 +305,15 @@ jobs:
           # download fails the job before a line of code has run. That is
           # what exit 35 (curl, SSL connect) was.
           cache: true
-      - name: Configure release signing (skipped if secrets absent)
+      # No keystore in this job. It runs on pull requests, so it must not
+      # name ANDROID_KEYSTORE_* (or the key alias and passwords). The debug
+      # key is what a pull request, a branch push and a fork have always
+      # shipped when those secrets were absent. A v* tag is signed later, by
+      # sign-android, which is the only job allowed to read the upload key.
+      - name: Debug-signed build (upload key is sign-android, on a v* tag)
         working-directory: z/app/android
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > app/upload-keystore.jks
-            {
-              echo "storeFile=upload-keystore.jks"
-              echo "storePassword=$STORE_PASSWORD"
-              echo "keyAlias=$KEY_ALIAS"
-              echo "keyPassword=$KEY_PASSWORD"
-            } > key.properties
-            echo "Release signing configured (upload key)."
-          else
-            # A tagged release (v*) must not ship with the debug key. PR and
-            # untagged builds still may: that is how forks and unsigned CI
-            # complete, and the Gradle file says the same.
-            if [ "${GITHUB_REF_TYPE}" = tag ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
-              echo "No ANDROID_KEYSTORE_BASE64 secret; a v* tag cannot fall back to the debug key." >&2
-              exit 1
-            fi
-            echo "No ANDROID_KEYSTORE_BASE64 secret — building debug-signed."
-          fi
+          echo "No ANDROID_KEYSTORE_BASE64 secret — building debug-signed."
       # The Android Gradle Plugin's default CMake, 3.22.1, is not on the
       # ubuntu-24.04 image (it ships 3.31.5 and 4.1.2), so AGP downloaded it
       # from Google inside every Android build — silently, for a month — until
@@ -341,25 +350,6 @@ jobs:
         run: |
           tool/check_16k.sh build/app/outputs/flutter-apk/app-release.apk
           tool/check_16k.sh build/app/outputs/bundle/release/app-release.aab
-      # The step above only refuses when the secret is missing. This one
-      # looks at the APK itself, so a v* build that somehow still signed
-      # with the debug key is also refused, even if key.properties was written.
-      - name: A v* tag is not signed with the debug key
-        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-        working-directory: z/app
-        run: |
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          as=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          if [ ! -x "$as" ]; then
-            echo "apksigner not found under $ANDROID_HOME/build-tools" >&2
-            exit 1
-          fi
-          certs=$("$as" verify --print-certs "$apk")
-          printf '%s\n' "$certs"
-          if printf '%s\n' "$certs" | grep -qi 'CN=Android Debug'; then
-            echo "this v* build is signed with the debug key; refusing to attach it" >&2
-            exit 1
-          fi
       - name: Remove signing material
         if: always()
         working-directory: z/app/android
@@ -387,7 +377,7 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/google-chrome*
           sudo apt-get update || true
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev liblzma-dev
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -414,7 +404,21 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      # flutter-action's setup.sh extracts the SDK with unzip. Some
+      # windows-latest images do not have it on PATH (exit 127). Use Git's
+      # unzip.exe where the image has one; otherwise Chocolatey installs a
+      # pinned version, so the job never runs whatever the feed serves next.
+      - name: Ensure unzip is on PATH
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }
+          $git = "C:\Program Files\Git\usr\bin"
+          if (Test-Path "$git\unzip.exe") {
+            Add-Content -Path $env:GITHUB_PATH -Value $git
+            exit 0
+          }
+          choco install unzip --version=6.0.0.20250209 -y --no-progress
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -426,24 +430,11 @@ jobs:
         run: |
           flutter pub get
           flutter build windows --release
-      - name: Code-sign (skipped if no cert secret)
-        working-directory: app/build/windows/x64/runner/Release
-        shell: pwsh
-        env:
-          WIN_CERT_B64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WIN_CERT_PW: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          if ($env:WIN_CERT_B64) {
-            [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:WIN_CERT_B64))
-            $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
-              Select-Object -Last 1
-            & $tool.FullName sign /f cert.pfx /p $env:WIN_CERT_PW /fd SHA256 `
-              /tr http://timestamp.digicert.com /td SHA256 zapp.exe
-            Remove-Item cert.pfx
-            Write-Host "Signed zapp.exe."
-          } else {
-            Write-Host "No WINDOWS_CERT_BASE64 secret — shipping unsigned (SmartScreen will warn)."
-          }
+      # Unsigned on purpose. WINDOWS_CERT_* is read only by sign-windows,
+      # and only on a v* tag behind release-signing. This zip is the artifact
+      # a pull request and a branch build upload. A tag run that has a
+      # certificate replaces it from sign-windows; a tag without one keeps
+      # this unsigned zip, which is what this step has always produced then.
       - name: Zip Windows build
         working-directory: app/build/windows/x64/runner/Release
         shell: pwsh
@@ -460,7 +451,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -472,41 +463,124 @@ jobs:
         run: |
           flutter pub get
           flutter build macos --release
-      - name: Sign, notarize & zip (unsigned zip if no Apple secrets)
+      # macOS kills an app at launch, before any of its code runs, when its
+      # signature claims an entitlement it is not allowed (for example
+      # keychain-access-groups with no provisioning profile). Building and
+      # signing do not notice, so start the built release app and see that
+      # it is still running 20 s later.
+      - name: The release app launches
         working-directory: app/build/macos/Build/Products/Release
-        env:
-          APPLE_CERT_B64: ${{ secrets.APPLE_CERT_BASE64 }}
-          APPLE_CERT_PW: ${{ secrets.APPLE_CERT_PASSWORD }}
-          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           APP=$(ls -d *.app | head -1)
-          if [ -n "$APPLE_CERT_B64" ]; then
-            echo "$APPLE_CERT_B64" | base64 -d > cert.p12
-            security create-keychain -p ci build.keychain
-            security default-keychain -s build.keychain
-            security unlock-keychain -p ci build.keychain
-            security import cert.p12 -k build.keychain -P "$APPLE_CERT_PW" -T /usr/bin/codesign
-            security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain >/dev/null
-            codesign --deep --force --options runtime --timestamp \
-              --sign "$APPLE_SIGN_IDENTITY" "$APP"
-            ditto -c -k --sequesterRsrc --keepParent "$APP" z-macos.zip
-            xcrun notarytool submit z-macos.zip --apple-id "$APPLE_ID" \
-              --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
-            xcrun stapler staple "$APP"
-            ditto -c -k --sequesterRsrc --keepParent "$APP" z-macos.zip
-            rm -f cert.p12
-            echo "Signed + notarized."
-          else
-            echo "No APPLE_CERT_BASE64 secret — shipping unsigned (Gatekeeper will warn)."
-            ditto -c -k --sequesterRsrc --keepParent "$APP" z-macos.zip
+          codesign -d --entitlements - "$APP" 2>/dev/null || true
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          "$APP/Contents/MacOS/$EXE" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          PID=$!
+          sleep 20
+          if ! kill -0 "$PID" 2>/dev/null; then
+            echo "::error::$APP exited within 20 s of launch"
+            cat "$RUNNER_TEMP/launch.log"
+            log show --last 2m --style compact \
+              --predicate 'process == "amfid" OR process == "kernel" AND eventMessage CONTAINS[c] "AMFI"' \
+              | tail -40 || true
+            exit 1
           fi
+          kill "$PID"
+          echo "$APP launched and was still running after 20 s."
+      # Unsigned on purpose. APPLE_CERT_* and the Apple ID secrets are read
+      # only by sign-macos, and only on a v* tag behind release-signing. The
+      # zip below is the one a pull request and a branch build upload, and
+      # the one a tag without a certificate keeps.
+      - name: Zip (unsigned)
+        working-directory: app/build/macos/Build/Products/Release
+        run: |
+          APP=
+          for candidate in ./*.app; do
+            if [ -d "$candidate" ]; then
+              APP=${candidate#./}
+              break
+            fi
+          done
+          if [ -z "${APP:-}" ]; then
+            echo "no .app in the macOS build" >&2
+            exit 1
+          fi
+          echo "No APPLE_CERT_BASE64 secret — shipping unsigned (Gatekeeper will warn)."
+          ditto -c -k --sequesterRsrc --keepParent "$APP" z-macos.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: z-macos
           path: app/build/macos/Build/Products/Release/z-macos.zip
+
+  # iOS: an UNSIGNED IPA only — a build check and a sideload/inspection
+  # artifact, never a release asset (the release jobs do not download it).
+  # No Apple certificate, provisioning profile or GoogleService-Info.plist is
+  # read: iOS push is APNs through z/push (PushBridge.swift), so iOS links
+  # Firebase but never starts it; an unsigned build applies no entitlements.
+  # The WireGuard engine is built as wgnet.xcframework (a static archive) and
+  # linked into Runner, where dart:ffi finds it with DynamicLibrary.process();
+  # it is the same in-process engine as Android's, so there is no
+  # NetworkExtension target and no VPN entitlement. Release builds, this one
+  # included, still keep the prototype switched off (kWgIsRelease). It does not
+  # wait for `test`, so a broken iOS project shows up in minutes rather than
+  # after the ~90-minute test job.
+  ios:
+    name: iOS app (unsigned IPA)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/native/wgnet/go.mod
+          cache-dependency-path: app/native/wgnet/go.sum
+      - name: WireGuard engine (wgnet.xcframework)
+        run: |
+          # Fetch modules first, with retries: one TLS timeout from the
+          # module proxy failed this step once, and it is not a build error.
+          for i in 1 2 3; do
+            (cd app/native/wgnet && go mod download) && break
+            [ "$i" = 3 ] && exit 1
+            sleep 15
+          done
+          app/native/wgnet/build_ios.sh
+          cat app/ios/Flutter/Wgnet.xcconfig
+      - working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+      - name: Runner links the WireGuard engine's C API
+        working-directory: app/build/ios/iphoneos
+        run: |
+          nm -gU Runner.app/Runner | grep -E ' _wg_(start|free|last_handshake|stop)$' | tee wg-symbols.txt
+          test "$(wc -l < wg-symbols.txt)" -eq 4
+          rm wg-symbols.txt
+      - name: Package unsigned IPA
+        working-directory: app/build/ios/iphoneos
+        run: |
+          test -d Runner.app
+          # Firebase is not configured on iOS. The engine is linked into the
+          # Runner binary, so no separate wgnet library or framework (and
+          # no Android .so) may be in the bundle.
+          test ! -e Runner.app/GoogleService-Info.plist
+          if find Runner.app \( -iname '*wgnet*' -o -name '*.so' \) | grep -q .; then
+            echo "a separate engine library found in the iOS bundle" >&2; exit 1
+          fi
+          rm -rf Payload z-ios-unsigned.ipa
+          mkdir Payload
+          cp -R Runner.app Payload/
+          zip -qry z-ios-unsigned.ipa Payload
+          ls -l z-ios-unsigned.ipa
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z-ios-unsigned
+          path: app/build/ios/iphoneos/z-ios-unsigned.ipa
+          if-no-files-found: error
 
   # 14.1 established that two builds on the SAME machine in the SAME directory
   # are byte-identical. This job was meant to extend that across machines and
@@ -538,6 +612,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
+      # One slot hitting Maven 429 must not cancel the other three. A failed
+      # slot does not fail compare: compare only needs this job and has no
+      # `if: always()`, so GitHub skips it. Each slot is its own check, and
+      # release needs compare, so a tag still cannot ship with a slot missing.
+      fail-fast: false
       matrix:
         include:
           - slot: a
@@ -549,6 +628,10 @@ jobs:
           # d varies locale and timezone and nothing else — the last inputs
           # nobody had checked. All three runners above share en_US.UTF-8 and
           # UTC, so a leak there would have been invisible in every run so far.
+          # fr_FR.UTF-8 is not installed on the runner image. Setting LC_ALL
+          # to it made setlocale refuse the change, and the build ran in the
+          # image's own locale, so the variation was never actually tested.
+          # The step below generates it and checks that `locale` shows it.
           - slot: d
             dir: z
             tz: Australia/Eucla
@@ -561,7 +644,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -594,6 +677,129 @@ jobs:
             exit 1
           fi
           "$cmake" --version | head -1
+      # The runner image has C.UTF-8 and en_US.UTF-8. fr_FR.UTF-8 has to be
+      # generated or the build step's LC_ALL is ignored: glibc prints
+      # "setlocale: cannot change locale" and stays on the image default,
+      # which is the same locale as slots a–c.
+      - name: Install the locale this slot builds under
+        if: ${{ matrix.locale }}
+        run: |
+          locale_name="${{ matrix.locale }}"
+          sudo locale-gen "$locale_name"
+          sudo update-locale LANG="$locale_name" LC_ALL="$locale_name"
+          err=$(mktemp)
+          out=$(LC_ALL="$locale_name" LANG="$locale_name" locale 2>"$err" || true)
+          printf '%s\n' "$out"
+          if [ -s "$err" ]; then
+            cat "$err" >&2
+          fi
+          if grep -E -q 'cannot change locale|Cannot set LC_' "$err"; then
+            echo "locale $locale_name is not in effect" >&2
+            exit 1
+          fi
+          printf '%s\n' "$out" | grep -E -q "^LANG=\"?${locale_name}\"?$"
+          printf '%s\n' "$out" | grep -E -q "^LC_ALL=\"?${locale_name}\"?$"
+      # Maven Central answers 429 when the four slots resolve at once (slot d
+      # of a Dependabot run died on kotlin-stdlib's pom). The cache is the
+      # downloaded modules only. Gradle addresses each file by its checksum,
+      # so a hit is the same bytes a fetch would have stored, and a miss
+      # downloads them again. The build cache, the configuration cache and
+      # the transforms cache stay out: a transform or a task output can embed
+      # this checkout's path, which is the variable slot c exists to expose.
+      # Caching those would make a hit disagree with a miss, and could make
+      # slot c agree with slot a.
+      - name: Cache Gradle modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-modules-${{ hashFiles(format('{0}/app/android/gradle/wrapper/gradle-wrapper.properties', matrix.dir), format('{0}/app/android/build.gradle.kts', matrix.dir), format('{0}/app/android/settings.gradle.kts', matrix.dir), format('{0}/app/android/app/build.gradle.kts', matrix.dir), format('{0}/app/android/gradle.properties', matrix.dir), format('{0}/app/pubspec.lock', matrix.dir)) }}
+          restore-keys: |
+            gradle-modules-
+      - name: Resolve Android dependencies
+        working-directory: ${{ matrix.dir }}/app
+        env:
+          TZ: ${{ matrix.tz || 'UTC' }}
+          LC_ALL: ${{ matrix.locale || 'C.UTF-8' }}
+          LANG: ${{ matrix.locale || 'C.UTF-8' }}
+        # pub get and --config-only only write the Gradle project. The
+        # download is the gradle step, and that is what is retried. It
+        # resolves every configuration it can, and the release runtime and
+        # compile classpaths by name, and reads each artifact file into the
+        # module cache. The APK build below then runs offline: a 429 during
+        # `flutter build apk` was a download this step had not done. The
+        # build itself is not retried.
+        run: |
+          flutter pub get
+          flutter build apk --config-only --release
+          test -x android/gradlew
+          cat > /tmp/prefetch.gradle << 'EOF'
+          gradle.projectsEvaluated {
+            gradle.rootProject.allprojects { p ->
+              p.tasks.register('prefetchResolvedArtifacts') {
+                doLast {
+                  p.configurations.toList().each { c ->
+                    if (!c.canBeResolved) return
+                    try {
+                      c.incoming.files.each { f -> f.length() }
+                    } catch (Exception e) {
+                      def text = new StringBuilder(e.toString())
+                      def cause = e.cause
+                      while (cause != null) {
+                        text.append(' ').append(cause.toString())
+                        cause = cause.cause
+                      }
+                      def msg = text.toString()
+                      // Only the release classpaths are needed for the APK.
+                      // A 429 on an AndroidTest or lint classpath must not
+                      // fail this task: those configurations are not in the
+                      // build, and failing here retries nothing useful while
+                      // Maven is already limiting us. A 429 on a release
+                      // classpath is a hole in the module cache, so it retries.
+                      def release = c.name.toLowerCase().contains('release')
+                      if (release && (msg.contains('429') || msg.contains('Too Many Requests')
+                          || msg.contains('Could not GET') || msg.contains('timed out')
+                          || msg.contains('timeout') || msg.contains('Connection reset'))) {
+                        throw e
+                      }
+                      logger.warn("skip ${p.path}:${c.name}: ${e.message}")
+                    }
+                  }
+                }
+              }
+            }
+          }
+          EOF
+          log=$(mktemp)
+          ok=0
+          for attempt in 1 2 3 4; do
+            if (cd android && ./gradlew --no-daemon -I /tmp/prefetch.gradle prefetchResolvedArtifacts \
+                  && ./gradlew --no-daemon :app:dependencies --configuration releaseRuntimeClasspath \
+                  && ./gradlew --no-daemon :app:dependencies --configuration releaseCompileClasspath) >"$log" 2>&1; then
+              ok=1
+              break
+            fi
+            echo "dependency resolution failed (attempt $attempt)" >&2
+            cat "$log" >&2
+            if ! grep -E -q '429|Too Many Requests|Could not GET|Could not resolve|Connection reset|timed out|timeout' "$log"; then
+              echo "not a download failure; not retrying" >&2
+              exit 1
+            fi
+            if [ "$attempt" = "4" ]; then
+              break
+            fi
+            sleep $((attempt * 20 + RANDOM % 10))
+          done
+          if [ "$ok" != "1" ]; then
+            echo "dependency resolution failed after 4 attempts" >&2
+            exit 1
+          fi
+          # User gradle config, not the project file: the APK bytes do not
+          # include it. The build reads the module cache and does not talk
+          # to Maven Central.
+          mkdir -p "$HOME/.gradle"
+          if ! grep -q '^org.gradle.offline=' "$HOME/.gradle/gradle.properties" 2>/dev/null; then
+            echo 'org.gradle.offline=true' >> "$HOME/.gradle/gradle.properties"
+          fi
       - name: Build release APK
         working-directory: ${{ matrix.dir }}/app
         env:
@@ -602,9 +808,14 @@ jobs:
           LANG: ${{ matrix.locale || 'C.UTF-8' }}
         # No signing secrets on purpose: this job proves the APP is
         # reproducible, and it must run on pull requests, where secrets are
-        # not available.
+        # not available. Gradle is offline (set by the resolve step): the
+        # artifacts are already in the module cache, and this step is not
+        # retried. GRADLE_OPTS repeats the offline flag as a system property
+        # because a user gradle.properties entry was not enough: slot c still
+        # issued a GET and Maven answered 429.
         run: |
           flutter pub get
+          export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.offline=true"
           flutter build apk --release
       # Enough to tell a path difference from a machine difference without
       # downloading 80 MB and guessing: the build id is a hash of the linked
@@ -753,10 +964,322 @@ jobs:
         working-directory: server
         run: docker build -t z-relay:${{ github.sha }} .
 
+  # Signing secrets live only in the three jobs below. Each is skipped
+  # unless this run is not a pull request and the ref is a v* tag, and each
+  # is bound to the release-signing environment — named like play-production
+  # in play-release.yml, which is the protected environment this repository
+  # already uses for a release-time click. release-signing is not created
+  # here. The owner adds it under Settings -> Environments and protects it
+  # (required reviewers, and a deployment branch rule limited to v* tags)
+  # before any v* tag is pushed. GitHub otherwise creates the missing
+  # environment with no protection rules, and these jobs then run and can
+  # read the repository signing secrets.
+  #
+  # Pull requests never select these jobs, so they never receive the
+  # secrets. The android, windows and macos jobs still upload the same
+  # artifacts they upload when no secret is set: a debug-signed APK and
+  # AAB, and unsigned desktop zips.
+  #
+  # The release job waits on these three and then downloads z-android,
+  # z-windows-x64 and z-macos by those names. `overwrite` replaces the
+  # unsigned upload. Desktop with no certificate re-uploads that unsigned
+  # zip, which is what a tag shipped before. Android with no keystore
+  # fails here, so a v* tag cannot attach a debug-signed APK.
+  sign-android:
+    name: Sign Android release
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release-signing
+    steps:
+      # Before download-artifact: checkout wipes the workspace, and the
+      # 16 KB check below runs a script out of app/tool.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: z-android, path: dist }
+      - name: Sign the APKs and the bundle with the upload key
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] \
+             || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "No ANDROID_KEYSTORE_BASE64 secret; a v* tag cannot fall back to the debug key." >&2
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/upload-keystore.jks"
+          echo "$KEYSTORE_B64" | base64 -d > "$ks"
+          as=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner -executable | sort -V | tail -1)
+          if [ ! -x "$as" ]; then
+            echo "apksigner not found under $ANDROID_HOME/build-tools" >&2
+            exit 1
+          fi
+          mkdir -p signed
+          found_apk=0
+          found_aab=0
+          while IFS= read -r src; do
+            base=$(basename "$src")
+            if [ -e "signed/$base" ]; then
+              echo "two android artefacts share the name $base" >&2
+              exit 1
+            fi
+            cp "$src" "signed/$base"
+            case "$base" in
+              *.apk) found_apk=1 ;;
+              *.aab) found_aab=1 ;;
+            esac
+          done < <(find dist -type f \( -name '*.apk' -o -name '*.aab' \) | sort)
+          if [ "$found_apk" -ne 1 ] || [ "$found_aab" -ne 1 ]; then
+            echo "the android artifact is missing an APK or an AAB" >&2
+            find dist -type f | sort >&2 || true
+            exit 1
+          fi
+          # Already zipaligned by the android job. apksigner's default is to
+          # keep that alignment. The 16 KB check below refuses the result if
+          # a signature pass moved an uncompressed library.
+          for apk in signed/*.apk; do
+            "$as" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              "$apk"
+            "$as" verify "$apk" >/dev/null
+          done
+          for aab in signed/*.aab; do
+            work="$RUNNER_TEMP/$(basename "$aab").work"
+            cp "$aab" "$work"
+            # Signature entries only. Other META-INF files (build metadata,
+            # service lists) are part of the bundle and must stay.
+            for pat in 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF'; do
+              if zip -d "$work" "$pat"; then
+                :
+              else
+                rc=$?
+                # 12: the pattern matched nothing, which is fine for a
+                # scheme this bundle did not use.
+                if [ "$rc" -ne 12 ]; then
+                  echo "zip -d $pat failed ($rc)" >&2
+                  exit "$rc"
+                fi
+              fi
+            done
+            jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+              -keystore "$ks" \
+              -storepass:env STORE_PASSWORD \
+              -keypass:env KEY_PASSWORD \
+              -signedjar "$aab" \
+              "$work" "$KEY_ALIAS"
+            rm -f "$work"
+          done
+          echo "Release signing configured (upload key)."
+      # The sign step refuses a missing secret. This one looks at the APK,
+      # so a v* build that is still debug-signed is refused too.
+      - name: A v* tag is not signed with the debug key
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        run: |
+          set -euo pipefail
+          apk=signed/app-release.apk
+          if [ ! -f "$apk" ]; then
+            echo "signed/app-release.apk is missing; refusing to attach it" >&2
+            exit 1
+          fi
+          as=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner -executable | sort -V | tail -1)
+          if [ ! -x "$as" ]; then
+            echo "apksigner not found under $ANDROID_HOME/build-tools" >&2
+            exit 1
+          fi
+          certs=$("$as" verify --print-certs "$apk")
+          printf '%s\n' "$certs"
+          if printf '%s\n' "$certs" | grep -qi 'CN=Android Debug'; then
+            echo "this v* build is signed with the debug key; refusing to attach it" >&2
+            exit 1
+          fi
+      - name: 16 KB page-size alignment still holds after signing
+        run: |
+          set -euo pipefail
+          app/tool/check_16k.sh signed/app-release.apk
+          app/tool/check_16k.sh signed/app-release.aab
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload-keystore.jks" "$RUNNER_TEMP"/*.aab.work
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z-android
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            signed/*.apk
+            signed/*.aab
+
+  sign-windows:
+    name: Sign Windows release
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: release-signing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: z-windows-x64, path: dist }
+      - name: Code-sign (unsigned zip if no cert secret)
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          WIN_CERT_B64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WIN_CERT_PW: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem -Path dist -Recurse -Filter z-windows-x64.zip | Select-Object -First 1
+          if (-not $zip) {
+            Write-Error "z-windows-x64.zip is not in the windows artifact"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path signed | Out-Null
+          $outZip = Join-Path (Join-Path (Get-Location) 'signed') 'z-windows-x64.zip'
+          if ($env:WIN_CERT_B64) {
+            $unpacked = Join-Path $env:RUNNER_TEMP 'win-unpacked'
+            if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
+            New-Item -ItemType Directory -Path $unpacked | Out-Null
+            Expand-Archive -Path $zip.FullName -DestinationPath $unpacked -Force
+            $exe = Get-ChildItem -Path $unpacked -Recurse -Filter zapp.exe | Select-Object -First 1
+            if (-not $exe) {
+              Write-Error "zapp.exe is not in the windows artifact"
+              exit 1
+            }
+            $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CERT_B64))
+            $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+              Select-Object -Last 1
+            if (-not $tool) {
+              Write-Error "signtool.exe was not found"
+              exit 1
+            }
+            & $tool.FullName sign /f $pfx /p $env:WIN_CERT_PW /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Remove-Item $pfx
+            if (Test-Path $outZip) { Remove-Item -Force $outZip }
+            Push-Location $unpacked
+            try {
+              Compress-Archive -Path * -DestinationPath $outZip
+            } finally {
+              Pop-Location
+            }
+            Write-Host "Signed zapp.exe."
+          } else {
+            Write-Host "No WINDOWS_CERT_BASE64 secret — shipping unsigned (SmartScreen will warn)."
+            Copy-Item $zip.FullName $outZip
+          }
+      - name: Remove signing material
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'cert.pfx')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z-windows-x64
+          overwrite: true
+          if-no-files-found: error
+          path: signed/z-windows-x64.zip
+
+  sign-macos:
+    name: Sign macOS release
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    needs: macos
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: release-signing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: z-macos, path: dist }
+      - name: Sign, notarize & zip (unsigned zip if no Apple secrets)
+        if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          APPLE_CERT_B64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PW: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          zip=
+          while IFS= read -r f; do
+            zip=$f
+            break
+          done < <(find dist -type f -name 'z-macos.zip')
+          if [ -z "${zip:-}" ]; then
+            echo "z-macos.zip is not in the macOS artifact" >&2
+            exit 1
+          fi
+          mkdir -p signed
+          if [ -n "${APPLE_CERT_B64:-}" ]; then
+            rm -rf unpacked
+            mkdir unpacked
+            ditto -x -k "$zip" unpacked
+            APP=
+            for candidate in unpacked/*.app; do
+              if [ -d "$candidate" ]; then
+                APP=$candidate
+                break
+              fi
+            done
+            if [ -z "${APP:-}" ]; then
+              echo "no .app in the macOS artifact" >&2
+              exit 1
+            fi
+            # macos-latest's base64 is BSD (-D). -d is what the old step
+            # used, and what GNU base64 wants; try that first.
+            if ! echo "$APPLE_CERT_B64" | base64 -d > cert.p12; then
+              echo "$APPLE_CERT_B64" | base64 -D > cert.p12
+            fi
+            security create-keychain -p ci build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p ci build.keychain
+            security import cert.p12 -k build.keychain -P "$APPLE_CERT_PW" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain >/dev/null
+            # --preserve-metadata keeps the entitlements Xcode signed in
+            # (the sandbox, network, microphone); --force alone drops them.
+            codesign --deep --force --options runtime --timestamp \
+              --preserve-metadata=entitlements \
+              --sign "$APPLE_SIGN_IDENTITY" "$APP"
+            codesign -d --entitlements - "$APP" | grep -q com.apple.security.app-sandbox
+            ditto -c -k --sequesterRsrc --keepParent "$APP" signed/z-macos.zip
+            xcrun notarytool submit signed/z-macos.zip --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple "$APP"
+            ditto -c -k --sequesterRsrc --keepParent "$APP" signed/z-macos.zip
+            rm -f cert.p12
+            echo "Signed + notarized."
+          else
+            echo "No APPLE_CERT_BASE64 secret — shipping unsigned (Gatekeeper will warn)."
+            cp "$zip" signed/z-macos.zip
+          fi
+      - name: Remove signing material
+        if: always()
+        run: |
+          rm -f cert.p12 build.keychain
+          security delete-keychain build.keychain >/dev/null 2>&1 || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: z-macos
+          overwrite: true
+          if-no-files-found: error
+          path: signed/z-macos.zip
+
   release:
     name: Attach artifacts + checksums to release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, linux, windows, macos, reproducible-compare]
+    # sign-* replace the unsigned uploads. The release must not start until
+    # that replacement has finished, or it would publish the debug-signed APK.
+    needs: [android, linux, windows, macos, sign-android, sign-windows, sign-macos, reproducible-compare]
     # contents: write   — create the Release and upload its assets (the repo
     #                     default token is read-only and 403s the publish).
     # id-token: write   — 14.2: mint the short-lived OIDC token Sigstore uses
@@ -861,7 +1384,7 @@ jobs:
           done
           cd release
           ls -l
-          sha256sum * | tee SHA256SUMS.txt
+          sha256sum -- * | tee SHA256SUMS.txt
       # A hash of the signed APK is the one number a verifier CANNOT check:
       # reproducing it needs the release key, which is the whole point of not
       # publishing the release key. So publish the number they can check — a
@@ -1025,7 +1548,7 @@ jobs:
       - name: Publish release — checksums and desktop bundles (draft)
         id: publish_meta
         continue-on-error: true
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           generate_release_notes: true
@@ -1040,7 +1563,7 @@ jobs:
             release/z-windows-x64.zip
       - name: Publish release — checksums and desktop bundles, second attempt (draft)
         if: steps.publish_meta.outcome == 'failure'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           generate_release_notes: true
@@ -1056,7 +1579,7 @@ jobs:
       - name: Publish release — split APKs (draft)
         id: publish_split
         continue-on-error: true
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           fail_on_unmatched_files: true
@@ -1067,7 +1590,7 @@ jobs:
             release/app-x86_64-release.apk
       - name: Publish release — split APKs, second attempt (draft)
         if: steps.publish_split.outcome == 'failure'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           fail_on_unmatched_files: true
@@ -1079,7 +1602,7 @@ jobs:
       - name: Publish release — universal APK and bundle (draft)
         id: publish_big
         continue-on-error: true
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           fail_on_unmatched_files: true
@@ -1089,7 +1612,7 @@ jobs:
             release/app-release.aab
       - name: Publish release — universal APK and bundle, second attempt (draft)
         if: steps.publish_big.outcome == 'failure'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           fail_on_unmatched_files: true

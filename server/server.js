@@ -28,6 +28,7 @@ const http = require('http');
 const https = require('https');
 const { WebSocketServer } = require('ws');
 const { PushSender } = require('./push.js');
+const { ApnsSender, PushRouter } = require('./apns.js');
 const {
   ROUTES,
   androidAssetLinks,
@@ -441,6 +442,24 @@ function clientIp(req) {
 }
 
 /**
+ * The credential carried after a Bearer scheme: the scheme, case-insensitive,
+ * then one or more spaces or tabs, then the rest of the header value. A header
+ * without that shape yields an empty credential.
+ */
+function metricsBearer(header) {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (typeof value !== 'string' || value.length < 8) return '';
+  if (value.slice(0, 6).toLowerCase() !== 'bearer') return '';
+  let i = 6;
+  const sep = value.charCodeAt(i);
+  if (sep !== 0x20 && sep !== 0x09) return '';
+  do {
+    i += 1;
+  } while (value.charCodeAt(i) === 0x20 || value.charCodeAt(i) === 0x09);
+  return i < value.length ? value.slice(i) : '';
+}
+
+/**
  * Whether a `/metrics` request carries the configured bearer token (P1-14).
  * No token configured → never authorized (the handler then 404s, the safe
  * default). The compare hashes both sides to a fixed width and uses
@@ -450,8 +469,7 @@ function clientIp(req) {
 function metricsAuthorized(req) {
   if (!CFG.metricsToken) return false;
   const h = (req && req.headers && req.headers['authorization']) || '';
-  const m = /^Bearer\s+(.+)$/i.exec(Array.isArray(h) ? h[0] : h);
-  const presented = m ? m[1] : '';
+  const presented = metricsBearer(h);
   const a = crypto.createHash('sha256').update(presented).digest();
   const b = crypto.createHash('sha256').update(CFG.metricsToken).digest();
   return crypto.timingSafeEqual(a, b);
@@ -461,6 +479,24 @@ function log(...args) {
   if (CFG.logLevel !== 'silent') {
     console.log(new Date().toISOString(), `[${CFG.instanceId}]`, ...args);
   }
+}
+
+// Said once per process, however many servers it creates: whether each push
+// provider is on, and — when one is half-configured — which part is missing.
+// Never a value: the key, key id and team id stay out of the log.
+let pushStateLogged = false;
+
+/** The relay's push sender from the environment: FCM and/or APNs, or null
+ * when neither is configured (push off, the relay otherwise unchanged). */
+function pushFromEnv(env = process.env) {
+  const fcm = PushSender.fromEnv(env);
+  const { sender: apns, reason } = ApnsSender.fromEnv(env);
+  if (!pushStateLogged) {
+    pushStateLogged = true;
+    log(`push: fcm ${fcm ? 'enabled' : 'disabled'}, apns ${apns ? 'enabled (' + apns.env + ' default)' : 'disabled' + (reason && reason !== 'unset' ? ' — ' + reason : '')}`);
+  }
+  if (!fcm && !apns) return null;
+  return new PushRouter({ fcm, apns });
 }
 
 /**
@@ -3763,9 +3799,10 @@ function createServer(opts = {}) {
     _internal.online = coord.online;
   }
 
-  // Optional push: enabled only when a valid FCM service account is configured.
-  // Tests can inject a fake via opts.pushSender; pass null to force-disable.
-  const pushSender = 'pushSender' in opts ? opts.pushSender : PushSender.fromEnv();
+  // Optional push: FCM when a valid service account is configured, APNs when
+  // an APNs signing key is (apns.js); either, both or neither. Tests can
+  // inject a fake via opts.pushSender; pass null to force-disable.
+  const pushSender = 'pushSender' in opts ? opts.pushSender : pushFromEnv();
 
   let wssRef = null; // set once the WebSocket server exists, below
   const requestListener = (req, res) => {
@@ -4469,7 +4506,7 @@ async function handleFrame(ws, state, coord, frame, pushSender, limits) {
         const rec = await coord.getPush(to);
         if (rec && rec.token) {
           pushSender
-            .sendWake(rec.token)
+            .sendWake(rec.token, rec.platform)
             .then((r) => {
               if (r && r.retiredToken) Promise.resolve(coord.unregisterPush(to)).catch(() => {});
             })
@@ -4731,5 +4768,8 @@ module.exports = {
   MemoryCoordinator,
   RedisCoordinator,
   PushSender,
+  ApnsSender,
+  PushRouter,
+  pushFromEnv,
   _internal,
 };

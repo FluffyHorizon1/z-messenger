@@ -2468,6 +2468,12 @@ abstract class AppLocalizations {
   /// **'When a message waits for you while Z is closed, the relay asks Google\'s Firebase Cloud Messaging to wake this device, using a token this device gave it. The wake carries no message and no sender: Google learns that this device was woken, and when. The relay keeps the token until 30 days after this device was last online, or until you turn push off.'**
   String get stPushOnHelp;
 
+  /// Under the push toggle on iOS when push is on and notifications are allowed: what push sends, and to whom. The privacy claims are exact: the relay holds a token from this device; Apple (the Apple Push Notification service) is asked to show a fixed, generic alert; the alert carries no message and no sender; Apple learns only that the device was alerted and when; 30 days. A translation that implies the notification shows the message, or that Apple learns who wrote, contradicts the design.
+  ///
+  /// In en, this message translates to:
+  /// **'When a message waits for you while Z is closed, the relay asks Apple\'s Push Notification service to show this device a generic “New message” alert, using a token this device gave it. The alert carries no message and no sender: Apple learns that this device was alerted, and when. The relay keeps the token until 30 days after this device was last online, or until you turn push off.'**
+  String get stPushOnHelpApple;
+
   /// Under the push toggle when push is off and the relay has confirmed it forgot this device's token.
   ///
   /// In en, this message translates to:
@@ -5671,6 +5677,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Receiving {got} of {total}…'**
   String chatFileReceiving(int got, int total);
+
+  /// Developer settings, debug builds only: the switch for the in-app WireGuard exit prototype. Never shown in a release build.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit tunnel (prototype)'**
+  String get wgTileTitle;
+
+  /// Developer settings, debug builds only: the row, and the dialog title, for pasting the WireGuard exit's configuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit tunnel config'**
+  String get wgConfigTitle;
+
+  /// Developer settings, debug builds only: under the exit tunnel config row. WG is WireGuard; JSON is the configuration format.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the exit JSON; copy this device\'s WG public key'**
+  String get wgConfigSubtitle;
+
+  /// Developer settings, debug builds only: above this device's WireGuard public key in the exit config dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'This device\'s WG public key:'**
+  String get wgPublicKeyLabel;
+
+  /// Developer settings, debug builds only: button that copies this device's WireGuard public key.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy public key'**
+  String get wgCopyPublicKey;
+
+  /// Developer settings, debug builds only: button that removes the saved exit configuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get wgClear;
+
+  /// Developer settings, debug builds only: button that saves the pasted exit configuration after it parses.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get wgSave;
 }
 
 class _AppLocalizationsDelegate

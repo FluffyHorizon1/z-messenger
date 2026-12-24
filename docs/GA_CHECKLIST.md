@@ -25,7 +25,7 @@ nobody outside the project.
 | G4 | Encrypted backup and restore | ✅ |
 | G5 | Multi-device | ✅ |
 | G6 | Published threat model | ✅ |
-| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS does not exist** |
+| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS is scaffolded, not shipped** |
 | G8 | Accessibility | ✅ for the checks that exist; see the caveat |
 | G9 | Localization | ✅ English and Spanish; see the caveat |
 
@@ -161,16 +161,43 @@ C14, C19, C21, C22.
 
 ### G6 — Published threat model ✅
 
-`THREAT_MODEL.md` including a fifty-seven-row residual-risk register, `DATA_MAP.md`
+`THREAT_MODEL.md` including a fifty-eight-row residual-risk register, `DATA_MAP.md`
 for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 `WHAT_Z_CANNOT_DO.md` for the version a user can act on. Claims C28, C29.
 
 ### G7 — Platform completion ❌
 
-Android, Windows, macOS and Linux build and ship. **iOS does not exist** —
-there is no `app/ios/` directory. It is separate work with its own file
-ownership (`app/ios/**`, `app/macos/**`, push and app‑lock native code),
-and 1.0 "on iOS" is blocked on it.
+Android, Windows, macOS and Linux build and ship. **iOS is scaffolded, not
+shipped.** `app/ios/` exists (bundle ID `com.zmessenger.www`, iOS 15+) and CI
+builds an unsigned IPA (`z-ios-unsigned`, never a release asset), but nothing
+is signed, on TestFlight or in the App Store. The iOS app now carries a
+1024 px App Store icon (opaque, drawn from vector geometry by
+`tool/ios_icon/render_ios_icon.py`), the `z/screen` channel (the window is
+hosted in a secure canvas so screenshots and recordings leave it out, and an
+opaque cover hides it in the app switcher; `ScreenGuard.swift`), and the
+client side of universal links for invites (`DeepLinkBridge.swift` answers
+`z/deeplink`, and `Runner.entitlements` names the Associated Domains of the
+two hosts Android's App Link filter names). CI compiles all of it; none has
+yet run on a device, and universal links also need the
+`apple-app-site-association` file on each host, which waits for the Apple Team
+ID. APNs push is built and switched off until a key is supplied: the app
+registers with Apple through `z/push` (`PushBridge.swift`; no Firebase on
+iOS, so it still links Firebase but never starts it and needs no
+`GoogleService-Info.plist`) and hands the relay its token as
+`apns-production` or `apns-sandbox`; the relay sends one fixed, content-free
+"New message" alert over HTTP/2 with an ES256 provider token
+(`server/apns.js`, no new dependency) and stays off until `APNS_KEY_P8` or
+`APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` are set
+(`docs/dev/apns.md`). Still open before 1.0 "on iOS": signing and App Store
+Connect (the maintainer's), the APNs key and a provisioning profile with the
+Push Notifications capability, a device run of push, and a device run of
+the WireGuard engine. That engine is now built for iOS: `build_ios.sh` in
+`app/native/wgnet` packages it as `wgnet.xcframework` (a static archive,
+git-ignored), Runner links it in, and `dart:ffi` finds the `wg_*` symbols with
+`DynamicLibrary.process()`. CI builds it on every iOS run and checks that the
+Runner binary exports all four. It is the same in-process engine as Android's,
+so iOS needs no NetworkExtension, no `NEPacketTunnelProvider` target and no VPN
+entitlement, and release builds keep it switched off as on every platform.
 
 Android ships on Google Play (`com.zmessenger.www`), but Play lags: it served
 3.9.1 on 2026-10-03, ten tagged releases behind `main`, and promoting a
@@ -194,7 +221,7 @@ doing before 1.0 and is not something a test replaces.
 
 The foundation is in — `flutter_localizations`, `gen-l10n`, an ARB with a
 description on every string, and `tool/check_l10n.py` holding the migrated
-screens — **25 of 25 screens** — to zero hardcoded literals and, now,
+screens — **26 of 26 screens** — to zero hardcoded literals and, now,
 holding every other locale to exactly the English key set with the same
 placeholders and plural cases.
 The service stores its forty-seven kinds of system message as a kind and its

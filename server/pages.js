@@ -700,12 +700,12 @@ const page = (path, title, description, body) => `<!doctype html>
 const LANDING_HTML = page(
   '/',
   'Z — zero-trust messenger',
-  'Zero-trust end-to-end encrypted messenger. No accounts, no phone number, no server storage.',
+  'Zero-trust end-to-end encrypted messenger. No accounts, no phone number, and a relay that writes nothing to disk.',
   `
   <h1>A messenger whose server has nothing worth taking.</h1>
-  <p class="lead">Z has no accounts, no phone numbers and no server-side
-  storage. Here is everything our relay holds while a message of yours is in
-  flight — the whole record, not a summary of it.</p>
+  <p class="lead">Z has no accounts, no phone numbers and a relay that writes
+  nothing to disk. Here is everything our relay holds while a message of yours
+  is in flight — the whole record, not a summary of it.</p>
 
   <div class="frame">{ <span class="k">"t"</span>: <span class="v">"msg"</span>,
   <span class="k">"id"</span>: <span class="v">"01JB7QM4XK2VZP"</span>,
@@ -742,10 +742,10 @@ const LANDING_HTML = page(
     <div class="card"><h3>Post-quantum after the first round trip</h3>
     <p>From a conversation's first round trip, every message key mixes in an
     ML-KEM-768 secret, so the messages after it, captured today, stay closed to
-    a future quantum computer. The opening exchange and a few other steps —
-    adding a contact, linking a device — are still classical, and the threat
-    model lists them. Identities carry an ML-DSA-65 key beside the classical
-    one.</p></div>
+    a future quantum computer. The opening exchange, and adding a contact,
+    stay classical. Linking a device mixes an ML-KEM-768 secret into that
+    ceremony. The threat model lists the rest. Identities carry an ML-DSA-65
+    key beside the classical one.</p></div>
 
     <div class="card"><h3>Your devices, one identity</h3>
     <p>Link a laptop to your phone by comparing a short code. Both send and
@@ -758,9 +758,9 @@ const LANDING_HTML = page(
   <h2>What we don't collect</h2>
   <ul>
     <li class="no">No phone number, no email address, no username required, and no sign-up. A public handle (a name like @alex.42) is optional: from version 4.11.0 you can choose to claim one; Z never asks for one, and nobody needs it to add you.</li>
-    <li class="no">No contact list stored on our servers, and no access to your address book — though the transparency log learns which groups of accounts your app checks, and, if you look up a handle, the handle log learns which group of handles (<a href="/privacy">privacy policy</a>).</li>
+    <li class="no">No contact list stored on our servers, and no access to your address book — though the transparency log learns which groups of accounts your app checks, and, if you look up a handle, the handle log learns up to four groups of handles, or every handle in the log while it holds fewer than 64 (<a href="/privacy">privacy policy</a>).</li>
     <li class="no">No analytics, no advertising SDKs, no crash reporting.</li>
-    <li class="yes">Only ciphertext, briefly, in memory. <a href="/privacy">Privacy policy</a>
+    <li class="yes">Of your messages, only ciphertext, briefly, in memory. The two public logs keep what the app publishes to them for good: by default the list of your account's devices, and a handle's record if you claim one. <a href="/privacy">Privacy policy</a>
     · <a href="${REPO}/blob/main/docs/DATA_MAP.md">the published data map</a>.</li>
   </ul>
 
@@ -986,9 +986,10 @@ const SECURITY_HTML = page(
     what.</li>
     <li class="yes">Recorded messages decrypted later, including by a quantum
     computer: from a conversation's first round trip, every message key mixes
-    in an ML-KEM-768 secret. The opening exchange, contact requests, the invite
-    ceremony and linking a device are classical; the threat model lists
-    them.</li>
+    in an ML-KEM-768 secret. The opening exchange, contact requests, and the
+    ceremony of an invite this version makes stay classical. Linking a device
+    mixes an ML-KEM-768 secret into that ceremony, and so does an invite of
+    version 3, which this version opens. The threat model lists the rest.</li>
     <li class="yes">A stolen key: the double ratchet moves keys forward
     constantly, so a compromise reaches neither past nor future messages.</li>
     <li class="yes">A substituted key: safety numbers let two people detect it
@@ -1035,9 +1036,12 @@ const SECURITY_HTML = page(
     are; versions before 4.1.0 asked by name. It is on by default;
     Developer mode in Settings turns it off.</li>
     <li class="no"><b>Cloudflare sits in front of this service.</b> It
-    terminates the encrypted connection to the relay and the log, so it sees
+    terminates the encrypted connection to the relay, the transparency log,
+    and the handle log and its witness, so it sees
     connection metadata — your IP address, the mailbox IDs you use and send to,
-    and which groups of accounts you ask the log about — though never message
+    which groups of accounts you ask the transparency log about, and, if you
+    claim or look up a handle, what the handle log and its witness see
+    (<a href="/privacy#handles">privacy policy</a>) — though never message
     contents.</li>
   </ul>
   </div>
@@ -1287,7 +1291,7 @@ const PRIVACY_HTML = page(
   "No number, email or contacts. See the full data map of what exists and where it lives.",
   `
   <h1>Privacy policy</h1>
-  <p class="muted">Effective 3 December 2026 · applies to the Z app, the relay
+  <p class="muted">Effective 24 December 2026 · applies to the Z app, the relay
   service at zmessengers.com, the transparency log at kt.zmessengers.com, and
   the handle log at handles.zmessengers.com and its witness at
   handle-witness.zmessengers.com</p>
@@ -1365,48 +1369,101 @@ const PRIVACY_HTML = page(
   contact request. It is optional: the app never asks for one, and it sends
   nothing about handles until you claim one or look one up. From version 4.11.0
   the app is pointed at a handle service (a public handle log and a witness
-  that checks it), so you can claim, pause or give one up.</p>
+  that checks it), so you can claim, pause or give one up. That service is
+  configured in the build. A handle is not created unless you claim one.</p>
   <p>If you claim one, the app publishes a record of it to a public
   handle log: keys made for the handle — never your account's key — how much
   work a request to it must cost, and a commitment to its recovery code, under
   a label computed from the handle, with the hour it was published. The
+  handle's text is not in that record. The
   recovery code itself is shown to you once and stored nowhere, by us or by
   the app. Anyone can look a handle up. The log keeps every record for good,
   as a log must; giving a handle up publishes a last record that takes no
-  requests. When you claim, change or look up a handle, the log's operator
-  sees your IP address — and of a lookup, only a group of 32 to 64 handles
-  (every handle in the log, while it holds fewer than 32), not which one. The
+  requests.</p>
+  <p>When you claim, change or look up a handle, the log's operator
+  sees your IP address — and of a lookup, up to four groups of handles, the
+  one asked about among decoys the app chooses and counts itself, not a size
+  the log names. Those groups are one group, every handle in the log, while
+  it holds fewer than 64; once the log is larger, a group is about 32 to 64
+  handles. The
   log's operator also sees your IP address each time the phone that holds a
   handle reads the handle's inbox — a few seconds after you open the app, then
   about every 15 minutes while it is open — because the app reads the
-  handle's record from the log first. The log's witness (a separate service
+  handle's record from the log first.</p>
+  <p>The log's witness (a separate service
   that checks the log, run by the same operator, so not an independent check)
-  is asked for its latest record at every lookup, and, on the phone that holds
-  a handle, about every 15 minutes while the app is open (at most once in ten
-  minutes, before each read of the handle's inbox), when the app reads its own
-  record, and when it checks a request it sent. So the log's operator and the
-  witness's host each see your IP address and roughly when the app is open;
+  is asked for its latest record when a lookup has none from the last ten
+  minutes, and a record that checked out is reused until then. The app holds
+  that record in memory only, so after it is restarted the next lookup asks
+  the witness again. The phone that holds a handle reads the log when you open
+  the handle's screen and before each change, and, if the handle is taking
+  requests, about every 15 minutes while the app is open, before each read of
+  its inbox. The witness is asked at each of those reads, by the same rule.</p>
+  <p>If
+  you send a request to a handle before the app has seen the witness confirm
+  the log's answer, the app, on whichever device sent it, checks that answer
+  again each time it reads the log, until it is settled, and at most twice on
+  its own: the first time it is open 20 to 30 minutes or more after the
+  request, and again the first time it is open about 30 days or more after.
+  Each check of its own asks the handle log for its head and the proofs, and
+  asks the witness for a fresh record; one that does not get all its answers is
+  tried again while the app is open, at most every ten minutes, and given up
+  only when a try a day or more after the first failed one fails too. From
+  these checks the log's operator can tell that a request was sent, and
+  roughly when.</p>
+  <p>So the log's operator and the witness's host each see your
+  IP address and roughly when the app is open;
   the witness never sees which handle. Nothing goes to either if
-  you never claim or look up a handle. Requests to your handle go to an inbox at the relay made for
-  the handle, not to your own mailbox: the relay sees how many arrive and when,
+  you never claim or look up a handle.</p>
+  <p>Requests to your handle go to an inbox at the relay made for
+  the handle, not to your own mailbox. The relay stores that inbox as a
+  routing id and how much work a request must cost, not the handle's name,
+  and sees how many arrive and when,
   and the IP address your device reads them from. A request you send to a
   handle carries your display name and public key to whoever holds it.</p>
 
   <h2>Push notifications (Android)</h2>
   <p>Push is on by default on Android, and used only if you allow Z
-  notifications. Then the app registers an opaque Firebase Cloud Messaging
-  token with the relay, so it can send a <b>content-free wake signal</b>
-  ("you have mail") when a message arrives while the app is closed. Without
-  that permission nothing is registered, and if you take it away later the
-  app withdraws its registration the next time it starts or comes back to the
-  front. The notification contains no message content and no sender. The
-  token is held in relay RAM until 30 days after your app last connected, and
-  is deleted when you turn push off in Settings — if you do that while your
-  phone is offline, as soon as it is back. Delivery of the
-  wake signal is performed by Google Firebase under
+  notifications. There is no iOS build, and desktop builds do not register
+  for push. When push is on and notifications are allowed, the app registers
+  an opaque Firebase Cloud Messaging token, and the platform name android,
+  with the relay. The relay can then ask Google to wake the device when a
+  message arrives while the app is closed. What Google receives is that token
+  and a data message whose only field is <code>type</code> with the value
+  <code>z-wake</code>: no message text and no sender. The alert the phone
+  shows is written on the phone, and it too names no message and no sender.
+  Without that permission nothing is registered, and if you take it away
+  later the app withdraws its registration the next time it starts or comes
+  back to the front. The token and the platform name are held in relay memory
+  until 30 days after the app last registered them, which it does again each
+  time it opens a new connection, and they are deleted when you turn push off
+  in Settings — if you do that while your phone is offline, as soon as it is
+  back. The app also deletes the token at Google. Delivery of the
+  wake is performed by Google Firebase under
   <a href="https://firebase.google.com/support/privacy">Google's privacy
   terms</a>; Google never receives message content. With push off, none of
-  this exists.</p>
+  this exists, and the app fetches your messages when you open it. A handle's
+  inbox is never registered for push.</p>
+
+  <h2>In-app tunnel</h2>
+  <p>From 5.1.0, Android release builds carry an in-app WireGuard tunnel, on
+  by default and switchable off in Settings. On first use — and then about
+  weekly — the app registers this device's own tunnel public key (and a
+  proof-of-work token; no account, handle or Z identity) with our
+  provisioning service, then sends its relay connection through the WireGuard
+  exit. The exit stores only that public key, its assigned tunnel address,
+  and when it was added and last handshook, pruning unused registrations
+  after 4 hours and idle peers after 9 days; rate-limit buckets are held in
+  RAM only as keyed hashes and nothing identifying is logged. When the tunnel
+  is up, it carries the relay WebSocket only. Key transparency, handles and
+  update checks go direct. Push notifications go through Google Play
+  services, and through Apple Push Notification service on iOS once that is
+  enabled. The provisioning service and the exit are run by the same operator
+  as the relay: they see the device's IP address and its tunnel public key,
+  so this is not a promise that the operator cannot learn your IP address. If
+  the tunnel is not up, the relay WebSocket is dialled directly and a
+  cleartext relay address is not carried. Desktop, iOS and builds made
+  without that configuration make no tunnel call.</p>
 
   <h2>What the operator could technically observe</h2>
   <p>Honesty requires stating this: like any server on the internet, a running
@@ -1414,7 +1471,8 @@ const PRIVACY_HTML = page(
   connection and the timing of encrypted envelopes passing through RAM. Z does
   not record, store, or analyse this, and its RAM-only design means there is no
   historical record to hand over: a subpoena for stored data would yield
-  nothing, because nothing is stored. Sealed sender and size padding are
+  nothing from the relay, because nothing is stored there. Sealed sender and
+  size padding are
   implemented, so an envelope in transit does not identify its sender and its
   length reveals little; what remains is that a mailbox is active — and the
   timing of delivery receipts. The app holds each receipt back for a random
@@ -1439,17 +1497,20 @@ const PRIVACY_HTML = page(
     who write to you then see one tick, never two.</li>
     <li>Turn the transparency log off, or point it at your own, in Settings
     once Developer mode is on.</li>
-    <li>Handles are optional: if you never claim one, nothing goes to the
-    handle log or its witness. Looking one up contacts both, and a phone that
-    holds a handle contacts both about every 15 minutes while the app is open;
-    the witness is a separate service run by the same operator, and both see
-    your IP address.</li>
+    <li>Handles are optional: if you never claim or look up a handle, nothing
+    goes to the handle log or its witness, and a phone that holds a handle
+    taking requests contacts both about every 15 minutes while the app is
+    open; the witness
+    is a separate service run by the same operator, and both see your IP
+    address.</li>
     <li><a href="/self-host">Point the app at your own relay</a> so no traffic
     touches ours.</li>
     <li>Delete everything at any time with Settings → Wipe everything. There is
-    nothing server-side to request deletion of. A handle record is the exception:
-    it stays in the public handle log for good, even after you give the handle
-    up, and wiping the app does not give it up. Give a handle up in Settings →
+    nothing server-side to request deletion of. The two public logs are the
+    exception: the transparency log keeps your account's device lists for good,
+    and a handle record stays in the public handle log for good, even after you
+    give the handle up, and wiping the app does not give it up. Give a handle
+    up in Settings →
     Your handle first if you mean it to stop taking requests.</li>
   </ul>
 

@@ -30,7 +30,7 @@ services:
     runtime: docker
     dockerfilePath: ./kt/Dockerfile
     dockerContext: ./kt
-    dockerCommand: node tools/mirror.js   # the same image as the log, running its mirror
+    dockerCommand: node tools/mirror.js   # replaces CMD; ENTRYPOINT still drops to z-kt
     plan: starter               # a disk needs a paid instance
     region: frankfurt
     healthCheckPath: /health    # 200 even after a divergence — see tools/mirror.js

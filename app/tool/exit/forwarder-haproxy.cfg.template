@@ -1,0 +1,50 @@
+# /etc/zexit/haproxy-zexit.cfg — mode A: the TLS-SNI forwarder for Z's relay
+# (rendered by render.sh; run by haproxy-zexit.service, not the distro's
+# haproxy.service, so an existing HAProxy is never touched).
+#
+# - Listens ONLY on the wg-z address ${WGZ_ADDR}:${RELAY_PORT}.
+# - TCP mode: reads the TLS ClientHello's SNI and never decrypts anything.
+# - Forwards only when SNI is ${RELAY_HOST}; any other name, a ClientHello
+#   without SNI, or non-TLS bytes are rejected.
+# - Resolves the relay through the HOST's upstream resolver (UPSTREAM_DNS),
+#   not the existing VPN's tunnel DNS, and re-resolves as records change
+#   (the relay is behind a CDN; no static IP).
+# - No logging: there is no "log" line, so HAProxy emits no connection or
+#   client-IP logs at all. (If logging is ever enabled for debugging, add
+#   "option dontlog-normal" and "option dontlognull" and remove it again.)
+global
+	maxconn 20000
+	user haproxy
+	group haproxy
+	# No "log", no "stats socket".
+
+resolvers upstream
+	nameserver up1 ${UPSTREAM_DNS}:53
+	accepted_payload_size 1232
+	resolve_retries 3
+	timeout resolve 1s
+	timeout retry   1s
+	hold valid    60s
+	hold obsolete 60s
+	hold nx       30s
+	hold timeout  30s
+
+defaults
+	mode tcp
+	maxconn 20000
+	timeout connect 5s
+	timeout client  15m   # long-lived relay WebSockets; the app pings well within
+	timeout server  15m
+	timeout client-fin 30s
+	timeout server-fin 30s
+
+frontend zexit_relay
+	bind ${WGZ_ADDR}:${RELAY_PORT}
+	tcp-request inspect-delay 5s
+	tcp-request content accept if { req.ssl_hello_type 1 } { req.ssl_sni -i ${RELAY_HOST} }
+	tcp-request content reject
+	default_backend relay
+
+backend relay
+	${HAPROXY_SOURCE}
+	server relay ${RELAY_BACKEND} resolvers upstream resolve-prefer ipv4 init-addr last,libc,none

@@ -1,0 +1,4 @@
+# A client binary dropped next to the scripts must not enter the build context.
+# The image fetches SeaHorseClient from SEAHORSE_CLIENT_URL when that build
+# arg and SEAHORSE_CLIENT_SHA256 are both set.
+# Deploy: the static client is baked in from server/siem/SeaHorseClient.
