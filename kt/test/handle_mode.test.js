@@ -65,12 +65,13 @@
 //      `bucket_full` once its bucket holds that many, and labels spread over
 //      a region of the label space once the region does, though no bucket in
 //      it is full; a claim anywhere else is accepted, and what the log holds
-//      already is its owners' to publish to; and with every bucket around a
-//      handle as full as claims can make it, the handle is still served,
-//      verified, at the recommended bits and at up to three fewer. 1,100
+//      already is its owners' to publish to; and with a handle's half of the
+//      label space as full as claims can make it, the handle is still served,
+//      verified, at the recommended bits and at each of three fewer. 1,100
 //      labels that fall at random are never refused. The bits are those of
 //      the log's labels, not its entries, and of the log with the claim in
-//      it, on both sides of a doubling. A refusal spends none of the gates,
+//      it, on both sides of a doubling; and claims that arrive together are
+//      held to it as one after another are. A refusal spends none of the gates,
 //      the label's own day among them, and says no more than any other; and
 //      only a claim the log would accept is refused so — every other publish
 //      is refused by the rule it breaks. The bound is the publish route's —
@@ -891,6 +892,7 @@ test('10. a claim leaves no bucket fuller than an honest log\'s, so junk beside 
       recommended.add(bucketBits(log.map.size));
     }
     assert.deepEqual([...recommended].sort(), [0, 1, 2, 3, 4, 5]);
+    assert.equal((await s.get('/health')).body.bucketFull, 0);
 
     // Junk beside a handle: labels with its first 24 bits. Its bucket takes
     // them until it is as full as chance might have left it, and no more.
@@ -930,7 +932,16 @@ test('10. a claim leaves no bucket fuller than an honest log\'s, so junk beside 
     };
     assert.deepEqual(await otherwise({}), [403, 'owner_rule']);
     assert.deepEqual(await otherwise({ k: 'recover', recoveryKey: recovery }), [403, 'owner_rule']);
+    assert.deepEqual(await otherwise({ version: 1 }), [403, 'owner_rule']);
+    assert.deepEqual(await otherwise({ version: 1, k: 'recover', recoveryKey: recovery }), [403, 'owner_rule']);
     assert.deepEqual(await otherwise({ k: 'claim' }), [409, 'stale_version']);
+    assert.equal((await s.get('/health')).body.bucketFull, 21, 'none of which the operator is told of as a full bucket');
+    // Claims that arrive together are held to it as one after another are:
+    // nothing lands between the count and the write.
+    const roomy = log.map.bucket(region(0, 0), 0).leaves.map((l) => l.label).find((l) => held(log, l, r) < 40);
+    const burst = await Promise.all(Array.from({ length: 120 }, (_, i) => s.publish(junk(beside(roomy, 24, `at once ${i}`)))));
+    assert.deepEqual([...new Set(burst.map((b) => b.status))].sort(), [201, 400]);
+    assert.ok(held(log, roomy, r) <= most(log.map.size, r), `${held(log, roomy, r)} labels after 120 claims at once`);
 
     // Junk spread over a quarter of the label space, as evenly as can be:
     // the quarter fills, and refuses, while every bucket in it has room.
@@ -1116,6 +1127,12 @@ test('11. a claim may not share the first 48 bits of its label with one the log 
       assert.equal(b.status, 201, `sharing ${bits} bits: ${JSON.stringify(b.body)}`);
     }
     assert.equal((await s.publish(update(2))).status, 201, 'the label itself is its owner\'s still');
+    // And in a log of hundreds, beside a label whose bucket has room.
+    for (let i = 0; log.map.size < 400; i++) log.publish(junk(seed(`one of hundreds ${i}`)));
+    const roomy = seed('one of hundreds 3');
+    assert.ok(held(log, roomy, bucketBits(400)) < most(401, bucketBits(400)) - 1);
+    const twin = beside(roomy, 48, 'near one of hundreds');
+    assert.deepEqual([(await s.publish(junk(twin))).body.error, log.map.size], ['bucket_full', 400]);
   } finally {
     await s.stop();
   }

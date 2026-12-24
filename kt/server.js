@@ -164,8 +164,8 @@ const MAX_HISTORY_PAGE_BYTES = 256 * 1024;
  * and their updates refused half of all lookups. Bounded at six sizes, no
  * region can run that far ahead of the rest.
  *
- * What it costs an honest claim: a handle's label falls at random, so at
- * worst one claim in sixty thousand finds its bucket this full by chance,
+ * What it costs an honest claim: a handle's label falls at random, so about
+ * one claim in sixty thousand at worst finds its bucket this full by chance,
  * and the person chooses other digits. What it does not bound is how much
  * junk there is, which is the claim gates' (THREAT_MODEL R58).
  */
@@ -175,10 +175,10 @@ const CLAIM_COARSER_BITS = 5;
  * And how much of its label a claim may share with one the log holds: not
  * the first 48 bits. The map keeps a node for every bit two labels go on
  * sharing (`smt.js`), so a label made to share 255 of them with another
- * costs the process some 65 KB for as long as the log exists, where one that
- * falls at random costs 13, and a restart takes it all back in: twelve
- * thousand such claims, twenty hours of the claim gate, were more than an
- * instance of 512 MB could start with. It bounds what counting a bucket
+ * costs the process some hundred KB for as long as the log exists, where one
+ * that falls at random costs five, and a restart takes it all back in: some
+ * eight thousand such labels, fourteen hours of the claim gate, were more
+ * than an instance of 512 MB could start with. It bounds what counting a bucket
  * costs as well, which is a walk over those nodes. Two labels that fall at
  * random share 48 bits once in 2^48.
  */
@@ -590,7 +590,7 @@ function createServer({
   let readsInFlight = 0;
   const handleMode = log.mode === 'handles';
   // Claims refused `bucket_full` since the start, for `/health`: real handles
-  // meet that at worst once in sixty thousand claims, so more than a stray
+  // meet that about once in sixty thousand claims at worst, so more than a stray
   // one is somebody filling a region of the log.
   let bucketFull = 0;
   /**

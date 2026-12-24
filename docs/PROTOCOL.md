@@ -6466,12 +6466,12 @@ to buckets the dense part could not answer.
 
 A claim is refused the same way when its label shares its first 48 bits with
 one the log holds. The map keeps a node for every bit two labels go on
-sharing, for good, and twelve thousand labels made to share most of theirs
-were more than a process of 512 MB could start with.
+sharing, for good, and some eight thousand labels made to share most of
+theirs were more than an instance of 512 MB could start with.
 
 Every gate the claim passed is given back. A real handle's label falls at
-random: it meets the first bound at worst once in sixty thousand claims, and
-the second about never. Both are the log's admission and not the owner
+random: it meets the first bound about once in sixty thousand claims at
+worst, and the second about never. Both are the log's admission and not the owner
 rule's: a mirror and a witness do not hold a log to them, and a log replays a
 file that breaks them. Whoever is refused picks other digits (§21.8). What
 they do not bound is how much of a log is junk (`THREAT_MODEL.md` R58).
@@ -6506,8 +6506,8 @@ clear, and it stores nothing it does not serve: an `<entry>` is
 rule. Every route of §19.7 answers in that form, and a bucket's leaves carry
 the record, `ts`, `sig` and `audit` (§19.9). A resolver MUST resolve a handle
 by bucket: `/kt/v1/lookup` and `/kt/v1/history` name the label. `/health`
-says `"mode": "handles"`, and in `bucketFull` how many claims the log has
-refused so since it started.
+says `"mode": "handles"`, and in `bucketFull` how many claims it has refused
+`bucket_full` since it started.
 
 **Mirrors and witnesses.** A mirror of the handle log does §19.10's checks
 under these contexts, and holds every entry it replicates to the owner rule.

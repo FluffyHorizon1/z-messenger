@@ -48,7 +48,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const { verifyInclusion } = require('../lib/merkle.js');
 const {
@@ -505,12 +505,52 @@ test('5. 4096 labels in a bucket are served, 4097 are bucket_too_large, and the 
   } finally {
     await raised.stop();
   }
+  // Through the process an operator runs: unset is the default, and a value
+  // is the bound the log then keeps, the least and the most of them too.
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'z-kt-bound-'));
+  const line = (e, i) => JSON.stringify({ i, label: e.label.toString('base64'), v: e.version, vh: e.valueHash.toString('base64'), val: e.value.toString('base64'), ts: e.ts, sig: e.sig.toString('base64') });
+  fs.writeFileSync(path.join(data, 'entries.jsonl'), hlog.entries.slice(0, 962).map(line).join('\n') + '\n');
+  try {
+    for (const [value, refusal] of [['', null], ['262144', /more than 262144 bytes/], ['524288', /more than 524288 bytes/], ['4194304', null]]) {
+      const answer = await wholeLogServed(data, value);
+      if (refusal) assert.match(answer.message, refusal);
+      else assert.equal(answer.leaves.length, 962, `KT_MAX_BUCKET_BYTES='${value}'`);
+    }
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
   for (const bad of ['1MiB', '0', '262143', '4194305']) {
     const r = spawnSync(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, KT_MODE: 'handles', KT_EPHEMERAL: '1', KT_SEED: sha('a start').toString('hex'), KT_MAX_BUCKET_BYTES: bad }, encoding: 'utf8', timeout: 20_000 });
     assert.equal(r.status, 1, bad);
     assert.match(r.stderr, /KT_MAX_BUCKET_BYTES must be/, bad);
   }
 });
+
+/** What the handle log's own process, run on [data] with KT_MAX_BUCKET_BYTES=[value], answers when asked for all of it. */
+async function wholeLogServed(data, value) {
+  const c = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, KT_MODE: 'handles', KT_EPHEMERAL: '', KT_DATA: data, KT_PORT: '0', KT_MAX_HEAD_AGE_MIN: '0', KT_SEED: sha('a start').toString('hex'), KT_MAX_BUCKET_BYTES: value },
+  });
+  const gone = new Promise((resolve) => c.on('exit', resolve));
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let out = '';
+      const read = (b) => {
+        out += b;
+        const m = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(out);
+        if (m) resolve(m[1]);
+      };
+      c.stdout.on('data', read);
+      c.stderr.on('data', read);
+      gone.then((code) => reject(new Error(`it exited ${code}: ${out}`)));
+    });
+    return await (await fetch(`http://127.0.0.1:${port}/kt/v1/bucket?prefix=&bits=0`)).json();
+  } finally {
+    c.kill('SIGTERM');
+    await gone;
+  }
+}
 
 /** A handle log of [labels] claims and, by updates of the first, [entries] entries: every latest record a claim's size. */
 function claimsOnly(labels, entries) {
