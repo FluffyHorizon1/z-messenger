@@ -57,7 +57,31 @@
 //      breaks the rule does not load;
 //   9. whoever holds the owner key cannot keep the recovery out by spending
 //      the handle's day of publishes: a recover has a day's budget of its
-//      own, which only a recover — only the recovery key — spends.
+//      own, which only a recover — only the recovery key — spends;
+//  10. a claim leaves no bucket fuller than chance leaves an honest log's:
+//      the mean and five standard deviations, at the bits the log
+//      recommends once it is written and at each of up to five fewer, no
+//      more and no less. So labels claimed beside a handle are refused
+//      `bucket_full` once its bucket holds that many, and labels spread over
+//      a region of the label space once the region does, though no bucket in
+//      it is full; a claim anywhere else is accepted, and what the log holds
+//      already is its owners' to publish to; and with every bucket around a
+//      handle as full as claims can make it, the handle is still served,
+//      verified, at the recommended bits and at up to three fewer. 1,100
+//      labels that fall at random are never refused. The bits are those of
+//      the log's labels, not its entries, and of the log with the claim in
+//      it, on both sides of a doubling. A refusal spends none of the gates,
+//      the label's own day among them, and says no more than any other; and
+//      only a claim the log would accept is refused so — every other publish
+//      is refused by the rule it breaks. The bound is the publish route's —
+//      the log's own rule, which a mirror and a replay hold a log to, is as
+//      it was — and the handle log's alone;
+//  11. a claim may not share the first 48 bits of its label with one the log
+//      holds, in a log of any size, and may share 47;
+//  12. a reader that sizes its buckets as the app does finds what it asks for
+//      in a log of two handles that somebody has grown to a thousand as
+//      unevenly as claims allow, one half of the label space as full as it
+//      can be made and the other as empty.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -68,6 +92,7 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
 const { sha256 } = require('../lib/merkle.js');
+const { prefixHex } = require('../lib/smt.js');
 const {
   KtLog,
   MemoryStore,
@@ -83,9 +108,12 @@ const {
   sealValue,
   makePublish,
   verify,
+  labelFor,
+  bucketBits,
+  verifyBucketAnswer,
 } = require('../lib/log.js');
 const h = require('../lib/handles.js');
-const { createServer } = require('../server.js');
+const { createServer, claimOverfills } = require('../server.js');
 const { Mirror, Divergence, makeFetchJson } = require('../lib/mirror.js');
 
 const seed = (s) => crypto.createHash('sha256').update(`handle mode: ${s}`).digest();
@@ -114,8 +142,8 @@ function handleLog(store = new MemoryStore()) {
   return new KtLog({ store, signingKey: logKey, mode: 'handles', now });
 }
 
-async function serve(log) {
-  const { httpServer } = createServer({ log, ...OPEN });
+async function serve(log, opts = {}) {
+  const { httpServer } = createServer({ log, ...OPEN, ...opts });
   await new Promise((r) => httpServer.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${httpServer.address().port}`;
   return {
@@ -127,7 +155,7 @@ async function serve(log) {
     publish: async (p) => {
       const body = typeof p === 'string' ? p : JSON.stringify(h.handlePublishJson(p));
       const r = await fetch(base + '/kt/v1/publish', { method: 'POST', body });
-      return { status: r.status, body: await r.json() };
+      return { status: r.status, body: await r.json(), headers: [...r.headers.keys()] };
     },
     stop: async () => {
       httpServer.closeAllConnections();
@@ -816,5 +844,386 @@ test('9. whoever holds the owner key cannot spend the handle\'s publishes to kee
   } finally {
     httpServer.closeAllConnections();
     await new Promise((r) => httpServer.close(r));
+  }
+});
+
+// --- 10 -----------------------------------------------------------------------
+
+/** A label with [of]'s first [bits] bits and [name]'s after them: one in [of]'s bucket at up to [bits] bits. */
+function beside(of, bits, name) {
+  const l = seed(`a label beside another: ${name}`);
+  for (let d = 0; d < bits; d++) {
+    const m = 1 << (7 - (d & 7));
+    l[d >> 3] = (l[d >> 3] & ~m) | (of[d >> 3] & m);
+  }
+  return l;
+}
+
+/** The label whose first [bits] bits are the number [n], and its others zero. */
+function region(n, bits) {
+  const l = Buffer.alloc(32);
+  l.writeUInt32BE(bits === 0 ? 0 : (n << (32 - bits)) >>> 0);
+  return l;
+}
+
+const junkKey = key('whoever claims junk');
+const junk = (l, k = junkKey) => h.makeHandlePublish({ label: l, version: 1, ownerKey: k, k: 'claim', introSeed: seed('junk'), rc });
+
+/**
+ * The most labels a claim may leave in a bucket at [bits] bits, in a log it
+ * leaves with [labels]: the criterion's own arithmetic, not the server's.
+ */
+const most = (labels, bits) => Math.floor(labels / 2 ** bits + 5 * Math.sqrt(labels / 2 ** bits));
+const held = (log, l, bits) => log.map.bucket(l, bits).leaves.length;
+
+test('10. a claim leaves no bucket fuller than an honest log\'s, so junk beside a handle cannot make its buckets unanswerable', async () => {
+  t = T0;
+  const log = handleLog();
+  const s = await serve(log);
+  try {
+    // An honest log first, claimed through the route: handles whose labels
+    // fall where a hash puts them. None is refused, at any of the bits the
+    // log recommends on the way (0 to 5).
+    const recommended = new Set();
+    for (let i = 0; i < 1100; i += 50) {
+      const answers = await Promise.all(Array.from({ length: 50 }, (_, n) => s.publish(junk(seed(`an honest label ${i + n}`)))));
+      for (const a of answers) assert.equal(a.status, 201, `an honest claim: ${JSON.stringify(a.body)}`);
+      recommended.add(bucketBits(log.map.size));
+    }
+    assert.deepEqual([...recommended].sort(), [0, 1, 2, 3, 4, 5]);
+
+    // Junk beside a handle: labels with its first 24 bits. Its bucket takes
+    // them until it is as full as chance might have left it, and no more.
+    const target = seed('an honest label 7');
+    const r = 5;
+    const before = held(log, target, r);
+    let taken = 0;
+    let a = await s.publish(junk(beside(target, 24, `junk ${taken}`)));
+    for (; a.status === 201 && taken < 400; a = await s.publish(junk(beside(target, 24, `junk ${taken}`)))) taken++;
+    assert.equal(a.status, 400, `after ${taken} claims beside one handle: ${JSON.stringify(a.body)}`);
+    assert.equal(a.body.error, 'bucket_full');
+    assert.match(a.body.message, /choose other digits/);
+    assert.equal(bucketBits(log.map.size + 1), r);
+    assert.ok(taken > 10, `an ordinary bucket has room: ${before} labels, and ${taken} more`);
+    assert.equal(held(log, target, r), most(log.map.size + 1, r), 'full is the mean and five standard deviations');
+    // Wherever in the bucket a label falls; and nothing refused is written.
+    const size = log.map.size;
+    for (let i = 0; i < 20; i++) {
+      const again = await s.publish(junk(beside(target, i % 2 ? 24 : r, `more ${i}`)));
+      assert.deepEqual([again.status, again.body.error], [400, 'bucket_full']);
+    }
+    assert.deepEqual([log.map.size, log.sth().size], [size, size]);
+    assert.equal((await s.get('/health')).body.bucketFull, 21, 'and the operator is told how many');
+    // Next door there is room, and what the bucket holds is its owners' still.
+    const nextDoor = region(target.readUInt32BE(0) >>> (32 - r) ^ 1, r);
+    assert.equal((await s.publish(junk(beside(nextDoor, r, 'next door')))).status, 201);
+    const own = h.makeHandlePublish({ label: target, version: 2, ownerKey: junkKey, k: 'update', introSeed: seed('a new inbox'), rc });
+    assert.equal((await s.publish(own)).status, 201, 'the handle\'s own update, in a full bucket');
+    const someoneElse = await s.publish(junk(target, key('someone else')));
+    assert.deepEqual([someoneElse.status, someoneElse.body.error], [409, 'taken'], 'and a claim of a label it holds is taken, full or not');
+    // What the log would not have accepted anyway is refused as it was: an
+    // update or a recover before any claim, and a claim that is not version 1.
+    const never = beside(target, 24, 'never claimed');
+    const otherwise = async (o) => {
+      const b = await s.publish(h.makeHandlePublish({ label: never, version: 2, ownerKey: junkKey, k: 'update', introSeed: seed('junk'), rc, ...o }));
+      return [b.status, b.body.error];
+    };
+    assert.deepEqual(await otherwise({}), [403, 'owner_rule']);
+    assert.deepEqual(await otherwise({ k: 'recover', recoveryKey: recovery }), [403, 'owner_rule']);
+    assert.deepEqual(await otherwise({ k: 'claim' }), [409, 'stale_version']);
+
+    // Junk spread over a quarter of the label space, as evenly as can be:
+    // the quarter fills, and refuses, while every bucket in it has room.
+    const quarter = target.readUInt32BE(0) >>> 30 ^ 2;
+    let last = null;
+    for (let i = 0; i < 2000 && last === null; i++) {
+      const l = beside(region(quarter * 8 + (i % 8), r), r, `spread ${i}`);
+      if (held(log, l, r) + 1 > most(log.map.size + 1, r) - 5) continue; // near full on its own: not what is asked here
+      const b = await s.publish(junk(l));
+      if (b.status !== 201) last = { l, b };
+    }
+    assert.ok(last !== null, 'a quarter of the label space takes any number of labels');
+    assert.deepEqual([last.b.status, last.b.body.error], [400, 'bucket_full']);
+    assert.ok(held(log, last.l, r) + 1 < most(log.map.size + 1, r), 'its bucket has room');
+    assert.equal(held(log, last.l, 2), most(log.map.size + 1, 2), 'its quarter has none');
+  } finally {
+    await s.stop();
+  }
+
+  // Everything around a handle as full as claims can make it: a log one label
+  // short of recommending finer buckets, and the handle's half of it at its
+  // most, 624 labels of 1,023. The handle is served at the recommended bits
+  // and at each of three fewer, every answer verified.
+  const full = handleLog();
+  full.publish(claim());
+  const mine = label.toString('base64');
+  const half = label.readUInt32BE(0) >>> 31;
+  const f = await serve(full);
+  try {
+    const put = async (n, name) => assert.equal((await f.publish(junk(beside(region(n, 4), 4, name)))).status, 201, `${name}: ${full.map.size} labels`);
+    for (let i = 0; i < 399; i++) {
+      await put((half ^ 1) * 8 + (i % 8), `the other half ${i}`);
+      if (i > 0) await put(half * 8 + (i % 8), `this half ${i}`); // and the handle makes 399
+    }
+    for (let i = 399; i < 624; i++) await put(half * 8 + (i % 8), `this half ${i}`);
+    assert.deepEqual([full.map.size, bucketBits(1023), held(full, label, 1)], [1023, 4, most(1023, 1)]);
+    for (const bits of [4, 3, 2, 1]) {
+      const prefix = prefixHex(label, bits);
+      const q = await f.get(`/kt/v1/bucket?prefix=${prefix}&bits=${bits}`);
+      assert.equal(q.status, 200, `at ${bits} bits, ${held(full, label, bits)} labels: ${JSON.stringify(q.body).slice(0, 200)}`);
+      assert.ok(q.body.leaves.some((l) => l.label === mine), `the handle is in its bucket at ${bits} bits`);
+      verifyBucketAnswer({ mode: 'handles', logPub: full.publicKey, asked: [{ prefix, bits }], json: q.body });
+    }
+  } finally {
+    await f.stop();
+  }
+
+  // At each of up to five fewer bits, no more and no less, whatever the size
+  // of the log: what the rule asks a map of [size] labels, and that a bucket
+  // at its most is refused at each of them.
+  const asks = (size, fullAt = null) => {
+    const asked = [];
+    const map = { size, bucket: (_, bits, max) => (asked.push([bits, max]), bits === fullAt ? null : {}) };
+    return { refused: claimOverfills(map, label), asked: asked.filter(([bits]) => bits !== 48) };
+  };
+  for (const [size, bits] of [[0, []], [62, []], [63, [1]], [1099, [5, 4, 3, 2, 1]], [2047, [6, 5, 4, 3, 2, 1]], [5000, [7, 6, 5, 4, 3, 2]], [2 ** 20, [15, 14, 13, 12, 11, 10]]]) {
+    assert.deepEqual(asks(size).asked, bits.map((b) => [b, most(size + 1, b) - 1]), `a claim on a log of ${size} labels`);
+    assert.equal(asks(size).refused, false);
+    for (const b of bits) assert.equal(asks(size, b).refused, true, `full at ${b} bits`);
+  }
+  // And in numbers, just under a doubling, where a bucket may hold the most:
+  // 103 labels at the recommended bits, 184, 335 and 625 at the next three.
+  // The first three fit an answer of 1 MiB in a log of 2^30 entries were
+  // every one a recover, and the fourth in one of 2^19.
+  assert.deepEqual(asks(2 ** 24 - 2).asked.map(([, max]) => max + 1), [103, 184, 335, 625, 1183, 2274]);
+  for (const [labels, levels] of [[103, 30], [184, 30], [335, 30], [625, 19]]) assert.ok(labels * (772 + 47 * levels) <= 1024 * 1024, `${labels} labels`);
+
+  // Which bits. A log of [ones] labels in the upper half of the space and,
+  // in the lower, [z00] in one quarter and [z01] in the other.
+  const shaped = (ones, z00, z01) => {
+    const l = handleLog();
+    for (let i = 0; i < ones; i++) l.publish(junk(beside(region(1, 1), 1, `one ${i}`)));
+    for (let i = 0; i < z00; i++) l.publish(junk(beside(region(0, 2), 2, `00 ${i}`)));
+    for (let i = 0; i < z01; i++) l.publish(junk(beside(region(1, 2), 2, `01 ${i}`)));
+    return l;
+  };
+  const answer = async (l, p, opts) => {
+    const z = await serve(l, { now, ...opts });
+    try {
+      return await z.publish(p);
+    } finally {
+      await z.stop();
+    }
+  };
+  // The bits recommended with the claim in the log, and not one claim later:
+  // 126 labels, 103 of them in the lower half, which is the most at one bit.
+  const short = shaped(23, 60, 43);
+  assert.deepEqual([short.map.size, bucketBits(127), bucketBits(128), most(127, 1), most(128, 1)], [126, 1, 2, 103, 104]);
+  assert.equal((await answer(short, junk(beside(region(1, 2), 2, 'the 104th')))).body.error, 'bucket_full');
+  // Nor one claim earlier: the 128th label makes the log recommend two bits,
+  // and at two bits, and at one with 128 in the log, there is room for it.
+  const doubling = shaped(24, 60, 43);
+  assert.equal(doubling.map.size, 127);
+  assert.equal((await answer(doubling, junk(beside(region(1, 2), 2, 'the 128th')))).status, 201, 'the claim that doubles the log');
+  assert.equal(bucketBits(doubling.map.size), 2);
+  // The log's labels, not its entries: 300 handles republished twice are 900
+  // entries, and a log of 900 labels would leave a bucket of 3 bits 165.
+  const republished = handleLog();
+  for (let i = 0; i < 300; i++) republished.publish(junk(seed(`republished ${i}`)));
+  for (let i = 0; i < 300; i++) for (const version of [2, 3]) republished.publish(h.makeHandlePublish({ label: seed(`republished ${i}`), version, ownerKey: junkKey, k: 'update', introSeed: seed('junk'), rc }));
+  assert.deepEqual([republished.map.size, republished.size, bucketBits(300)], [300, 900, 3]);
+  const e = await serve(republished);
+  try {
+    let n = 0;
+    while (n < 200 && (await e.publish(junk(beside(seed('republished 0'), 24, `beside ${n}`)))).status === 201) n++;
+    assert.equal(held(republished, seed('republished 0'), 3), most(republished.map.size + 1, 3));
+  } finally {
+    await e.stop();
+  }
+
+  // A refusal spends no gate. Two publishes a minute from one address, two
+  // new handles a minute, two in total, two a day for one handle, and a clock
+  // that does not move: a dozen refusals leave all of it — the same label's
+  // day among it — the two claims the log accepts spend it, and a third is
+  // told to wait. A refusal carries what a `taken` one does, and no
+  // retry-after: waiting is not what it asks for.
+  const tight = await serve(short, { publishPerMinute: 2, publishPerMinuteTotal: 2, publishPerAccountPerDay: 2, newAccountsPerMinute: 2, newAccountsPerAddressPerMinute: 2, now });
+  try {
+    const twice = junk(beside(region(1, 2), 2, 'the same label each time'));
+    let headers;
+    for (let i = 0; i < 12; i++) {
+      const b = await tight.publish(i < 6 ? twice : junk(beside(region(1, 2), 2, `refused ${i}`)));
+      assert.deepEqual([b.status, b.body.error], [400, 'bucket_full'], `refused by the bucket, not by a gate it emptied: ${JSON.stringify(b.body)}`);
+      headers = b.headers;
+    }
+    const heldAlready = await tight.publish(junk(beside(region(0, 2), 2, '00 0'), key('someone else')));
+    assert.equal(heldAlready.body.error, 'taken');
+    assert.deepEqual(headers, heldAlready.headers);
+    assert.ok(!headers.includes('retry-after'));
+    const elsewhere = (n) => tight.publish(junk(beside(region(1, 1), 1, `elsewhere ${n}`)));
+    assert.deepEqual([(await elsewhere(1)).status, (await elsewhere(2)).status, (await elsewhere(3)).status], [201, 201, 429]);
+  } finally {
+    await tight.stop();
+  }
+
+  // The bound is the route's. A label it refuses is one the log itself still
+  // accepts, from a file as from a mirror, so a log that filled a bucket
+  // before it had this bound opens and is followed.
+  const beyond = doubling.map.size;
+  for (let i = 0; i < 80; i++) doubling.publish(junk(beside(region(0, 2), 24, `past the route ${i}`)));
+  assert.equal(doubling.map.size, beyond + 80);
+
+  // And the handle log's alone. In the key-transparency log a label is the
+  // hash of the key that signs for it, and none is refused for where it
+  // falls: 130 accounts in one quarter of the label space are all accepted.
+  const kt = new KtLog({ store: new MemoryStore(), signingKey: logKey });
+  const k = await serve(kt);
+  try {
+    let made = 0;
+    for (let i = 0; made < 130; i++) {
+      const acct = key(`an account ${i}`);
+      if (prefixHex(labelFor(rawPublicKey(acct)), 2) !== '0') continue;
+      const p = makePublish(acct, { version: 1, fp: Buffer.alloc(16), value: sealValue(rawPublicKey(acct), Buffer.from('{}')) });
+      const body = JSON.stringify({ acct: p.acct.toString('base64'), v: p.version, fp: p.fp.toString('base64'), value: p.value.toString('base64'), sig: p.sig.toString('base64') });
+      const b = await k.publish(body);
+      assert.equal(b.status, 201, `account ${++made} in one quarter: ${JSON.stringify(b.body)}`);
+    }
+    assert.equal((await k.get('/kt/v1/bucket?prefix=0&bits=2')).body.leaves.length, 130);
+    assert.ok(!('bucketFull' in (await k.get('/health')).body));
+  } finally {
+    await k.stop();
+  }
+});
+
+// --- 11 -----------------------------------------------------------------------
+
+test('11. a claim may not share the first 48 bits of its label with one the log holds', async () => {
+  t = T0;
+  const log = handleLog();
+  log.publish(claim());
+  const s = await serve(log);
+  try {
+    // Two labels cost the map a node for every bit they go on sharing past
+    // the rest of the log, for good; the log is too small here for any bucket
+    // to be full.
+    for (const bits of [255, 128, 49, 48]) {
+      const b = await s.publish(junk(across(beside(label, bits, `sharing ${bits}`), bits)));
+      assert.deepEqual([b.status, b.body.error], [400, 'bucket_full'], `sharing ${bits} bits`);
+    }
+    assert.equal(log.map.size, 1);
+    for (const bits of [47, 24, 0]) {
+      const b = await s.publish(junk(across(beside(label, bits, `sharing ${bits}`), bits)));
+      assert.equal(b.status, 201, `sharing ${bits} bits: ${JSON.stringify(b.body)}`);
+    }
+    assert.equal((await s.publish(update(2))).status, 201, 'the label itself is its owner\'s still');
+  } finally {
+    await s.stop();
+  }
+});
+
+/** [l] with bit [d] turned over, so that it shares exactly [d] bits with whatever [l] shared [d] or more with. */
+function across(l, d) {
+  const out = Buffer.from(l);
+  if (((l[d >> 3] ^ label[d >> 3]) >> (7 - (d & 7))) & 1) return out;
+  out[d >> 3] ^= 1 << (7 - (d & 7));
+  return out;
+}
+
+// --- 12 -----------------------------------------------------------------------
+
+/**
+ * A lookup as the app makes one: `_resolveHead` and `_probeBits` in
+ * app/lib/core/handles.dart, over the rules of app/lib/core/handle_lookups.dart
+ * — a bucket size counted from random buckets, or remembered; the label's
+ * bucket asked among three decoys'; and one more try, with a fresh count,
+ * when any is refused. [mem] is what the install remembers. Returns whether
+ * the label is in its bucket, or null when a bucket it needed was refused.
+ * [draw] gives it its random labels.
+ */
+async function lookup(s, l, mem, draw) {
+  const bitsFor = (labels) => (labels < 64 ? 0 : Math.min(24, Math.floor(Math.log2(labels)) - 5));
+  const ask = async (at, bits) => {
+    const r = await s.get(`/kt/v1/bucket?prefix=${prefixHex(at, bits)}&bits=${bits}`);
+    if (r.status === 200) return r.body.leaves.map((x) => x.label);
+    assert.equal(r.body.error, 'bucket_too_large');
+    return null;
+  };
+  const head = (await s.get('/kt/v1/sth')).body;
+  const bySize = bitsFor(head.size);
+  const probe = async () => {
+    let k = bySize;
+    for (let step = 0; step < 8; step++) {
+      const n = (await ask(draw(), k))?.length;
+      if (n === undefined) {
+        if (k >= 24) return null;
+        k++;
+      } else if (n >= 32 || k === 0) {
+        return Math.min(bySize, bitsFor(n * 2 ** k));
+      } else {
+        k = Math.max(0, k - (n === 0 ? 5 : Math.ceil(Math.log2(32 / n))));
+      }
+    }
+    return null;
+  };
+  const decoys = [draw(), draw(), draw()];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (mem.bits === null) mem.bits = await probe();
+    if (mem.bits === null) return null;
+    const k = Math.min(mem.bits, bySize, head.bucketBits);
+    const asked = new Map([l, ...decoys].map((x) => [prefixHex(x, k), x]));
+    const answers = await Promise.all([...asked.values()].map((x) => ask(x, k)));
+    if (!answers.includes(null)) return answers.some((labels) => labels.includes(l.toString('base64')));
+    mem.bits = null;
+  }
+  return null;
+}
+
+test('12. a reader that sizes its buckets as the app does is answered, in a log grown as unevenly as claims allow', async () => {
+  t = T0;
+  const log = handleLog();
+  log.publish(claim());
+  log.publish(claim({ label: other, ownerKey: evil }));
+  // A thousand claims: each in the lower half of the label space if the log
+  // takes it there, and in the upper if it does not.
+  const accepted = [];
+  const claims = await serve(log);
+  try {
+    const put = async (n, name) => {
+      const l = beside(region(n, 4), 4, name);
+      const ok = (await claims.publish(junk(l))).status === 201;
+      if (ok) accepted.push(l);
+      return ok;
+    };
+    for (let i = 0; accepted.length < 1000 && i < 2000; i++) {
+      if (!(await put(i % 8, `lower ${i}`))) await put(8 + (i % 8), `upper ${i}`);
+    }
+    assert.equal(accepted.length, 1000);
+  } finally {
+    await claims.stop();
+  }
+  // Then each updated three times, since updates make the log look larger
+  // than its labels. Between two servers, not under one: a loop this long
+  // outlasts an idle connection, and the next request would find it closing.
+  for (const version of [2, 3, 4]) for (const l of accepted) log.publish(h.makeHandlePublish({ label: l, version, ownerKey: junkKey, k: 'update', introSeed: seed('junk'), rc }));
+
+  const s = await serve(log);
+  let drawn = 0;
+  const draw = () => seed(`a label drawn at random ${drawn++}`);
+  try {
+    assert.equal((await s.get('/kt/v1/bucket?prefix=&bits=0')).body.error, 'bucket_too_large', 'a log too large to be read whole');
+    // Forty installs that have never looked a handle up, and forty that did
+    // when the log held two and remember asking for all of it: each looks up
+    // one of the two handles or one nobody has.
+    let unanswered = 0;
+    for (let i = 0; i < 80; i++) {
+      const l = [label, other, seed(`nobody's ${i}`)][i % 3];
+      const found = await lookup(s, l, { bits: i % 2 ? 0 : null }, draw);
+      if (found === null) unanswered++;
+      else assert.equal(found, i % 3 !== 2, 'the two handles are found, and a name nobody has is not');
+    }
+    const lower = held(log, region(0, 1), 1);
+    assert.equal(unanswered, 0, `${unanswered} of 80 lookups were refused, with ${lower} labels in one half and ${log.map.size - lower} in the other`);
+  } finally {
+    await s.stop();
   }
 });
