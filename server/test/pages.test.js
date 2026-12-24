@@ -452,19 +452,26 @@ test('copy matches what this version of the app actually does', async () => {
 test('the privacy policy says what a live handle sends, and who sees it', async () => {
   // From 4.11.0 the app pins the handle log and its witness
   // (HandleConfig.defaults in app/lib/core/handles.dart). A phone that holds
-  // a live handle reads the handle's record from the log before every read
-  // of its inbox — 3 to 30 seconds after the app comes to the front, then
-  // every 10 to 20 minutes while it stays there (handleDrainEvery,
-  // handleJittered) — and reuses a witness record that checked out in the
-  // last ten minutes (handleWitnessReuse), which it holds in memory
-  // (_witnessHeld), so not across a restart. A request sent on a head the
-  // witness's record did not cover keeps that head (_keepUnwitnessed), on any
-  // device, and the head is checked on its own, twice at most (_checkBack):
-  // the log's head and the witness's record fetched afresh, 20 to 30 minutes
+  // a handle reads its record from the log when the handle's screen opens and
+  // before each change (refresh, _update), and, while the handle is live
+  // (_shouldDrain), before every read of its inbox — 3 to 30 seconds after
+  // the app comes to the front, then every 10 to 20 minutes while it stays
+  // there (handleDrainEvery, handleJittered). Each of those reads, like a
+  // lookup, reuses a witness record that checked out in the last ten minutes
+  // (handleWitnessReuse), which the app holds in memory (_witnessHeld), so
+  // not across a restart. A request sent on a head the record the app held
+  // did not cover keeps that head (_keepUnwitnessed), on any device. Every
+  // later read of the log is held to it (_holdKept; handle_lookup_test 29),
+  // and it is checked on its own as well, twice at most (_checkBack): the
+  // log's head and the witness's record fetched afresh, 20 to 30 minutes
   // after the request (handleWitnessCheckBack, handleWitnessCheckBackMax)
-  // and at 30 days (handleWitnessKeepFor), each at the first moment in front
-  // after that, a check without its answers tried again at most every ten
-  // minutes (handleWitnessCheckAgain) for a day (handleWitnessCheckFor). A
+  // and 30 days after the lookup (handleWitnessKeepFor), each at the first
+  // moment in front after that. A check without all its answers is tried
+  // again at most every ten minutes (handleWitnessCheckAgain), and given up
+  // on when a try 24 hours or more after the first that failed fails too
+  // (handleWitnessCheckFor; handle_lookup_test 37): days later, if the app
+  // was closed meanwhile. The size of the head such a check is held from
+  // tells the log's operator that a request was sent (docs/DATA_MAP.md). A
   // lookup asks up to four buckets
   // (handleDecoys = 3, handleLookupBuckets). handleBitsFor is 0 below 64
   // labels, and at k = 0 those buckets are the one bucket that is the whole
@@ -477,7 +484,7 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the scope line names the handle log and its witness');
   assert.ok(/log's operator also sees your IP address each time the phone that holds a handle reads the handle's inbox/.test(privacy),
     'the handle log is asked at every read of a holder\'s inbox, not only the witness');
-  assert.ok(/a phone that holds a handle contacts both about every 15 minutes while the app is open/.test(privacy),
+  assert.ok(/a phone that holds a handle taking requests contacts both about every 15 minutes while the app is open/.test(privacy),
     'the choices list says a holder contacts the log as well as the witness');
   assert.ok(/if you never claim or look up a handle, nothing goes to the handle log/.test(privacy),
     'the choices list does not treat claiming as the only contact');
@@ -499,16 +506,24 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the reuse does not outlast the run of the app that fetched the record');
   assert.ok(!/at most once in ten minutes/.test(privacy),
     'the witness is asked again after a restart, and afresh at a request\'s check');
-  assert.ok(/\(the witness, by the same rule, before each read of the handle's inbox\), and when the app reads its own record\./.test(privacy),
-    'before a holder\'s read of its inbox the witness is asked by the rule a lookup follows');
+  assert.ok(/The phone that holds a handle reads the log when you open the handle's screen and before each change, and, if the handle is taking requests, about every 15 minutes while the app is open, before each read of its inbox\./.test(privacy),
+    'a paused handle\'s inbox is not read, but its screen and a change to it read the log');
+  assert.ok(/The witness is asked at each of those reads, by the same rule\./.test(privacy),
+    'the witness is asked when the holder reads its own record, not only before its inbox');
   assert.ok(!/when it checks a request it sent/.test(privacy),
     'a request\'s check is not only the handle holder\'s');
-  assert.ok(/On any device, a request you send may rest on an answer from the log that the witness had not yet confirmed\. The app checks such an answer later, at most twice/.test(privacy),
-    'a head is kept only for a request sent on an answer the record did not cover, on any device');
-  assert.ok(/the first time it is open 20 to 30 minutes or more after the request, and again the first time it is open more than 30 days after, unless it has been settled by then/.test(privacy),
+  assert.ok(/If you send a request to a handle before the app has seen the witness confirm the log's answer, the app, on whichever device sent it, checks that answer again each time it reads the log, until it is settled, and at most twice on its own:/.test(privacy),
+    'a kept head is checked at every later read of the log; only its own checks are two at most');
+  assert.ok(!/checks such an answer later, at most twice/.test(privacy),
+    'the two checks of its own are not the only ones');
+  assert.ok(/on its own: the first time it is open 20 to 30 minutes or more after the request, and again the first time it is open about 30 days or more after\. Each check of its own asks/.test(privacy),
     'when a kept head is checked on its own');
-  assert.ok(/one that gets no answer is tried again while the app is open, at most every ten minutes, for a day/.test(privacy),
-    'a check without its answers is tried again');
+  assert.ok(/one that does not get all its answers is tried again while the app is open, at most every ten minutes, and given up only when a try a day or more after the first failed one fails too\./.test(privacy),
+    'a check without all its answers is given up only when a try a day or more on fails too');
+  assert.ok(!/at most every ten minutes, for a day/.test(privacy),
+    'the trying does not stop after a day when the app was closed in between');
+  assert.ok(/From these checks the log's operator can tell that a request was sent, and roughly when\./.test(privacy),
+    'what the checks tell the log\'s operator');
   assert.ok(/not the handle's name/.test(privacy),
     'the relay stores the introduction mailbox, not the handle text');
   assert.ok(/the handle log and its witness — is reached through Cloudflare/.test(privacy),

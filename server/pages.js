@@ -1393,19 +1393,22 @@ const PRIVACY_HTML = page(
   is asked for its latest record when a lookup has none from the last ten
   minutes, and a record that checked out is reused until then. The app holds
   that record in memory only, so after it is restarted the next lookup asks
-  the witness again. On the phone
-  that holds a handle, the app still reads the log about every 15 minutes
-  while the app is open (the witness, by the same rule, before each read of
-  the handle's inbox), and when the app reads its own record. On any device, a
-  request you send may rest on an answer from the log that the witness had not
-  yet confirmed. The app checks such an answer later, at most twice: the first
-  time it is open 20 to 30 minutes or more after the request, and again the
-  first time it is open more than 30 days after, unless it has been settled
-  by then. Each check asks the handle log for its head and the proofs, and asks
-  the witness for a fresh record; one that gets no answer is tried again while
-  the app is open, at most every ten minutes, for a day. So the log's
-  operator and the witness's host each see your IP address and roughly when
-  the app is open;
+  the witness again. The phone that holds a handle reads the log when you open
+  the handle's screen and before each change, and, if the handle is taking
+  requests, about every 15 minutes while the app is open, before each read of
+  its inbox. The witness is asked at each of those reads, by the same rule. If
+  you send a request to a handle before the app has seen the witness confirm
+  the log's answer, the app, on whichever device sent it, checks that answer
+  again each time it reads the log, until it is settled, and at most twice on
+  its own: the first time it is open 20 to 30 minutes or more after the
+  request, and again the first time it is open about 30 days or more after.
+  Each check of its own asks the handle log for its head and the proofs, and
+  asks the witness for a fresh record; one that does not get all its answers is
+  tried again while the app is open, at most every ten minutes, and given up
+  only when a try a day or more after the first failed one fails too. From
+  these checks the log's operator can tell that a request was sent, and
+  roughly when. So the log's operator and the witness's host each see your
+  IP address and roughly when the app is open;
   the witness never sees which handle. Nothing goes to either if
   you never claim or look up a handle. Requests to your handle go to an inbox at the relay made for
   the handle, not to your own mailbox. The relay stores that inbox as a
@@ -1480,7 +1483,8 @@ const PRIVACY_HTML = page(
     once Developer mode is on.</li>
     <li>Handles are optional: if you never claim or look up a handle, nothing
     goes to the handle log or its witness, and a phone that holds a handle
-    contacts both about every 15 minutes while the app is open; the witness
+    taking requests contacts both about every 15 minutes while the app is
+    open; the witness
     is a separate service run by the same operator, and both see your IP
     address.</li>
     <li><a href="/self-host">Point the app at your own relay</a> so no traffic

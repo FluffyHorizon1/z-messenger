@@ -131,7 +131,8 @@ until 4.10.0 it had none and said handles were unavailable. If you claim a
 handle, or look one up, **the handle service**, and Cloudflare in front of
 it (R44), sees the address each claim, change and lookup comes from; on the
 phone that holds a handle, it also sees the address Z reads the handle's
-record from before each read of the handle's inbox, a few seconds after Z
+record from: when the handle's screen opens and, if the handle is taking
+requests, before each read of its inbox, a few seconds after Z
 comes to the front and then about every 15 minutes while it is open. A
 lookup names up to four groups of 32 to 64 handles, counted by the app
 rather than taken from the service — or every handle in the log, while it
@@ -140,7 +141,10 @@ asked and not who asked (though two of your devices, or a reinstall without
 a backup, looking up one handle share only its group); a service that claims
 handles of its own makes the groups smaller than they look, and one that
 changes who holds a handle is caught only by someone who looked it up
-before. And the relay sees how many requests your handle's inbox receives
+before. If you send a request on an answer Z has not seen the service's
+witness confirm, Z checks that answer again later, and from those checks the
+service can tell that a request was sent, and roughly when. And the relay
+sees how many requests your handle's inbox receives
 and the address your phone reads them from, the same address your own
 mailbox is held open from (R47, R49). The relay stores that inbox as a
 routing id and a difficulty, not the handle's name, and it is never

@@ -136,20 +136,23 @@ at other addresses, and those addresses are not required to be https: whoever
 is on that path can read the requests.) The handle service keeps every handle's
 public record for good, and sees the network address a claim or a lookup comes
 from — and, on
-the phone that holds a handle, the address Z reads the handle's record from
-before each read of the handle's inbox, a few seconds after Z comes to the
-front and then about every 15 minutes while it is open. The handle service's
+the phone that holds a handle, the address Z reads the handle's record from:
+when the handle's screen opens, before each change and, if the handle is
+taking requests, before each read of its inbox, a few seconds after Z comes to
+the front and then about every 15 minutes while it is open. The handle service's
 witness is asked for its record as well: a lookup or one of those reads reuses
 one from the last ten minutes that checked out, which Z holds in memory only,
 so it asks again after a restart. Its host too sees your address and roughly
 when Z is open — never which handle. The same operator runs it; see
-`docs/DATA_MAP.md`. A request you send may rest on an answer the witness had
-not yet confirmed. Z checks such an answer later, on any device and at most
-twice — the first time it is open 20 to 30 minutes or more after the request,
-and again the first time it is open more than 30 days after, unless it has been
-settled by then — and asks both the handle service and its witness, the
-witness for a fresh record. A check that gets no answer is tried again while Z
-is open, at most every ten minutes, for a day.
+`docs/DATA_MAP.md`. If you send a request to a handle before Z has seen the
+witness confirm the handle service's answer, Z, on whichever device sent it,
+checks that answer again each time it reads from the handle service, until it
+is settled, and at most twice on its own: the first time it is open 20 to 30
+minutes or more after the request, and again the first time it is open about
+30 days or more after. Each check of its own asks both the handle service and
+its witness, the witness for a fresh record; one that does not get all its
+answers is tried again while Z is open, at most every ten minutes, and given
+up only when a try a day or more after the first failed one fails too.
 If you never claim or look up a handle, nothing goes to either. A request through a handle is an ordinary contact
 request, so it is not post-quantum protected; messages in a conversation are,
 after its first exchange.
@@ -256,7 +259,8 @@ reads the handle's record before opening its inbox.
   your devices, or a reinstall without a backup, look up the same handle:
   each picks its own groups, and the one they share is that handle's. A
   service that claims handles of its own can make the groups smaller than
-  they look. If
+  they look. From Z's checks of an answer you sent a request on (above), it
+  can tell that a request was sent, and roughly when. If
   it changes who holds a handle you looked up before, without that handle's
   recovery code, your phone says so and sends nothing; the first time you
   look a handle up, it cannot tell.
