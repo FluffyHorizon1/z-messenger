@@ -1669,7 +1669,7 @@ jobs:
       - name: Publish release — checksums and desktop bundles (draft)
         id: publish_meta
         continue-on-error: true
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           generate_release_notes: true
@@ -1684,7 +1684,7 @@ jobs:
             release/z-windows-x64.zip
       - name: Publish release — checksums and desktop bundles, second attempt (draft)
         if: steps.publish_meta.outcome == 'failure'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           generate_release_notes: true
@@ -1700,7 +1700,7 @@ jobs:
       - name: Publish release — split APKs (draft)
         id: publish_split
         continue-on-error: true
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           fail_on_unmatched_files: true
@@ -1711,7 +1711,7 @@ jobs:
             release/app-x86_64-release.apk
       - name: Publish release — split APKs, second attempt (draft)
         if: steps.publish_split.outcome == 'failure'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           fail_on_unmatched_files: true
@@ -1723,7 +1723,7 @@ jobs:
       - name: Publish release — universal APK and bundle (draft)
         id: publish_big
         continue-on-error: true
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           fail_on_unmatched_files: true
@@ -1733,7 +1733,7 @@ jobs:
             release/app-release.aab
       - name: Publish release — universal APK and bundle, second attempt (draft)
         if: steps.publish_big.outcome == 'failure'
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           draft: true
           fail_on_unmatched_files: true
