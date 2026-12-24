@@ -69,8 +69,11 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
+
+import 'support/fake_file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:z_protocol/z_protocol.dart';
@@ -81,6 +84,7 @@ import 'package:zapp/core/key_transparency.dart';
 import 'package:zapp/core/models.dart';
 import 'package:zapp/core/prefs.dart';
 import 'package:zapp/core/push_service.dart';
+import 'package:zapp/core/secure_storage.dart';
 import 'package:zapp/core/transport.dart';
 import 'package:zapp/core/vault.dart';
 import 'package:zapp/l10n/app_localizations.dart';
@@ -99,56 +103,38 @@ import 'package:zapp/ui/unlock_screen.dart';
 /// The file picker as Android's hands a pick over (file_picker 8.3.7): the
 /// chosen file copied into the cache, the copy what the app is handed. A
 /// save hands back [savePath], a place nothing can be written.
-class FakePicker extends FilePicker {
+class FakePicker extends DelegatingFilePicker {
   FakePicker(this.cache);
   final Directory cache;
   List<int> contents = const [];
+
+  /// Where a save is asked to write. The parent does not exist, so the write
+  /// fails: file_picker 13 writes the bytes itself, and the screen must say
+  /// the copy could not be saved.
   String savePath = '/nonexistent/z-failure-words/backup.zbk';
 
   @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
+  Future<PlatformFile?> choose() async {
     final copy = File(
       '${cache.path}/file_picker/'
       '${DateTime.now().microsecondsSinceEpoch}/backup.zbk',
     )
       ..createSync(recursive: true)
       ..writeAsBytesSync(contents);
-    return FilePickerResult([
-      PlatformFile(path: copy.path, name: 'backup.zbk', size: contents.length),
-    ]);
+    return BytesPlatformFile(name: 'backup.zbk', path: copy.path);
   }
-
-  @override
-  Future<bool?> clearTemporaryFiles() async => true;
 
   /// The title the last save dialog was opened with.
   String? savedTitle;
 
   @override
-  Future<String?> saveFile({
-    String? dialogTitle,
-    String? fileName,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
+  Future<Uri?> save({
+    required String? dialogTitle,
+    required Uint8List bytes,
   }) async {
     savedTitle = dialogTitle;
-    return savePath;
+    await File(savePath).writeAsBytes(bytes);
+    return Uri.file(savePath);
   }
 }
 
@@ -243,6 +229,15 @@ Future<void> settleUntil(
     await t.pump(step);
   }
 }
+
+SecureStorageLegacyUnreadable _legacyUnreadable() =>
+    SecureStorageLegacyUnreadable(
+      const SecureStorageUpgradeStatus(
+        state: SecureStorageUpgradeState.legacyDataUnreadable,
+        reason: SecureStorageUpgradeReason.legacyBackendPresent,
+        entryCount: 1,
+      ),
+    );
 
 /// An exception's text on the screen: what none of these may show.
 final rawText = RegExp(
@@ -564,7 +559,7 @@ void main() {
         final l = lookupAppLocalizations(Locale(lang));
         final picker = FakePicker(temp('restore_cache_$lang'))
           ..contents = utf8.encode('{"z":"zbk","v":1}\nthe rest of an archive');
-        FilePicker.platform = picker;
+        installFilePicker(picker);
         final vault = (await t.runAsync(
           () => Vault.open(rootOverride: temp('restore_$lang')),
         ))!;
@@ -677,7 +672,7 @@ void main() {
       for (final lang in ['en', 'es']) {
         final l = lookupAppLocalizations(Locale(lang));
         final picker = FakePicker(temp('backup_cache_$lang'));
-        FilePicker.platform = picker;
+        installFilePicker(picker);
         final svc = (await t.runAsync(() => service('Bea_$lang')))!;
         // A backup already in the folder, so that the screen offers a copy of
         // it once it has opened its store: what says it is ready.
@@ -1352,6 +1347,7 @@ void main() {
           (const VaultTooNewException(14, 13), l.vaultTooNew),
           (WrongPassphraseException(), l.startupFailedKey),
           (const FileSystemException('cannot open'), l.startupFailedStorage),
+          (_legacyUnreadable(), l.secureStorageLegacyUnreadable),
           (StateError('something nobody expected'), l.startupFailedOther),
         ])
           (startupFailureText(l, error), want),
@@ -1360,6 +1356,7 @@ void main() {
           (const FileSystemException('cannot open'), l.unlockFailedStorage),
           (PlatformException(code: 'NotAvailable'), l.unlockFailedKeystore),
           (const BoundKeyException('failed', 'detail'), l.unlockFailedKeystore),
+          (_legacyUnreadable(), l.secureStorageLegacyUnreadable),
           (StateError('something nobody expected'), l.unlockFailedOther),
         ])
           (unlockFailureText(l, error), want),
@@ -1395,6 +1392,7 @@ void main() {
       (es.startupFailedKey, en.startupFailedKey),
       (es.startupFailedStorage, en.startupFailedStorage),
       (es.startupFailedOther, en.startupFailedOther),
+      (es.secureStorageLegacyUnreadable, en.secureStorageLegacyUnreadable),
       (es.unlockFailedStorage, en.unlockFailedStorage),
       (es.unlockFailedKeystore, en.unlockFailedKeystore),
       (es.unlockFailedOther, en.unlockFailedOther),
@@ -1451,7 +1449,7 @@ void main() {
       // Spanish first: either way the error was the one that escaped.
       for (final lang in ['es', 'en']) {
         final l = lookupAppLocalizations(Locale(lang));
-        FilePicker.platform = FakePicker(temp('unwritable_cache_$lang'));
+        installFilePicker(FakePicker(temp('unwritable_cache_$lang')));
         final svc = (await t.runAsync(() => service('Ugo_$lang')))!;
         final backups = await openBackup(t, lang, svc);
         // The folder becomes a file, so nothing can be written in it. Until
@@ -1490,7 +1488,7 @@ void main() {
       for (final lang in ['es', 'en']) {
         final l = lookupAppLocalizations(Locale(lang));
         final picker = FakePicker(temp('title_cache_$lang'));
-        FilePicker.platform = picker;
+        installFilePicker(picker);
         final svc = (await t.runAsync(() => service('Tea_$lang')))!;
         await openBackup(t, lang, svc);
         await t.tap(find.text(l.backupSaveCopy));
@@ -1525,7 +1523,7 @@ void main() {
       ))!;
       for (final lang in ['es', 'en']) {
         final l = lookupAppLocalizations(Locale(lang));
-        FilePicker.platform = FakePicker(temp('auto_cache_$lang'));
+        installFilePicker(FakePicker(temp('auto_cache_$lang')));
         // On, on a store that refuses the code: its database closed, the
         // service's own connection stopped first. Until 2026-10-31 nothing
         // caught this, and the error went past the screen.
@@ -1603,7 +1601,7 @@ void main() {
           ))!;
       for (final lang in ['es', 'en']) {
         final l = lookupAppLocalizations(Locale(lang));
-        FilePicker.platform = FakePicker(temp('auto_rest_cache_$lang'));
+        installFilePicker(FakePicker(temp('auto_rest_cache_$lang')));
         final off = (await t.runAsync(() => service('Ines_$lang')))!;
         await openBackup(t, lang, off);
         await refuse(off.vault);

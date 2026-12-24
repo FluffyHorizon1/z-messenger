@@ -65,6 +65,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+
+import 'support/fake_file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show EventChannel, MethodChannel, PlatformException;
@@ -85,38 +87,21 @@ import 'package:zapp/ui/theme.dart';
 /// The file picker, handing over [bytes] as the file the person chose — or,
 /// when [path] is set, a copy at that path and no bytes, as Android's picker
 /// hands one over; or throwing [fails], as a picker that fails does.
-class _HandingPicker extends FilePicker {
+class _HandingPicker extends DelegatingFilePicker {
   Uint8List bytes = Uint8List(0);
   String? path;
   Object? fails;
 
   @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
+  Future<PlatformFile?> choose() async {
     final failing = fails;
     if (failing != null) throw failing;
     final at = path;
-    return FilePickerResult([
-      at == null
-          ? PlatformFile(name: 'clip.bin', size: bytes.length, bytes: bytes)
-          : PlatformFile(name: 'clip.bin', size: 4096, path: at),
-    ]);
+    if (at == null) {
+      return BytesPlatformFile(name: 'clip.bin', bytes: bytes);
+    }
+    return BytesPlatformFile(name: 'clip.bin', path: at);
   }
-
-  @override
-  Future<bool?> clearTemporaryFiles() async => true;
 }
 
 /// What the person reads, in one language: whether each failure was said in
@@ -439,7 +424,7 @@ void main() {
           await refuse(svc, 'messages');
         });
         final picker = _HandingPicker();
-        FilePicker.platform = picker;
+        installFilePicker(picker);
 
         await t.pumpWidget(app(svc, ChatScreen(rid: rid), locale));
         await _settleUntil(
@@ -1137,7 +1122,7 @@ void main() {
         late String rid;
         await t.runAsync(() async => rid = await contact(svc, 'Pat'));
         final picker = _HandingPicker();
-        FilePicker.platform = picker;
+        installFilePicker(picker);
         await openChat(t, svc, rid, locale);
         // As file_picker's Android side refuses a pick while one is open.
         picker.fails = PlatformException(
