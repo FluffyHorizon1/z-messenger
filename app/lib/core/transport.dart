@@ -93,6 +93,31 @@ class Transport extends ChangeNotifier {
 
   Transport({required this.identity, required this.serverUrl});
 
+  /// [start] was called and [stop] has not been since.
+  bool get isRunning => _shouldRun;
+
+  Future<void>? _hold;
+
+  /// Holds every dial until [gate] completes (it may fail: the dial goes
+  /// ahead all the same). Used at start-up so the relay is not dialled
+  /// before the WireGuard tunnel attempt has finished; the caller bounds
+  /// how long [gate] can take.
+  void holdUntil(Future<void> gate) {
+    late final Future<void> held;
+    held = gate.catchError((Object _) {}).whenComplete(() {
+      if (!identical(_hold, held)) return;
+      _hold = null;
+      if (_shouldRun) {
+        _connect();
+        _connectSender();
+      }
+    });
+    _hold = held;
+  }
+
+  /// A dial is being held by [holdUntil].
+  bool get isHeld => _hold != null;
+
   bool get isConnected =>
       status == LinkStatus.connected && (_client?.isOpen ?? false);
 
@@ -153,7 +178,12 @@ class Transport extends ChangeNotifier {
   }
 
   Future<void> _connectSender() async {
-    if (!_shouldRun || _senderConnecting || isSenderConnected) return;
+    if (!_shouldRun ||
+        _hold != null ||
+        _senderConnecting ||
+        isSenderConnected) {
+      return;
+    }
     _senderConnecting = true;
     try {
       final sender = await RelayClient.connectAnonymous(
@@ -190,7 +220,12 @@ class Transport extends ChangeNotifier {
   }
 
   Future<void> _connect() async {
-    if (!_shouldRun || status == LinkStatus.connecting || isConnected) return;
+    if (!_shouldRun ||
+        _hold != null ||
+        status == LinkStatus.connecting ||
+        isConnected) {
+      return;
+    }
     _setStatus(LinkStatus.connecting);
     try {
       final client = await RelayClient.connect(

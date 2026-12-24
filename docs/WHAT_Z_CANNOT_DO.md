@@ -78,15 +78,20 @@ memory.
 
 ## It cannot hide that you are using it
 
-Z is not an anonymity network and does not claim to be. The in-app WireGuard
-tunnel is switched off in every release build. When a debug or profile build
-enables it and the tunnel is up, it carries the relay WebSocket only. Key
-transparency, handles and update checks go direct. Push notifications go
-through Google Play services, and through Apple Push Notification service on
-iOS once that is enabled. If the tunnel is not up, the relay WebSocket is
-dialled directly, and a cleartext relay address is not carried.
+Z is not an anonymity network and does not claim to be. From 5.1.0, Android
+builds send their relay connection through an in-app WireGuard tunnel to an
+exit run by the same operator as the relay. That is one hop, not an
+anonymity network: the exit and its provisioning service see your real IP
+address and your device's tunnel key, so the tunnel does not hide your IP
+address from the operator. When the tunnel is up, it carries the relay
+WebSocket only. Key transparency, handles and update checks go direct. Push
+notifications go through Google Play services, and through Apple Push
+Notification service on iOS once that is enabled. When the tunnel is not up,
+the relay WebSocket is dialled directly, a cleartext relay address is not
+carried, and Settings says Direct.
 
-Someone watching your network sees you connect to a relay. Someone running the
+Someone watching your network sees you connect to a relay, or, with the
+tunnel up, to Z's WireGuard exit. Someone running the
 relay sees which mailbox an envelope is for, how big it is (rounded to one of
 six sizes) and when it arrived. They are not told who sent it or what it
 says — sealed sender and the mailbox-as-a-hash design remove those, and the

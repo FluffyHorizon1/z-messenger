@@ -29,6 +29,7 @@ import '../core/vault.dart';
 import 'backup_screen.dart';
 import 'crypto_bench_screen.dart';
 import 'wg_dev_tile.dart';
+import 'wg_status_tile.dart';
 import '../core/wireguard/wg_exit.dart';
 import 'handle_screen.dart';
 import 'intro_link_screen.dart';
@@ -375,6 +376,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             activeThumbColor: context.z.accent,
             onChanged: (v) => svc.setSendsReceipts(v),
           ),
+          // The in-app WireGuard tunnel (managed builds only): its state
+          // is "Protected" or "Direct", never hidden.
+          if (WgExit.current?.managed ?? false)
+            WgStatusTile(exit: WgExit.current!),
           if (push.supported) ...[
             _SectionHeader(l.stNotifications),
             SwitchListTile(
@@ -773,7 +778,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
-          if (svc.devMode && WgExit.current != null)
+          if (svc.devMode && WgExit.current != null && !WgExit.current!.managed)
             WgDevTile(exit: WgExit.current!),
           _SectionHeader(l.stDangerZone),
           ListTile(
