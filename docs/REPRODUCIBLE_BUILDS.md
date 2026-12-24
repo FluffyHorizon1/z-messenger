@@ -107,7 +107,13 @@ cd <path>/app
 # Flutter SDK pins (the script finds and checks it). -trimpath, an empty build
 # id and no VCS stamp make it path-independent.
 native/wgnet/ci_android.sh
-flutter build apk --release
+# From 5.1.0 a v* release also carries the exit's configuration. Pass the
+# same values the released APK was built with (see above); leave them out to
+# rebuild a branch or pull-request build, which is Direct-only.
+flutter build apk --release \
+    --dart-define=ZWG_SERVER_PUBKEY=<value from the released APK> \
+    --dart-define=ZWG_PROVISION_URL=<value from the released APK> \
+    --dart-define=ZWG_ENDPOINT=<value from the released APK, if it has one>
 python3 ../tool/verify_reproducible.py \
     <ours>.apk build/app/outputs/flutter-apk/app-release.apk
 ```
@@ -121,7 +127,11 @@ service returns). All three come from GitHub Actions secrets of the same names
 and are never stored in the repository. They are public configuration, not
 signing keys, but they are part of what `libapp.so` contains, so a rebuild
 matches the release only when it is given the same values. Branch and pull
-request builds get none of them and are Direct-only. The exit and the
+request builds get none of them and are Direct-only. Someone rebuilding a
+release from outside reads the values back out of the released APK itself:
+they are compiled into `libapp.so` as plain strings, and the release's
+provenance attestation names the commit and workflow run that built it, not
+these values. The exit and the
 provisioning service are run by the same operator as the relay and see the
 device's real IP address and its tunnel public key.
 

@@ -127,6 +127,16 @@ class Vault {
     }
   }
 
+  /// Test seam: stands in for the OS keystore that holds the device secret.
+  /// Null (always, in the app) means the platform's secure storage.
+  @visibleForTesting
+  static DeviceSecretStore? debugDeviceSecretStore;
+
+  /// Test seam: runs the device-secret lookup as on macOS (true) or not
+  /// (false). Null (always, in the app) means the real platform.
+  @visibleForTesting
+  static bool? debugIsMacOS;
+
   /// Database schema version.
   ///
   /// 1 — the original store.
@@ -910,19 +920,28 @@ class Vault {
   static Future<(Uint8List, bool)> _loadOrCreateDeviceSecret(
     Directory root,
   ) async {
-    const storage = FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true),
-    );
+    final storage = debugDeviceSecretStore ?? const _KeystoreDeviceSecret();
+    final isMacOS = debugIsMacOS ?? Platform.isMacOS;
+    final file = File(p.join(root.path, '.device'));
     try {
-      final existing = await storage.read(key: 'z_device_secret');
+      final existing = await storage.read('z_device_secret');
       if (existing != null) return (zp.unb64(existing), false);
-      final fresh = zp.randomBytes(32);
-      await storage.write(key: 'z_device_secret', value: zp.b64(fresh));
-      final readBack = await storage.read(key: 'z_device_secret');
+      // Where the keychain could not be written (macOS builds that are not
+      // signed with a provisioning profile), this secret lives in .device.
+      // Once the keychain works, copy those bytes in. A new random secret
+      // would not unwrap the master key.
+      final Uint8List fresh;
+      if (isMacOS && await file.exists()) {
+        fresh = zp.unb64((await file.readAsString()).trim());
+      } else {
+        fresh = zp.randomBytes(32);
+      }
+      await storage.write('z_device_secret', zp.b64(fresh));
+      final readBack = await storage.read('z_device_secret');
       if (readBack == zp.b64(fresh)) return (fresh, false);
       throw Exception('keystore write not persisted');
     } catch (_) {
-      final f = File(p.join(root.path, '.device'));
+      final f = file;
       if (await f.exists()) {
         return (zp.unb64((await f.readAsString()).trim()), true);
       }
@@ -945,6 +964,7 @@ class Vault {
   }) async {
     const storage = FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true),
+      mOptions: MacOsOptions(),
     );
     try {
       final existing = await storage.read(key: 'z_master_key');
@@ -1298,6 +1318,7 @@ class Vault {
     // backing store removes nothing and reports no error.
     const storage = FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true),
+      mOptions: MacOsOptions(),
     );
     for (final k in secretStorageKeys) {
       try {
@@ -1347,4 +1368,28 @@ class Vault {
     'z_master_key',
     'z_bio_passkey',
   ];
+}
+
+/// Where [Vault] keeps the device secret: the OS keystore in the app, a
+/// stand-in in tests ([Vault.debugDeviceSecretStore]).
+@visibleForTesting
+abstract interface class DeviceSecretStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+}
+
+class _KeystoreDeviceSecret implements DeviceSecretStore {
+  const _KeystoreDeviceSecret();
+
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    mOptions: MacOsOptions(),
+  );
+
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
 }

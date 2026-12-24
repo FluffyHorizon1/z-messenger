@@ -467,12 +467,21 @@ void main() {
           final reqs = (jsonDecode(stored) as Map)['reqs'] as Map?;
           return (reqs?[rid] as Map?)?['seen'] == 1;
         }, 'the seen mark stored in the vault');
-        // Off the screen, so no later frame asks again. The callback that
-        // marked the request seen is not awaited by the screen; finish that
-        // write before tearDown closes the vault under it.
+        // Off the screen, so no later frame asks again. The screen does not
+        // await the callback that marks the request seen, and calling
+        // markRequestsSeen() again would not wait for that write either: the
+        // first call has already added the request to the seen set, so a
+        // second call finds nothing unseen and returns before the first has
+        // stored it. Wait for the stored requests_meta itself, so tearDown
+        // does not close the vault under the write.
         await tester.pumpWidget(const SizedBox());
         await tester.pump();
-        await svc.markRequestsSeen();
+        await untilAsync(tester, () async {
+          final stored = await svc.vault.kvGet('requests_meta');
+          if (stored == null) return false;
+          final seen = (jsonDecode(stored) as Map)['seen'] as List?;
+          return seen?.contains(rid) ?? false;
+        }, 'the seen mark stored in requests_meta');
       });
     },
   );

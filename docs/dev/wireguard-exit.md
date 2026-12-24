@@ -218,7 +218,10 @@ relay (which sees the exit's IP and the same timing). That company can
 correlate the two sides by timing.
 
 Do not say, in public wording, that Z routes a connection or hides an IP
-this way. Release builds leave the in-app tunnel switched off, and these
-notes are not a feature of release 5.0.0. Message content stays end-to-end
+this way. Before 5.1.0, release builds left the in-app tunnel switched off,
+and these notes are not a feature of release 5.0.0. From 5.1.0, Android
+release builds that carry the exit's configuration run the tunnel, and the
+exit and its provisioning service, run by the same operator as the relay, see
+the device's real IP address. Message content stays end-to-end
 encrypted either way. Make no Swiss-hosting or Swiss-law claim, and no
 audit claim.
