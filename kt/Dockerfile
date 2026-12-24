@@ -34,23 +34,18 @@ RUN set -eu; \
     chmod 755 docker-entrypoint.sh /usr/local/bin/siem-entrypoint.sh /usr/local/bin/siem-agent-run; \
     chown root:root /usr/local/bin/siem-entrypoint.sh /usr/local/bin/siem-agent-run; \
     su-exec scs-siem true
-ARG SEAHORSE_CLIENT_URL=
-ARG SEAHORSE_CLIENT_SHA256=
+# Deploy: Render passes no build args, so the PR's build-time download would
+# leave the image without the agent. Bake in the static x86_64 SeaHorseClient
+# v5.1.1 that z-handles ran from 18 Dec (same bytes as commit bc23d5a), checked
+# by SHA-256. The v5.1.0 release asset is dynamically linked against glibc and
+# does not run on this Alpine image.
+COPY siem/SeaHorseClient /opt/scs-siem/SeaHorseClient
 RUN set -eu; \
-    if [ -z "${SEAHORSE_CLIENT_URL}" ] || [ -z "${SEAHORSE_CLIENT_SHA256}" ]; then \
-      echo "SEAHORSE_CLIENT_URL or SEAHORSE_CLIENT_SHA256 is empty; not installing SeaHorseClient"; \
-    else \
-      case "${SEAHORSE_CLIENT_SHA256}" in \
-        *[!0-9A-Fa-f]*) echo "SEAHORSE_CLIENT_SHA256 must be 64 hex characters"; exit 1 ;; \
-      esac; \
-      [ "${#SEAHORSE_CLIENT_SHA256}" -eq 64 ]; \
-      wget -O /opt/scs-siem/SeaHorseClient "${SEAHORSE_CLIENT_URL}"; \
-      printf '%s  %s\n' "${SEAHORSE_CLIENT_SHA256}" /opt/scs-siem/SeaHorseClient > /tmp/seahorse.sha256; \
-      sha256sum -c /tmp/seahorse.sha256; \
-      rm -f /tmp/seahorse.sha256; \
-      chown root:root /opt/scs-siem/SeaHorseClient; \
-      chmod 755 /opt/scs-siem/SeaHorseClient; \
-    fi
+    printf '%s  %s\n' bfa3bffd35a9381bf4696035ab15981c96ea9d67d81c919fffa68e18c62b7293 /opt/scs-siem/SeaHorseClient > /tmp/seahorse.sha256; \
+    sha256sum -c /tmp/seahorse.sha256; \
+    rm -f /tmp/seahorse.sha256; \
+    chown root:root /opt/scs-siem/SeaHorseClient; \
+    chmod 755 /opt/scs-siem/SeaHorseClient
 ENV KT_DATA=/data KT_HOST=0.0.0.0 KT_PORT=8085
 EXPOSE 8085
 ENTRYPOINT ["/usr/local/bin/siem-entrypoint.sh", "z-kt"]
