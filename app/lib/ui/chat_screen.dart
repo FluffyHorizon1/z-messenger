@@ -534,16 +534,9 @@ class _ChatScreenState extends State<ChatScreen> {
       // Moot for a pick of any type, which the picker never compresses —
       // but an image pick with compression on writes a copy into the shared
       // Pictures folder on Android, so no pick in the app leaves it on (42.2).
-      final picked = await FilePicker.platform.pickFiles(
-        withData: true,
-        allowCompression: false,
-      );
-      f = picked?.files.single;
-      var read = f?.bytes;
-      if (read == null && f?.path != null) {
-        read = await File(f!.path!).readAsBytes();
-      }
-      bytes = read;
+      // file_picker 13's default quality is already 0; say so at the call.
+      f = await FilePicker.pickFile(compressionQuality: 0);
+      bytes = f == null ? null : await f.readAsBytes();
     } catch (e) {
       // The file browser's own failure, or a copy it handed over that could
       // not be read: said in the reader's words, and nothing sent. Until
@@ -703,7 +696,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// not stop the send, and the next pick tries again.
   Future<void> _clearPickerCache() async {
     try {
-      await FilePicker.platform.clearTemporaryFiles();
+      await FilePicker.clearTemporaryFiles();
     } catch (_) {}
   }
 
