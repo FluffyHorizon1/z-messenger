@@ -374,6 +374,25 @@ test('copy matches what this version of the app actually does', async () => {
   assert.ok(home.includes('there is no iOS build'), 'home omits the missing iOS build');
   assert.ok(home.includes('is optional: from version 4.11.0 you can choose to claim one'), 'home says handles are optional');
   assert.ok(!home.includes('does not offer handles'), 'home still says handles are not offered');
+  // What the service keeps: the relay holds a message's ciphertext in memory,
+  // and the transparency log and the handle log keep every record they
+  // accept (kt/lib/log.js appends; kt/server.js has no route that deletes).
+  const homeFlat = home.replace(/\s+/g, ' ');
+  assert.ok(!homeFlat.includes('Only ciphertext, briefly, in memory.'),
+    'home says the service keeps only ciphertext, which the public logs do not');
+  assert.ok(homeFlat.includes('Of your messages, only ciphertext, briefly, in memory.'),
+    'home says what is held of a message');
+  assert.ok(
+    homeFlat.includes('The two public logs keep what the app publishes to them for good: by default the list of your account\'s devices, and a handle\'s record if you claim one.'),
+    'home says the public logs keep what is published to them, a handle\'s record among it'
+  );
+  // The page's opening and its description, which a search result and a share
+  // card repeat, are held to that bullet: it is the relay that writes nothing
+  // to disk (relay.test.js, 'server code contains no disk-write calls').
+  assert.ok(!/no server(-side)? storage/i.test(homeFlat),
+    'home says no server stores anything, which the two public logs do');
+  assert.ok(homeFlat.includes('Z has no accounts, no phone numbers and a relay that writes nothing to disk.'),
+    'home says which server stores nothing');
   const privacy = pages.find((p) => p.path === '/privacy').body;
   assert.ok(/handle[\s\S]{0,400}witness[\s\S]{0,200}IP address/.test(privacy), 'privacy says the witness sees your IP address');
   assert.ok(privacy.includes('same operator'), 'privacy does not call the witness independent');
@@ -418,6 +437,18 @@ test('copy matches what this version of the app actually does', async () => {
     !/linking a device are classical|and linking a device are classical/i.test(security),
     'security says linking a device is classical'
   );
+  // Cloudflare is in front of the handle log and its witness as well
+  // (docs/THREAT_MODEL.md R44), which the privacy page says.
+  assert.ok(
+    security.includes('to the relay, the transparency log, and the handle log and its witness, so it sees'),
+    'security names the handle log and its witness behind Cloudflare, as the privacy page does'
+  );
+  assert.ok(
+    security.includes('if you claim or look up a handle, what the handle log and its witness see (<a href="/privacy#handles">privacy policy</a>)'),
+    'security says what Cloudflare sees of handles'
+  );
+  assert.ok(!security.includes('to the relay and the log,'),
+    'security names only the relay and one log behind Cloudflare');
 
   const about = pages.find((p) => p.path === '/about').body;
   assert.ok(/not open\s+source/.test(about), 'about states the licence');
@@ -428,24 +459,46 @@ test('copy matches what this version of the app actually does', async () => {
 test('the privacy policy says what a live handle sends, and who sees it', async () => {
   // From 4.11.0 the app pins the handle log and its witness
   // (HandleConfig.defaults in app/lib/core/handles.dart). A phone that holds
-  // a live handle reads the handle's record from the log before every read
-  // of its inbox — 3 to 30 seconds after the app comes to the front, then
-  // every 10 to 20 minutes while it stays there (handleDrainEvery,
-  // handleJittered) — and reuses a witness record that checked out in the
-  // last ten minutes (handleWitnessReuse). A lookup asks up to four buckets
+  // a handle reads its record from the log when the handle's screen opens and
+  // before each change (refresh, _update), and, while the handle is live
+  // (_shouldDrain), before every read of its inbox — 3 to 30 seconds after
+  // the app comes to the front, then every 10 to 20 minutes while it stays
+  // there (handleDrainEvery, handleJittered). Each of those reads, like a
+  // lookup, reuses a witness record that checked out in the last ten minutes
+  // (handleWitnessReuse), which the app holds in memory (_witnessHeld), so
+  // not across a restart. A request sent on a head the record the app held
+  // did not cover keeps that head (_keepUnwitnessed), on any device. Every
+  // later read of the log is held to it (_holdKept; handle_lookup_test 29),
+  // and it is checked on its own as well, twice at most (_checkBack): the
+  // log's head and the witness's record fetched afresh, 20 to 30 minutes
+  // after the request (handleWitnessCheckBack, handleWitnessCheckBackMax)
+  // and 30 days after the lookup (handleWitnessKeepFor), each at the first
+  // moment in front after that. A check without all its answers is tried
+  // again at most every ten minutes (handleWitnessCheckAgain), and given up
+  // on when a try 24 hours or more after the first that failed fails too
+  // (handleWitnessCheckFor; handle_lookup_test 37): days later, if the app
+  // was closed meanwhile. The size of the head such a check is held from
+  // tells the log's operator that a request was sent (docs/DATA_MAP.md). A
+  // lookup asks up to four buckets
   // (handleDecoys = 3, handleLookupBuckets). handleBitsFor is 0 below 64
   // labels, and at k = 0 those buckets are the one bucket that is the whole
   // log. A handle given up stays in the log. The page promises a new
   // effective date for a material change.
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
-  assert.ok(privacy.includes('Effective 13 December 2026'),
+  assert.ok(privacy.includes('Effective 24 December 2026'),
     'the effective date is the date the handle text changed');
   assert.ok(/applies to the Z app[^<]*handles\.zmessengers\.com[^<]*handle-witness\.zmessengers\.com/.test(privacy),
     'the scope line names the handle log and its witness');
   assert.ok(/log's operator also sees your IP address each time the phone that holds a handle reads the handle's inbox/.test(privacy),
     'the handle log is asked at every read of a holder\'s inbox, not only the witness');
-  assert.ok(/a phone that holds a handle contacts both about every 15 minutes while the app is open/.test(privacy),
+  assert.ok(/a phone that holds a handle taking requests contacts both about every 15 minutes while the app is open/.test(privacy),
     'the choices list says a holder contacts the log as well as the witness');
+  assert.ok(/if you never claim or look up a handle, nothing goes to the handle log/.test(privacy),
+    'the choices list does not treat claiming as the only contact');
+  assert.ok(!/if you never claim one/.test(privacy),
+    'claiming is not the only way a handle contacts the log or its witness');
+  assert.ok(/asks the handle log for its head and the proofs, and asks the witness for a fresh record/.test(privacy),
+    'a kept-head check names the log and a fresh witness record');
   assert.ok(/up to four groups of handles/.test(privacy),
     'a lookup asks for the handle\'s bucket and three decoys');
   assert.ok(/every handle in the log, while it holds fewer than 64/.test(privacy),
@@ -456,6 +509,28 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the pinned service is not the same as having a handle');
   assert.ok(/last ten minutes/.test(privacy),
     'a witness record that checked out is reused for ten minutes');
+  assert.ok(/The app holds that record in memory only, so after it is restarted the next lookup asks the witness again/.test(privacy),
+    'the reuse does not outlast the run of the app that fetched the record');
+  assert.ok(!/at most once in ten minutes/.test(privacy),
+    'the witness is asked again after a restart, and afresh at a request\'s check');
+  assert.ok(/The phone that holds a handle reads the log when you open the handle's screen and before each change, and, if the handle is taking requests, about every 15 minutes while the app is open, before each read of its inbox\./.test(privacy),
+    'a paused handle\'s inbox is not read, but its screen and a change to it read the log');
+  assert.ok(/The witness is asked at each of those reads, by the same rule\./.test(privacy),
+    'the witness is asked when the holder reads its own record, not only before its inbox');
+  assert.ok(!/when it checks a request it sent/.test(privacy),
+    'a request\'s check is not only the handle holder\'s');
+  assert.ok(/If you send a request to a handle before the app has seen the witness confirm the log's answer, the app, on whichever device sent it, checks that answer again each time it reads the log, until it is settled, and at most twice on its own:/.test(privacy),
+    'a kept head is checked at every later read of the log; only its own checks are two at most');
+  assert.ok(!/checks such an answer later, at most twice/.test(privacy),
+    'the two checks of its own are not the only ones');
+  assert.ok(/on its own: the first time it is open 20 to 30 minutes or more after the request, and again the first time it is open about 30 days or more after\. Each check of its own asks/.test(privacy),
+    'when a kept head is checked on its own');
+  assert.ok(/one that does not get all its answers is tried again while the app is open, at most every ten minutes, and given up only when a try a day or more after the first failed one fails too\./.test(privacy),
+    'a check without all its answers is given up only when a try a day or more on fails too');
+  assert.ok(!/at most every ten minutes, for a day/.test(privacy),
+    'the trying does not stop after a day when the app was closed in between');
+  assert.ok(/From these checks the log's operator can tell that a request was sent, and roughly when\./.test(privacy),
+    'what the checks tell the log\'s operator');
   assert.ok(/not the handle's name/.test(privacy),
     'the relay stores the introduction mailbox, not the handle text');
   assert.ok(/the handle log and its witness — is reached through Cloudflare/.test(privacy),
@@ -463,9 +538,20 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   assert.ok(/stays in the public handle log for good, even after you give the handle up/.test(privacy),
     'a handle given up stays in the log');
   assert.ok(!/if you mean it to go/.test(privacy), 'giving a handle up does not make its record go');
+  // By default an account's first device list goes to the transparency log as
+  // the app starts (key_transparency.dart, _publishUnacknowledged), and
+  // neither log deletes what it took (kt/server.js has no route that does).
+  assert.ok(/There is nothing server-side to request deletion of\. The two public logs are the exception: the transparency log keeps your account's device lists for good, and a handle record stays in the public handle log for good/.test(privacy),
+    'the transparency log keeps what is published to it, as the handle log does');
+  assert.ok(!/A handle record is the exception/.test(privacy),
+    'a handle record is not the only thing a server keeps');
+  assert.ok(/a subpoena for stored data would yield nothing from the relay, because nothing is stored there\./.test(privacy),
+    'it is the relay that stores nothing');
+  assert.ok(!/would yield nothing, because nothing is stored/.test(privacy),
+    'the two public logs store what is published to them');
 });
 
-test('the privacy policy says what Android push sends, and that release builds have no tunnel', async () => {
+test('the privacy policy says what Android push and the 5.1.0 in-app tunnel send', async () => {
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
   assert.ok(/Push is on by default on Android/.test(privacy), 'push defaults on, on Android');
   assert.ok(/There is no iOS build, and desktop builds do not register for push/.test(privacy),
@@ -477,8 +563,10 @@ test('the privacy policy says what Android push sends, and that release builds h
   assert.ok(/A handle's inbox is never registered for push/.test(privacy),
     'an introduction mailbox is not woken');
   assert.ok(!/you have mail/.test(privacy), 'the wake is not described as the words you have mail');
-  assert.ok(/The in-app WireGuard tunnel is switched off in every release build/.test(privacy),
-    'release builds leave the in-app tunnel off');
+  assert.ok(/From 5\.1\.0, Android release builds carry an in-app WireGuard tunnel, on by default and switchable off in Settings/.test(privacy),
+    'Android release builds from 5.1.0 carry the in-app tunnel on by default');
+  assert.ok(/pruning unused registrations after 4 hours and idle peers after 9 days/.test(privacy),
+    'exit peer retention is stated');
   assert.ok(/carries the relay WebSocket only/.test(privacy),
     'when the tunnel is up it carries the relay WebSocket only');
   assert.ok(/Key transparency, handles and update checks go direct/.test(privacy),
