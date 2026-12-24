@@ -75,10 +75,14 @@ String addContactFailureText(AppLocalizations l, Object error) =>
 
 /// The relay's status in Settings while this device is not connected, from
 /// the last try's failure ([error], null when there was none): a relay this
-/// device could not reach at all, one it reached but could not sign in to
-/// (it refused the sign-in, or is too old to sign in to), or just offline.
+/// device could not reach at all, or whose connection was lost before the
+/// relay had answered ([RelayClient.connect]); one it reached but could not
+/// sign in to (it refused the sign-in, or is too old to sign in to); or just
+/// offline.
 String relayOfflineText(AppLocalizations l, Object? error) => switch (error) {
       null => l.stRelayOffline,
+      RelayException(code: null, message: 'connection closed') =>
+        l.stRelayOfflineUnreachable,
       RelayException() => l.stRelayOfflineRefused,
       _ when _unreachable(error) => l.stRelayOfflineUnreachable,
       _ => l.stRelayOffline,

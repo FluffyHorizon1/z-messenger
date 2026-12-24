@@ -139,6 +139,12 @@ UNCITED_OK = {
         "that markRequestsSeen returns when the vault is already closed and "
         "still throws on any other database error — a teardown race, not a "
         "claim about secrecy",
+    "app/test/transport_early_close_test.dart":
+        "that a try to connect whose socket closed before the relay's welcome "
+        "is over before the next is made, so its timeout does not take down "
+        "the link the next one brought up — availability of the app's own "
+        "link, not a claim about secrecy; that the client's wait ends at the "
+        "close is relay_connect_close_test's (C8)",
     "app/test/desktop_audio_test.dart":
         "24.1 — which desktop platforms register the media_kit voice-note "
         "backend (Linux/Windows only; the rest keep their native player). A "

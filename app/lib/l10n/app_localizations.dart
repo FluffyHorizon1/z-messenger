@@ -2420,7 +2420,7 @@ abstract class AppLocalizations {
   /// **'Offline'**
   String get stRelayOffline;
 
-  /// Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, or no answer in time.
+  /// Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, no answer in time, or a connection lost before the relay had answered.
   ///
   /// In en, this message translates to:
   /// **'Offline: this device cannot reach the relay'**

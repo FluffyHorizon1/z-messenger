@@ -1890,7 +1890,7 @@
   },
   "stRelayOfflineUnreachable": "Offline: this device cannot reach the relay",
   "@stRelayOfflineUnreachable": {
-    "description": "Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, or no answer in time."
+    "description": "Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, no answer in time, or a connection lost before the relay had answered."
   },
   "stRelayOfflineRefused": "Offline: this device could not sign in to the relay",
   "@stRelayOfflineRefused": {
