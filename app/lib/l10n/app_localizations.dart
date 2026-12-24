@@ -4532,10 +4532,10 @@ abstract class AppLocalizations {
   /// **'Only your main device can hold a handle. Claim or manage it there; the people you meet through it appear here too.'**
   String get hdlLinkedDevice;
 
-  /// Opening paragraph of the handle screen when the account has none: what a handle is.
+  /// Opening paragraph of the handle screen when the account has none: what a handle is. Load-bearing: keep the last clause. Giving a handle up does not remove it, because the handle log keeps every record, and no other text says so before the claim.
   ///
   /// In en, this message translates to:
-  /// **'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later.'**
+  /// **'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later, but its record stays in the public log for good.'**
   String get hdlIntro;
 
   /// What claiming a handle makes public, stated before the claim: requests from anyone, an inbox separate from the account, the handle's existence public, and the operators seeing the device's IP address. Load-bearing; keep every clause.

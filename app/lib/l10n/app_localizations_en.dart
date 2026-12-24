@@ -2898,7 +2898,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hdlIntro =>
-      'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later.';
+      'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later, but its record stays in the public log for good.';
 
   @override
   String get hdlWhatItShows =>
