@@ -5,6 +5,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let screenGuard = ScreenGuard()
   private let deepLinks = DeepLinkBridge()
+  private let bioKey = BioKey()
   private let push = PushBridge()
 
   override func application(
@@ -16,11 +17,13 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    // Z's own channels (`z/screen`, `z/deeplink`, `z/push`): the iOS side of
-    // what MainActivity.kt and Firebase answer on Android.
+    // Z's own channels (`z/screen`, `z/deeplink`, `z/biokey`, `z/push`):
+    // the iOS side of what MainActivity.kt and Firebase answer on Android.
+    // `z/biokey` seals the vault pass key in the Secure Enclave.
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ZRunner") {
       screenGuard.attach(messenger: registrar.messenger())
       deepLinks.attach(messenger: registrar.messenger())
+      bioKey.attach(messenger: registrar.messenger())
       registrar.addSceneDelegate(deepLinks)
       push.attach(messenger: registrar.messenger())
     }

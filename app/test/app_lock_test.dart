@@ -469,4 +469,32 @@ void main() {
       await v.db.close();
     },
   );
+
+  test(
+    'a bound enrolment whose prompt did not complete stores nothing',
+    () async {
+      const pass = 'correct horse battery staple';
+      bound.isAvailable = true;
+      final vault = await Vault.open(rootOverride: dir);
+      await vault.setPassphrase(pass);
+      final lock = makeLock();
+      await lock.load();
+
+      // Interrupted (backgrounded, context invalidated, biometry not ready
+      // at prompt time) comes back as "failed": no entry of either kind,
+      // no prompt of ours, feature still off. The person can try again.
+      bound.nextSeal = 'failed';
+      expect(await lock.enrolBiometricUnlock(vault, pass), isFalse);
+      expect(store.map, isEmpty);
+      expect(gate.calls, 0, reason: 'no other way of enrolling is offered');
+      expect(lock.settings.biometricUnlock, isFalse);
+      expect(lock.biometricUnlockBound, isFalse);
+
+      // Trying again once the prompt completes gives the bound entry.
+      expect(await lock.enrolBiometricUnlock(vault, pass), isTrue);
+      expect(lock.biometricUnlockBound, isTrue);
+      expect(store.map[AppLock.passKeyStorageKey]!, contains('"v":2'));
+      await vault.db.close();
+    },
+  );
 }
