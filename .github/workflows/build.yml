@@ -584,6 +584,8 @@ jobs:
           go test -count=1 ./...
       - name: Exit peer scripts (fake wg, no root)
         run: bash app/tool/exit/test/peers_test.sh
+      - name: Exit render and host firewall preflight (no root, no nft)
+        run: bash app/tool/exit/test/render_preflight_test.sh
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable

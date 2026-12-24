@@ -77,6 +77,32 @@ iptables-legacy chains. A drop here is final.
 The template begins with `table inet zexit` / `delete table inet zexit`, so
 loading it again replaces the table atomically.
 
+**Other tables still get a say.** An `accept` in a base chain is not final:
+the packet goes on to the next base chain on the same hook. If the host
+already has an input chain with `policy drop` in another table (for example
+a host firewall table), that chain drops `wg-z` -> `10.77.0.1:443` unless it
+accepts it too, even though `inet zexit` accepted it. On 24 Dec 2026 this
+silently broke every device connection: tunnels came up, nothing came back.
+`preflight-host-firewall.sh` (read only, needs `python3`) lists such chains
+and, for each one that does not accept the relay traffic, prints the rule to
+add there, e.g.
+
+```
+nft insert rule inet <table> input iifname "wg-z" ip daddr 10.77.0.1 tcp dport 443 accept comment "zwg"
+```
+
+Add that rule to the host's own table and to its persistent nftables file
+(check with `nft -c -f`), then re-run the preflight until it says `ok`.
+Exit status: 0 nothing to add (or no nft), 1 rule missing or chain not
+understood (e.g. jumps), 2 bad input. `render.sh` runs it after a real
+render (not with `ZEXIT_OUT`) and never fails because of it. It changes no
+ruleset and does not touch the existing VPN's rules.
+
+**MTU.** `WGZ_MTU` defaults to 1280 (`zexit.env.example`). At 1420,
+full-size packets from phones that reach wg-z through another WireGuard
+tunnel (or PPPoE/mobile links) no longer fit in the outer tunnel and are
+lost; this was the second cause of the 24 Dec 2026 outage.
+
 `zexit-iptables.sh up|down|status` is the same policy as `ZEXIT-IN`,
 `ZEXIT-FWD`, `ZEXIT-OUT` chains inserted at position 1 (IPv4) plus an IPv6
 drop for wg-z, for hosts where the existing VPN is managed with
@@ -160,12 +186,20 @@ existing VPN's interface, keys, config or firewall rules.
    wg genkey > /etc/wireguard/wg-z.key)`.
 4. **Render:** `/opt/zexit/render.sh` (refuses unfilled placeholders, creates
    an empty peer file if missing).
+   On a real render it then runs `preflight-host-firewall.sh` (read only)
+   and prints a warning plus the rule to add if another table's policy-drop
+   input chain would drop `wg-z` -> `10.77.0.1:443`.
 5. **Firewall, before the interface comes up:**
    - nft: `nft -c -f /etc/zexit/zexit.nft && cp /opt/zexit/zexit-nft.service
      /etc/systemd/system/ && systemctl daemon-reload && systemctl enable
      --now zexit-nft`
    - iptables-legacy: `/opt/zexit/zexit-iptables.sh up` (persist with the
      host's existing mechanism, e.g. a oneshot unit calling `up`/`down`).
+   - nft hosts: `/opt/zexit/preflight-host-firewall.sh`. If it warns, add
+     the printed rule to the named host chain and persist it there (see
+     Firewall above), then re-run it until it says `ok`. Upgrades: if an
+     existing `/etc/zexit/zexit.env` still says `WGZ_MTU=1420`, set
+     `WGZ_MTU=1280` and render again before restarting `wg-quick@wg-z`.
 6. **Interface:** `systemctl enable --now wg-quick@wg-z`; check `wg show
    wg-z` lists port 51821.
 7. **Forwarder:** `haproxy -c -f /etc/zexit/haproxy-zexit.cfg && cp
@@ -204,7 +238,8 @@ rm -f /etc/wireguard/wg-z.conf /etc/wireguard/wg-z.peers.conf
   throwaway network namespace.
 - SNI test against a local TLS stub: `www.zmessengers.com` (any case) is
   forwarded; another SNI, no SNI and plain HTTP are rejected.
-- `shellcheck` on all scripts; `test/peers_test.sh` passes.
+- `shellcheck` on all scripts; `test/peers_test.sh` and
+  `test/render_preflight_test.sh` pass.
 - Not yet tested: packet-level behaviour of the firewall with a real wg-z
   interface, and anything on the actual host.
 

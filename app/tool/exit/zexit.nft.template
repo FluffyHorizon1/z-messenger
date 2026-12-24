@@ -6,6 +6,9 @@
 # Priority filter - 10 (= -10): runs before iptables-nft / iptables-legacy
 # filter chains (0), ufw (0) and firewalld (filter + 10). A drop here is
 # final for the packet; an accept only means "not dropped by this table".
+# So if another table has an input chain with policy drop, that chain must
+# also accept wg-z -> the relay listener, or it drops the traffic silently.
+# preflight-host-firewall.sh (read only) checks this and prints the rule.
 #
 # A wg-z peer may open exactly one thing: TCP ${RELAY_PORT} to the HAProxy
 # listener ${WGZ_ADDR}. Everything else from wg-z is dropped, including:
