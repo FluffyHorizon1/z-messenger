@@ -47,6 +47,9 @@ const AndroidOptions zAndroidOptions = AndroidOptions(
 /// One handle, so a wipe and a write cannot aim at different stores.
 const FlutterSecureStorage zSecureStorage = FlutterSecureStorage(
   aOptions: zAndroidOptions,
+  // Same macOS keychain choice every call site on main makes. The runner
+  // entitlements are what make the write succeed; this names no access group.
+  mOptions: MacOsOptions(),
 );
 
 /// Which Android backend 10.3.4 selects. Mirrors the condition in
