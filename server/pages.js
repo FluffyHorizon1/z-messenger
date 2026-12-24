@@ -700,12 +700,12 @@ const page = (path, title, description, body) => `<!doctype html>
 const LANDING_HTML = page(
   '/',
   'Z — zero-trust messenger',
-  'Zero-trust end-to-end encrypted messenger. No accounts, no phone number, no server storage.',
+  'Zero-trust end-to-end encrypted messenger. No accounts, no phone number, and a relay that writes nothing to disk.',
   `
   <h1>A messenger whose server has nothing worth taking.</h1>
-  <p class="lead">Z has no accounts, no phone numbers and no server-side
-  storage. Here is everything our relay holds while a message of yours is in
-  flight — the whole record, not a summary of it.</p>
+  <p class="lead">Z has no accounts, no phone numbers and a relay that writes
+  nothing to disk. Here is everything our relay holds while a message of yours
+  is in flight — the whole record, not a summary of it.</p>
 
   <div class="frame">{ <span class="k">"t"</span>: <span class="v">"msg"</span>,
   <span class="k">"id"</span>: <span class="v">"01JB7QM4XK2VZP"</span>,
@@ -1456,7 +1456,8 @@ const PRIVACY_HTML = page(
   connection and the timing of encrypted envelopes passing through RAM. Z does
   not record, store, or analyse this, and its RAM-only design means there is no
   historical record to hand over: a subpoena for stored data would yield
-  nothing, because nothing is stored. Sealed sender and size padding are
+  nothing from the relay, because nothing is stored there. Sealed sender and
+  size padding are
   implemented, so an envelope in transit does not identify its sender and its
   length reveals little; what remains is that a mailbox is active — and the
   timing of delivery receipts. The app holds each receipt back for a random
@@ -1490,9 +1491,11 @@ const PRIVACY_HTML = page(
     <li><a href="/self-host">Point the app at your own relay</a> so no traffic
     touches ours.</li>
     <li>Delete everything at any time with Settings → Wipe everything. There is
-    nothing server-side to request deletion of. A handle record is the exception:
-    it stays in the public handle log for good, even after you give the handle
-    up, and wiping the app does not give it up. Give a handle up in Settings →
+    nothing server-side to request deletion of. The two public logs are the
+    exception: the transparency log keeps your account's device lists for good,
+    and a handle record stays in the public handle log for good, even after you
+    give the handle up, and wiping the app does not give it up. Give a handle
+    up in Settings →
     Your handle first if you mean it to stop taking requests.</li>
   </ul>
 

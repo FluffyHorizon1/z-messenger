@@ -386,6 +386,13 @@ test('copy matches what this version of the app actually does', async () => {
     homeFlat.includes('The two public logs keep what the app publishes to them for good: by default the list of your account\'s devices, and a handle\'s record if you claim one.'),
     'home says the public logs keep what is published to them, a handle\'s record among it'
   );
+  // The page's opening and its description, which a search result and a share
+  // card repeat, are held to that bullet: it is the relay that writes nothing
+  // to disk (relay.test.js, 'server code contains no disk-write calls').
+  assert.ok(!/no server(-side)? storage/i.test(homeFlat),
+    'home says no server stores anything, which the two public logs do');
+  assert.ok(homeFlat.includes('Z has no accounts, no phone numbers and a relay that writes nothing to disk.'),
+    'home says which server stores nothing');
   const privacy = pages.find((p) => p.path === '/privacy').body;
   assert.ok(/handle[\s\S]{0,400}witness[\s\S]{0,200}IP address/.test(privacy), 'privacy says the witness sees your IP address');
   assert.ok(privacy.includes('same operator'), 'privacy does not call the witness independent');
@@ -531,6 +538,17 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   assert.ok(/stays in the public handle log for good, even after you give the handle up/.test(privacy),
     'a handle given up stays in the log');
   assert.ok(!/if you mean it to go/.test(privacy), 'giving a handle up does not make its record go');
+  // By default an account's first device list goes to the transparency log as
+  // the app starts (key_transparency.dart, _publishUnacknowledged), and
+  // neither log deletes what it took (kt/server.js has no route that does).
+  assert.ok(/There is nothing server-side to request deletion of\. The two public logs are the exception: the transparency log keeps your account's device lists for good, and a handle record stays in the public handle log for good/.test(privacy),
+    'the transparency log keeps what is published to it, as the handle log does');
+  assert.ok(!/A handle record is the exception/.test(privacy),
+    'a handle record is not the only thing a server keeps');
+  assert.ok(/a subpoena for stored data would yield nothing from the relay, because nothing is stored there\./.test(privacy),
+    'it is the relay that stores nothing');
+  assert.ok(!/would yield nothing, because nothing is stored/.test(privacy),
+    'the two public logs store what is published to them');
 });
 
 test('the privacy policy says what Android push sends, and that release builds have no tunnel', async () => {
