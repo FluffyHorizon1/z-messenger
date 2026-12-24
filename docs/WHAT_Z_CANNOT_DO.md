@@ -154,7 +154,9 @@ What Google is sent is the token and a data message whose only field is
 was woken, and when. The relay keeps the token and the platform name
 `android` in memory for 30 days after the app last registered them, and the
 app registers again on every new connection. Desktop does not register for
-push. There is no iOS release, and the iOS code does not register a token.
+push. There is no iOS release. An iOS build can register an Apple push token
+with the relay; the relay does not ask Apple to wake a device until an APNs
+key is configured.
 Turning push off, or taking the notification permission away, tells the relay
 to drop the token and deletes it at Google. With push off, the app fetches
 when you open it.
