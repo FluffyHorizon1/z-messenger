@@ -52,6 +52,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+
+import 'support/fake_file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show EventChannel, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
@@ -67,33 +69,15 @@ import 'package:zapp/ui/theme.dart';
 import 'package:z_protocol/z_protocol.dart';
 
 /// The file picker, handing over [bytes] as the file the person chose.
-class _HandingPicker extends FilePicker {
+class _HandingPicker extends DelegatingFilePicker {
   Uint8List bytes = Uint8List(0);
   int picks = 0;
 
   @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
+  Future<PlatformFile?> choose() async {
     picks++;
-    return FilePickerResult([
-      PlatformFile(name: 'clip.bin', size: bytes.length, bytes: bytes),
-    ]);
+    return BytesPlatformFile(name: 'clip.bin', bytes: bytes);
   }
-
-  @override
-  Future<bool?> clearTemporaryFiles() async => true;
 }
 
 void main() {
@@ -581,7 +565,7 @@ void main() {
     String rid,
   ) async {
     final picker = _HandingPicker();
-    FilePicker.platform = picker;
+    installFilePicker(picker);
     await t.pumpWidget(
       ChangeNotifierProvider<ChatService>.value(
         value: svc,

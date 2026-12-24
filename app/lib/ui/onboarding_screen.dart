@@ -102,16 +102,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   /// which kind of file they kept, least of all while replacing a lost phone.
   Future<void> _restore() async {
     final l = AppLocalizations.of(context);
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFile(
       dialogTitle: l.onbChooseBackup,
-      withData: false,
       // Moot for a backup, which is never an image — but an image pick with
       // compression on writes a copy into the shared Pictures folder on
-      // Android, so no pick in the app leaves it on (42.2).
-      allowCompression: false,
+      // Android, so no pick in the app leaves it on (42.2). file_picker 13's
+      // default is already 0; say so at the call.
+      compressionQuality: 0,
     );
     try {
-      final path = picked?.files.single.path;
+      final path = picked?.path;
       if (path == null) return;
       await _restoreFrom(File(path), l);
     } finally {
@@ -190,7 +190,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   /// failure here must not fail the restore.
   Future<void> _clearPickerCache() async {
     try {
-      await FilePicker.platform.clearTemporaryFiles();
+      await FilePicker.clearTemporaryFiles();
     } catch (_) {}
   }
 

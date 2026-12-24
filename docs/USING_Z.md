@@ -131,14 +131,18 @@ Handles stay optional: you never need one to use Z, and nobody needs yours to
 add you. They need a handle service, and from version 4.11.0 Z has one set up,
 so Settings › Your handle and the Handle tab under Add contact work. (On a device
 where the handle service has been cleared in developer mode, they say handles
-are not available.) The handle service keeps every handle's public record for
-good, and sees the network address a claim or a lookup comes from — and, on
+are not available. Developer mode can also point the handle log and its witness
+at other addresses, and those addresses are not required to be https: whoever
+is on that path can read the requests.) The handle service keeps every handle's
+public record for good, and sees the network address a claim or a lookup comes
+from — and, on
 the phone that holds a handle, the address Z reads the handle's record from
 before each read of the handle's inbox, a few seconds after Z comes to the
 front and then about every 15 minutes while it is open. The handle service's
-witness is asked for its record at every lookup and at those reads (at most
-once in ten minutes), so its host too sees your address and roughly when Z
-is open — never which handle. The same operator runs it; see
+witness is asked for its record at most once in ten minutes: a lookup or one
+of those reads reuses a record that already checked out, and a check of a
+request already sent asks for a fresh record. Its host too sees your address
+and roughly when Z is open — never which handle. The same operator runs it; see
 `docs/DATA_MAP.md`.
 If you never claim or look up a handle, nothing goes to either. A request through a handle is an ordinary contact
 request, so it is not post-quantum protected; messages in a conversation are,
@@ -224,7 +228,9 @@ its recovery code: the handle moves to this account with new keys, you get a
 new code, and whoever held it before can no longer change it. A backup
 carries the handle too: a restore brings it back as it was, and a claim that
 was still waiting to be published comes back waiting for you to tap
-**Publish now**.
+**Publish now**. A restore does not ask the witness. The handle is held to
+the witness the next time a handle is looked up, or the next time the phone
+reads the handle's record before opening its inbox.
 
 ### Who can see what
 

@@ -100,8 +100,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cryptography/cryptography.dart' show Ed25519;
-import 'package:file_picker/file_picker.dart'
-    show FilePicker, FilePickerResult, FilePickerStatus, FileType, PlatformFile;
+import 'package:file_picker/file_picker.dart' show PlatformFile;
+
+import 'support/fake_file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -299,7 +300,7 @@ class FakeCamera extends MobileScannerPlatform {
 /// app's cache, deleted when the app clears the picker's files — standing in
 /// for a picture of a QR that carries [qr], which [readImage], the decoder's
 /// stand-in, reads back.
-class QrImagePicker extends FilePicker {
+class QrImagePicker extends DelegatingFilePicker {
   QrImagePicker(this.cache);
   final Directory cache;
   String qr = '';
@@ -308,34 +309,18 @@ class QrImagePicker extends FilePicker {
   Future<String?> readImage(String path) async => File(path).readAsStringSync();
 
   @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
+  Future<PlatformFile?> choose() async {
     final copy = File('${cache.path}/file_picker/${copies.length}/qr.png')
       ..createSync(recursive: true)
       ..writeAsStringSync(qr);
     copies.add(copy);
-    return FilePickerResult([
-      PlatformFile(path: copy.path, name: 'qr.png', size: qr.length),
-    ]);
+    return BytesPlatformFile(name: 'qr.png', path: copy.path);
   }
 
   @override
-  Future<bool?> clearTemporaryFiles() async {
+  Future<void> clearTemporaryFiles() async {
     final d = Directory('${cache.path}/file_picker');
     if (d.existsSync()) d.deleteSync(recursive: true);
-    return true;
   }
 }
 
@@ -751,7 +736,7 @@ void main() {
       MobileScannerController.resetPlatformSessionOwner();
     });
     final picker = QrImagePicker((await tester.runAsync(() => tempDir('qr')))!);
-    FilePicker.platform = picker;
+    installFilePicker(picker);
     return (camera, picker);
   }
 

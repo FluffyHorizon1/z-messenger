@@ -106,6 +106,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+
+import 'support/fake_file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -143,7 +145,7 @@ const _imagePickerChannel = MethodChannel('plugins.flutter.io/image_picker');
 /// `FileUtils.openFileStream` and `clearCache`): the chosen file is copied
 /// into the app's cache under `file_picker/<ms>/`, the copy is what the app
 /// is handed, and `clearTemporaryFiles` deletes that directory.
-class CopyingPicker extends FilePicker {
+class CopyingPicker extends DelegatingFilePicker {
   CopyingPicker(this.cache);
   final Directory cache;
 
@@ -152,20 +154,7 @@ class CopyingPicker extends FilePicker {
   final copies = <File>[];
 
   @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
+  Future<PlatformFile?> choose() async {
     final copy = File(
       '${cache.path}/file_picker/'
       '${DateTime.now().microsecondsSinceEpoch}/backup.zbk',
@@ -173,16 +162,13 @@ class CopyingPicker extends FilePicker {
       ..createSync(recursive: true)
       ..writeAsBytesSync(contents);
     copies.add(copy);
-    return FilePickerResult([
-      PlatformFile(path: copy.path, name: 'backup.zbk', size: contents.length),
-    ]);
+    return BytesPlatformFile(name: 'backup.zbk', path: copy.path);
   }
 
   @override
-  Future<bool?> clearTemporaryFiles() async {
+  Future<void> clearTemporaryFiles() async {
     final d = Directory('${cache.path}/file_picker');
     if (d.existsSync()) d.deleteSync(recursive: true);
-    return true;
   }
 }
 
@@ -628,7 +614,7 @@ void main() {
   /// hands over the way Android's does.
   Future<CopyingPicker> restoreScreen(WidgetTester t) async {
     final picker = CopyingPicker(temp('restore_cache'));
-    FilePicker.platform = picker;
+    installFilePicker(picker);
     final vault = (await t.runAsync(
       () => Vault.open(rootOverride: temp('restore')),
     ))!;
@@ -751,12 +737,11 @@ void main() {
   test(
       '5. no pick asks the picker for a compressed copy, which on Android it '
       'writes to the shared Pictures folder', () {
-    // file_picker 8.3.7 compresses an image pick by default (quality 30) and
-    // writes the result with `File.createTempFile("JPEG_<time>_", ".jpg",
-    // Environment.getExternalStoragePublicDirectory(DIRECTORY_PICTURES))` —
-    // outside the app, in the folder the gallery shows, where nothing of the
-    // app's ever deletes it. A source check, as client_review_p0_test 5 is:
-    // what matters is that no call site anywhere asks for it.
+    // file_picker used to compress an image pick by default and write the
+    // result into the shared Pictures folder, outside the app, where nothing
+    // of the app's deletes it. 13's default quality is 0 (no compression);
+    // every call still says so, so a future default cannot turn it back on
+    // unnoticed. A source check: what matters is that no call site asks for it.
     final offenders = <String>[];
     var calls = 0;
     for (final f in Directory('lib')
@@ -764,7 +749,7 @@ void main() {
         .whereType<File>()
         .where((f) => f.path.endsWith('.dart'))) {
       final src = f.readAsStringSync();
-      for (final m in RegExp(r'\bpickFiles\(').allMatches(src)) {
+      for (final m in RegExp(r'\bpickFile\(').allMatches(src)) {
         calls++;
         var depth = 0, i = m.end - 1;
         for (; i < src.length; i++) {
@@ -772,7 +757,7 @@ void main() {
           if (src[i] == ')' && --depth == 0) break;
         }
         final args = src.substring(m.end, i);
-        if (!args.contains('allowCompression: false')) {
+        if (!args.contains('compressionQuality: 0')) {
           offenders.add(
             '${f.path}:${src.substring(0, m.start).split('\n').length}',
           );

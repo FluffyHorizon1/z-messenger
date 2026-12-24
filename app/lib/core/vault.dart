@@ -4,11 +4,12 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:z_protocol/z_protocol.dart' as zp;
+
+import 'secure_storage.dart';
 
 /// The encrypted local vault.
 ///
@@ -923,6 +924,12 @@ class Vault {
     final storage = debugDeviceSecretStore ?? const _KeystoreDeviceSecret();
     final isMacOS = debugIsMacOS ?? Platform.isMacOS;
     final file = File(p.join(root.path, '.device'));
+    // Before any read: 11 deletes a Tink store it cannot decrypt when
+    // resetOnError is on, and a new secret here would orphan the vault.
+    // A test stand-in never reaches the Android store, so it is not asked.
+    if (debugDeviceSecretStore == null) {
+      await ensureAndroidSecretsStillReadable();
+    }
     try {
       final existing = await storage.read('z_device_secret');
       if (existing != null) return (zp.unb64(existing), false);
@@ -962,10 +969,8 @@ class Vault {
     Directory root, {
     required bool deleteAfter,
   }) async {
-    const storage = FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true),
-      mOptions: MacOsOptions(),
-    );
+    const storage = zSecureStorage;
+    await ensureAndroidSecretsStillReadable();
     try {
       final existing = await storage.read(key: 'z_master_key');
       if (existing != null) {
@@ -1303,11 +1308,9 @@ class Vault {
   /// Three things were wrong beyond that, and each is the kind that looks
   /// like it works:
   ///
-  ///   * the storage handle was built WITHOUT
-  ///     `AndroidOptions(encryptedSharedPreferences: true)`, which every
-  ///     write site passes. Under flutter_secure_storage 9.x that is a
-  ///     different backing store, so the delete asked the wrong place and
-  ///     succeeded at finding nothing there;
+  ///   * the storage handle was not the one every write site uses
+  ///     ([zSecureStorage]). A delete against a different backing store
+  ///     removes nothing and reports no error;
   ///   * `z_bio_passkey` — the raw Argon2id output of the user's passphrase,
   ///     which is what unlocks the vault — was not in the list at all;
   ///   * and the overwrite and the delete shared one `try`, so a file whose
@@ -1316,10 +1319,7 @@ class Vault {
     await db.close();
     // The same handle every write site uses. A delete against a different
     // backing store removes nothing and reports no error.
-    const storage = FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true),
-      mOptions: MacOsOptions(),
-    );
+    const storage = zSecureStorage;
     for (final k in secretStorageKeys) {
       try {
         await storage.delete(key: k);
@@ -1381,10 +1381,10 @@ abstract interface class DeviceSecretStore {
 class _KeystoreDeviceSecret implements DeviceSecretStore {
   const _KeystoreDeviceSecret();
 
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-    mOptions: MacOsOptions(),
-  );
+  // The one handle every secret uses: the Android custom-cipher store that
+  // flutter_secure_storage 10.3.4 wrote, and on macOS the same keychain
+  // (mOptions: MacOsOptions()).
+  static const _storage = zSecureStorage;
 
   @override
   Future<String?> read(String key) => _storage.read(key: key);

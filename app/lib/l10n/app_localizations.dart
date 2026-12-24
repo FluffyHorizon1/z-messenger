@@ -146,6 +146,12 @@ abstract class AppLocalizations {
   /// **'Z could not open its storage on this device. Check that the device has space free, then start Z again.'**
   String get startupFailedStorage;
 
+  /// Startup and unlock message when Android secure storage still holds keys written with the EncryptedSharedPreferences backend that flutter_secure_storage 11 removed. They were not deleted and were not replaced. Opening this build again cannot migrate them; a previous build, which still runs 10.3.4, migrates them on the first open.
+  ///
+  /// In en, this message translates to:
+  /// **'Z cannot read the keys an older version of this app saved on this device. They are still here, and nothing has been replaced. Starting Z again will not recover them. Install the previous version of Z, open it once, then install this version again.'**
+  String get secureStorageLegacyUnreadable;
+
   /// Full-screen message at launch for any other failure. One line in the reader's language, never the error's own text.
   ///
   /// In en, this message translates to:
