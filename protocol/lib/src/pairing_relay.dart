@@ -1261,13 +1261,14 @@ class _Mailbox {
   /// Until 2026-11-01 the opening ran to its end first, up to fifteen
   /// seconds to connect and fifteen for the relay's welcome.
   ///
-  /// A connection that closes while it opens, before the relay has welcomed
-  /// it, ends the opening as it closes, in a [RelayException]
-  /// ([RelayClient.connect]) — but not, with [cancel] given, one whose
-  /// answer had gone up: stopped or not, that one waits out its time for
-  /// the welcome as above, and the opening then ends as stopped, or in a
-  /// [TimeoutException]. Until 2026-12-24 every connection that closed
-  /// while it opened waited that time out.
+  /// A connection that closes once its socket is open, before the relay has
+  /// welcomed or refused it, ends the opening as it closes, in a
+  /// [RelayException] ([RelayClient.connect]) — but not, with [cancel]
+  /// given, one whose answer had gone up: stopped or not, that one waits out
+  /// its time for the welcome as above, and the opening then ends as
+  /// stopped, or in a [TimeoutException]. Until 2026-12-24 one that closed
+  /// before its answer had gone up waited that time out too, unless the
+  /// attempt was stopped.
   static Future<_Mailbox> open(
     String relayUrl,
     ZIdentity who, {

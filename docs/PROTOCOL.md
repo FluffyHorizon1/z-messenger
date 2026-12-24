@@ -2295,13 +2295,14 @@ the end of the fifteen seconds too, the reference client's failure not
 ending the wait, so that a stop followed by a dropped connection holds an
 attempt on the code started behind it for what is left of them. The reference
 client keeps this wait for every connection of an attempt that can be
-stopped, whether or not the stop has come: one that closes once its answer
-has gone up ends the attempt when the fifteen seconds do — as stopped, or,
-with no stop, as a wait that ran out. One that closes before its answer has
-gone up — refused at the relay's connection cap (§12.1), or dropped —
-carries nothing that could log it in, and since 2026‑12‑24 ends the attempt
-as it closes, as a lost connection; until then it too was waited for to the
-end of the fifteen seconds, and ended as a wait that ran out. The attempt is never left
+stopped, whether or not the stop has come: one that closes with no word from
+the relay once its answer has gone up ends the attempt when the fifteen
+seconds do — as stopped, or, with no stop, as a wait that ran out. One that
+closes before its answer has gone up — refused at the relay's connection cap
+(§12.1), or dropped — carries nothing that could log it in, and since
+2026‑12‑24 ends the attempt as it closes, as a lost connection; until then it
+too was waited for to the end of the fifteen seconds, and ended as a wait
+that ran out. The attempt is never left
 logged in as the code's mailbox, and no login of its own comes after that of
 an attempt on the code started behind it, and closes that one, unless its
 answer is held on its way past those fifteen seconds. Until 4.9.2 the opening

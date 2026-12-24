@@ -14,11 +14,12 @@
 //
 // One wait is kept. With `abandon` given — pairing's stop — a connection
 // whose answer to the relay's challenge has gone up is waited for to the end
-// of its time for the welcome even once it has closed, as it was. The relay
-// logs a connection in when that answer reaches it, and a client whose
-// socket has closed has not learnt whether it did: ended at the close, the
-// connection could still be logged in after one its caller went on to make
-// as the same identity, and the relay would close that one (PROTOCOL §10.2).
+// of its time for the welcome even once it has closed with no word from the
+// relay, as it was. The relay logs a connection in when that answer reaches
+// it, and a client whose socket has closed has not learnt whether it did:
+// ended at the close, the connection could still be logged in after one its
+// caller went on to make as the same identity, and the relay would close
+// that one (PROTOCOL §10.2).
 //
 // This drives the Dart client against scripted WebSocket servers, so what is
 // asserted is when `connect` ends and in what, not what a relay does.
@@ -37,10 +38,11 @@
 //   5. with `abandon` given and not completed, a connection that closes
 //      before it has answered the challenge — before the challenge has come,
 //      or while the answer is being made — ends at once the same way;
-//   6. with `abandon` given, a connection that closes once its answer has
-//      gone up is waited for to the end of its time for the welcome, as
-//      before: not given up, it ends then in a `TimeoutException`; given up,
-//      before it closed or after, in `RelayAbandoned`, and no sooner;
+//   6. with `abandon` given, a connection that closes with no word from the
+//      relay once its answer has gone up is waited for to the end of its
+//      time for the welcome, as before: not given up, it ends then in a
+//      `TimeoutException`; given up, before it closed or after, in
+//      `RelayAbandoned`, and no sooner;
 //   7. what the relay said first stands: its refusal followed by its close
 //      is the refusal, with the relay's code, and a connection welcomed and
 //      then closed was welcomed, its `onClosed` called once;
@@ -341,8 +343,8 @@ void main() {
   );
 
   test(
-    '6. with abandon given, a connection that closes once its answer has '
-    'gone up is waited for to the end of its time for the welcome',
+    '6. with abandon given, a connection that closes with no word once its '
+    'answer has gone up is waited for to the end of its time for the welcome',
     () async {
       // Never given up: the relay takes the answer and closes.
       final neverStopped = await scripted((ws) {

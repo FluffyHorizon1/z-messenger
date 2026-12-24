@@ -189,11 +189,11 @@ class RelayClient {
   /// Connects to [url] and logs in as [identity], within [timeout] for the
   /// socket and [timeout] again for the relay's welcome.
   ///
-  /// A connection that closes before the relay has welcomed it — the relay
-  /// closed it, or it dropped — ends this when it closes, in a
-  /// [RelayException] that says the connection closed. Until 2026-12-24 it
-  /// was waited for to the end of its time for the welcome, and this then
-  /// threw a [TimeoutException].
+  /// A connection that closes once its socket is open, before the relay has
+  /// welcomed or refused it — the relay closed it, or it dropped — ends this
+  /// when it closes, in a [RelayException] that says the connection closed.
+  /// Until 2026-12-24 it was waited for to the end of its time for the
+  /// welcome, and this then threw a [TimeoutException].
   ///
   /// [abandon], when it completes before the welcome, gives the connection
   /// up, and this throws [RelayAbandoned]. A socket still opening is closed
@@ -208,17 +208,17 @@ class RelayClient {
   /// relay would close that one.
   ///
   /// For the same reason a connection given an [abandon], whether or not it
-  /// has completed, that closes once its answer has gone up does not end
-  /// this when it closes: a closed socket does not say whether the answer
-  /// reached the relay. It is waited for to the end of its time for the
-  /// welcome, and this then throws [RelayAbandoned] if it had been given up
-  /// by then, and a [TimeoutException] if not. So when this throws for a
-  /// connection given an [abandon], the connection is not logged in, and is
-  /// logged in later only by an answer held on its way past its time for
-  /// the welcome. With no [abandon] that does not hold: a connection that
-  /// closes once it has answered ends this when it closes, and the relay
-  /// may log it in after that, until it sees the connection closed.
-  /// [abandon] coming once the connection is ready changes nothing.
+  /// has completed, that closes with no word from the relay once its answer
+  /// has gone up does not end this when it closes: a closed socket does not
+  /// say whether the answer reached the relay. It is waited for to the end
+  /// of its time for the welcome, and this then throws [RelayAbandoned] if
+  /// it had been given up by then, and a [TimeoutException] if not. So when
+  /// this throws for a connection given an [abandon], the connection is not
+  /// logged in, and is logged in later only by an answer held on its way
+  /// past its time for the welcome. With no [abandon] that does not hold: a
+  /// connection that closes once it has answered ends this when it closes,
+  /// and the relay may log it in after that, until it sees the connection
+  /// closed. [abandon] coming once the connection is ready changes nothing.
   static Future<RelayClient> connect(
     String url,
     ZIdentity identity, {
