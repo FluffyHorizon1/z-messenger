@@ -75,7 +75,9 @@ void startApp({String? operatingSystem, MediaKitLoader? loadAudio}) {
     // chosen file in the app's cache directory, and until 2.8.4 nothing ever
     // deleted it. The attach path clears it per pick (chat_screen.dart);
     // this is the one-off for what is already there.
-    FilePicker.platform.clearTemporaryFiles().catchError((_) => null);
+    unawaited(
+      FilePicker.clearTemporaryFiles().catchError((Object _) {}),
+    );
   }
   // 42.2: and the camera/gallery picker's, which nothing swept: a photo
   // taken while Android killed the app in the background, a capture

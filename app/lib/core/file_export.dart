@@ -1,25 +1,17 @@
-// Handing a file to the user (9.3), on five platforms that disagree about
-// what that means.
+// Handing a file to the user (9.3).
 //
-// `FilePicker.saveFile` has three mutually incompatible contracts:
+// file_picker 10 and earlier disagreed by platform: Android and iOS required
+// the bytes and wrote the file, macOS threw if given bytes, and Linux and
+// Windows only returned a path for the caller to fill. file_picker 13 has
+// one contract. `FilePicker.saveFile` requires the bytes on every platform
+// and writes them itself (Linux and Windows in Dart, macOS after the panel
+// returns a path, Android and iOS in the native picker). There is no
+// path-only save. A second write would duplicate the file or, on iOS, write
+// into a container that is not ours.
 //
-//   * Android and iOS  — `bytes` is REQUIRED (it throws ArgumentError without
-//     them), the plugin writes the file itself and returns a path. Writing to
-//     that path again is either a second copy or, on iOS, a write into a
-//     security-scoped container that is not ours.
-//   * macOS            — `bytes` must be ABSENT (it throws UnsupportedError
-//     if given any), and the caller writes.
-//   * Linux, Windows   — the dialog only chooses a path; the caller writes.
-//
-// Getting this wrong is silent on the platform you happen to be testing and
-// broken on the others, which is exactly what had happened: the app passed
-// `bytes` everywhere and then wrote again unless it was on Android, so saving
-// an attachment or an identity backup threw on macOS, and would have written
-// twice on iOS the moment that target existed.
-//
-// So the rule lives here once, expressed as a property of the platform rather
-// than as a list of `Platform.isAndroid` checks scattered through the UI, and
-// the callers say what they want rather than how to get it.
+// The whole file is in memory for that call, including on desktop, so a
+// file past [FileExport.pickerMemoryLimitBytes] is refused everywhere a
+// dialog would have to carry it. It stays in the app's own folder.
 
 import 'dart:io';
 
@@ -28,12 +20,12 @@ import 'package:flutter/foundation.dart';
 
 /// Who writes the bytes once the user has chosen where the file goes.
 enum SaveStyle {
-  /// The picker writes them (Android, iOS). It requires the bytes up front,
-  /// so a file saved this way is held in memory in full at least once.
+  /// The picker writes them. file_picker 13 does this on Android, iOS, Linux,
+  /// macOS and Windows, and it requires the bytes up front.
   pickerWrites,
 
-  /// The picker only returns a path; we write (Linux, macOS, Windows). Large
-  /// files can be streamed, and never need to be materialised.
+  /// The picker only returns a path; we write. No platform this app ships
+  /// still works this way. Kept for a host the picker does not cover.
   callerWrites,
 }
 
@@ -52,10 +44,18 @@ HostPlatform _detect() {
 }
 
 /// How [host] expects a save dialog to be driven.
-SaveStyle saveStyleFor(HostPlatform host) =>
-    host == HostPlatform.android || host == HostPlatform.ios
-        ? SaveStyle.pickerWrites
-        : SaveStyle.callerWrites;
+SaveStyle saveStyleFor(HostPlatform host) {
+  switch (host) {
+    case HostPlatform.android:
+    case HostPlatform.ios:
+    case HostPlatform.linux:
+    case HostPlatform.macos:
+    case HostPlatform.windows:
+      return SaveStyle.pickerWrites;
+    case HostPlatform.other:
+      return SaveStyle.callerWrites;
+  }
+}
 
 /// Whether a file of [bytes] can be handed to the picker on [host]. The
 /// mobile contract requires the whole file in memory, so a very large archive
@@ -77,12 +77,22 @@ Future<String?> _realPicker({
   required String dialogTitle,
   required String fileName,
   Uint8List? bytes,
-}) =>
-    FilePicker.platform.saveFile(
-      dialogTitle: dialogTitle,
-      fileName: fileName,
-      bytes: bytes,
+}) async {
+  final data = bytes;
+  if (data == null) {
+    throw ArgumentError(
+      'file_picker 13 writes the file itself and requires the bytes',
     );
+  }
+  final uri = await FilePicker.saveFile(
+    dialogTitle: dialogTitle,
+    fileName: fileName,
+    bytes: data,
+  );
+  if (uri == null) return null;
+  if (uri.scheme == 'file') return uri.toFilePath();
+  return uri.toString();
+}
 
 /// Raised when the file is too large for the platform's save dialog. The file
 /// itself is fine and still on disk — only the hand-off failed.

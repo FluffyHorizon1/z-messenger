@@ -177,17 +177,14 @@ class _AddContactScreenState extends State<AddContactScreen>
   Future<void> _importFromImage() async {
     if (_busy) return;
     final l = AppLocalizations.of(context);
-    // An image pick, and with compression on (file_picker's default) the
-    // picker on Android writes a recompressed copy of the chosen image into
-    // the shared Pictures folder — outside the app, in the gallery, where
-    // nothing of the app's ever deletes it (42.2).
-    final files = (await FilePicker.platform.pickFiles(
+    // An image pick with compression on writes a recompressed copy into the
+    // shared Pictures folder — outside the app, in the gallery, where nothing
+    // of the app's ever deletes it (42.2). Quality 0 leaves the image alone.
+    final picked = await FilePicker.pickFile(
       type: FileType.image,
-      withData: false,
-      allowCompression: false,
-    ))
-        ?.files;
-    final path = (files != null && files.isNotEmpty) ? files.first.path : null;
+      compressionQuality: 0,
+    );
+    final path = picked?.path;
     if (path == null) return; // cancelled, or no path (e.g. web)
     setState(() {
       _busy = true;
@@ -202,7 +199,7 @@ class _AddContactScreenState extends State<AddContactScreen>
       // the same rule every pick site follows (client_review_p0_test 5). On
       // desktop the picker returns the original path and this is a no-op.
       try {
-        await FilePicker.platform.clearTemporaryFiles();
+        await FilePicker.clearTemporaryFiles();
       } catch (_) {}
     }
     if (!mounted) return;
