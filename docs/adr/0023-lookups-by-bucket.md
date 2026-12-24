@@ -58,7 +58,9 @@ query for both logs (§19.9):
   At the live log's 20,600 labels that is k = 9, about 40 labels a bucket.
 - Bounds: a bucket over 4096 leaves is refused `bucket_too_large`, as are a
   `POST`'s buckets past 4096 between them, and the handle log's answers past
-  256 KiB; the reader asks narrower buckets, or fewer at once. These are
+  1 MiB (256 KiB until 2026‑12‑24; PROTOCOL.md §21.5 says what keeps a
+  handle's bucket under it); the reader asks narrower buckets, or fewer at
+  once. These are
   routes a client's check depends on, so — like a lookup and a label's
   history — they are bounded by the cost of one answer and never refused by a
   budget other readers can spend.
