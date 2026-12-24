@@ -1,0 +1,235 @@
+{
+ "nftables": [
+  {
+   "metainfo": {
+    "version": "1.0.6",
+    "json_schema_version": 1
+   }
+  },
+  {
+   "table": {
+    "family": "inet",
+    "name": "zexit",
+    "handle": 3
+   }
+  },
+  {
+   "chain": {
+    "family": "inet",
+    "table": "zexit",
+    "name": "input",
+    "handle": 1,
+    "type": "filter",
+    "hook": "input",
+    "prio": -10,
+    "policy": "accept"
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "zexit",
+    "chain": "input",
+    "handle": 2,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "wg-z"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "ip",
+         "field": "daddr"
+        }
+       },
+       "right": "10.77.0.1"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 443
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "zexit",
+    "chain": "input",
+    "handle": 2,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "wg-z"
+      }
+     },
+     {
+      "drop": null
+     }
+    ]
+   }
+  },
+  {
+   "table": {
+    "family": "inet",
+    "name": "scs-swiss",
+    "handle": 4
+   }
+  },
+  {
+   "chain": {
+    "family": "inet",
+    "table": "scs-swiss",
+    "name": "input",
+    "handle": 1,
+    "type": "filter",
+    "hook": "input",
+    "prio": 0,
+    "policy": "drop"
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "scs-swiss",
+    "chain": "input",
+    "handle": 2,
+    "expr": [
+     {
+      "match": {
+       "op": "in",
+       "left": {
+        "ct": {
+         "key": "state"
+        }
+       },
+       "right": [
+        "established",
+        "related"
+       ]
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "scs-swiss",
+    "chain": "input",
+    "handle": 2,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "udp",
+         "field": "dport"
+        }
+       },
+       "right": 51821
+      }
+     },
+     {
+      "accept": null
+     }
+    ],
+    "comment": "zwg"
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "scs-swiss",
+    "chain": "input",
+    "handle": 2,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "tcp",
+         "field": "dport"
+        }
+       },
+       "right": 8443
+      }
+     },
+     {
+      "accept": null
+     }
+    ],
+    "comment": "zwg"
+   }
+  },
+  {
+   "rule": {
+    "family": "inet",
+    "table": "scs-swiss",
+    "chain": "input",
+    "handle": 2,
+    "expr": [
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "meta": {
+         "key": "iifname"
+        }
+       },
+       "right": "wg0"
+      }
+     },
+     {
+      "match": {
+       "op": "==",
+       "left": {
+        "payload": {
+         "protocol": "udp",
+         "field": "dport"
+        }
+       },
+       "right": 53
+      }
+     },
+     {
+      "accept": null
+     }
+    ]
+   }
+  }
+ ]
+}
