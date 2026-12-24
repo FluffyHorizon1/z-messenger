@@ -1,0 +1,23 @@
+# /etc/systemd/system/haproxy-zprov.service — TLS front end for provisioning
+# only. Separate from haproxy-zexit.service (the wg-z forwarder) and from any
+# distro haproxy.service.
+[Unit]
+Description=Z exit provisioning TLS front end
+After=network-online.target zexit-provision.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStartPre=/usr/sbin/haproxy -c -q -f /etc/zexit/haproxy-zprov.cfg
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/zexit/haproxy-zprov.cfg
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

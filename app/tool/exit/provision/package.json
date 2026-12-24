@@ -1,0 +1,15 @@
+{
+  "name": "z-exit-provision",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Anonymous per-device WireGuard peer provisioning for the Z exit (no dependencies).",
+  "license": "SEE LICENSE IN ../../../../LICENSE",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  }
+}
