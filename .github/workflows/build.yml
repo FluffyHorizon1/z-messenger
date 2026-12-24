@@ -65,7 +65,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Protocol and app crypto pins agree
         run: |
-          python3 -m pip install --quiet PyYAML
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
+          python3 tool/test_check_crypto_pins.py
           python3 tool/check_crypto_pins.py
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -153,7 +154,8 @@ jobs:
       # could go green having read nothing. They now exit 1 instead, which
       # makes this line load-bearing rather than tidy.
       - name: Install PyYAML (three checks below read YAML)
-        run: python3 -m pip install --quiet PyYAML
+        run: |
+          python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
       - name: Audit brief still describes this repository
         run: python3 tool/check_audit_scope.py
       # The content digest published with each release rests on one claim:
