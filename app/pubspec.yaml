@@ -30,7 +30,7 @@ dependencies:
   # meta 1.18.0. Stay on 3.5.2 (hooks 2.0.2, record_use 0.6.0).
   sqlite3: ^3.5.2
   sqlite3_flutter_libs: ^0.6.0+eol
-  path_provider: ^2.1.7
+  path_provider: ^2.1.4
   path: ^1.9.0
   # 11.x, file_picker 13 and package_info_plus 10 move together: each one's
   # Windows plugin needs win32 6, and the previous majors pin win32 5, so
