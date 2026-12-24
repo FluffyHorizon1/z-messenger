@@ -9,7 +9,7 @@
 FROM node:22-alpine
 RUN apk add --no-cache su-exec
 WORKDIR /app
-COPY package.json server.js docker-entrypoint.sh ./
+COPY package.json server.js docker-entrypoint.sh nexus-heartbeat.js ./
 COPY lib ./lib
 COPY tools ./tools
 RUN adduser -D -H z-kt && mkdir -p /data && chown z-kt /data && chmod 755 docker-entrypoint.sh

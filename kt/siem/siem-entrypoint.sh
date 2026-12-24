@@ -114,4 +114,12 @@ fi
 unset SIEM_CLIENT_KEY_B64 SIEM_CLIENT_CERT_B64 SIEM_CA_CERT_B64
 
 export SCS_SIEM_WRAPPED=1
+
+# Optional SCS Nexus heartbeat (see nexus-heartbeat.js). Starts only when
+# NEXUS_INGEST_TOKEN is set, as its own background node process, so it can
+# never stop or hold up the service. Output goes to stderr with a prefix.
+if [ -n "${NEXUS_INGEST_TOKEN:-}" ] && [ -f /app/nexus-heartbeat.js ] && command -v node >/dev/null 2>&1; then
+  node /app/nexus-heartbeat.js </dev/null >/dev/null &
+fi
+
 exec "$@"

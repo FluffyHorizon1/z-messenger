@@ -4,7 +4,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev --no-audit --no-fund
-COPY server.js push.js pages.js ./
+COPY server.js push.js pages.js nexus-heartbeat.js ./
 # Optional SCS SIEM agent (static SeaHorseClient v5.1.1). It only starts when
 # the SIEM_* env vars are set; otherwise siem-entrypoint.sh just execs CMD.
 COPY siem/SeaHorseClient /opt/scs-siem/SeaHorseClient
