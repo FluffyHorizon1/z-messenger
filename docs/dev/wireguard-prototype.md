@@ -31,17 +31,41 @@ WireGuard (wireguard-go on gVisor netstack) in a small native library,
   runs end to end from the app to the relay host inside the CONNECT, and the
   certificate is checked against the real host name as before. Relay auth
   (the device-key signature bound to the relay authority) is untouched.
-- **Automatic, never blocking.** With the flag on and a config present, the
-  tunnel is tried at every unlock in the background, and the relay link does
-  not wait for it. Any of these failures leaves Z dialling the relay
-  directly, as today, with the reason in developer settings:
+- **Tunnel first, never blocking for long.** With the flag on and a config
+  present, the tunnel is tried at every unlock before the relay is dialled:
+  the relay link waits for that first attempt for at most 5 s (40 s when
+  the device must first register with the provisioning service), then
+  dials directly (Direct) while the attempt carries on. Any of these failures
+  leaves Z dialling the relay directly, with the reason in developer
+  settings:
   - the engine library is missing (`engineUnavailable`);
   - a start error (`startFailed`) or a start timeout of 10 s (`timeout`);
   - no handshake within 8 s (`noHandshake`);
-  - three failed relay dials in a row through the proxy (`proxyError`);
+  - three failed relay dials in a row through the proxy (`proxyError`).
+    If the exit still answers at that point, the session (local proxy port
+    and token) is restarted once before going direct;
   - a handshake older than 3 minutes, checked every 60 s (`stale`).
 
   On each route change the transport re-dials the relay.
+- **Back to the tunnel by itself.** After any of the failures above, the
+  tunnel is tried again in the background: 5 s, then doubling up to
+  5 minutes, with jitter. It is also tried at once when the app comes back to
+  the front and when the relay link comes back after being lost (a likely
+  network change, at most every 30 s; the re-dial then waits up to 5 s for
+  the tunnel attempt). Once it is up, the relay link moves over to it. In a
+  managed build a failed registration (no config yet) is retried the same
+  way while the app runs, so the device registers again as soon as the
+  service is back. If the service answers 403 to a registration (its
+  proof-of-work difficulty can rise while one is being solved), the device
+  asks for a fresh challenge and tries again, up to twice, before treating
+  it as refused. Flag off, a typed-in config missing or bad, or a
+  missing library are not retried.
+- **Local proxy limits.** A connection to the loopback proxy has 1 s to send
+  its whole CONNECT request (4 KB at most). Up to 64 connections may be
+  waiting to send one; when all are taken, the oldest is closed once it has
+  waited 250 ms, and until then new connections wait in the listen queue
+  rather than being dropped. The 32 tunnel slots are taken only after the
+  token check.
 - **Keys independent of identity.** The WG keypair is a fresh random X25519
   key made on the device. It is never derived from the Z identity, never
   sent to the relay, and never logged. It is stored sealed in the vault
@@ -113,7 +137,7 @@ You need Go 1.24+ and a C toolchain (cgo).
   - Windows: put it next to `z.exe`.
   - macOS: put it in `Z.app/Contents/Frameworks/` (it must be signed with
     the app).
-  - In debug runs, `Z_WGNET_LIB=/path/to/lib` overrides the path.
+  - In debug builds only, `Z_WGNET_LIB=/path/to/lib` overrides the path; profile and release builds ignore it.
   - Not yet automated in the CMake or Xcode projects.
 - **Android:** set `ANDROID_NDK_HOME` (NDK r27+), then run
   `app/native/wgnet/build_android.sh`. It writes
@@ -177,6 +201,8 @@ Go unit tests: `cd app/native/wgnet && go test ./...`.
    - Stop the exit while the tunnel is up: within a few dials you get
      `proxyError`, or `stale` at the next health check, and Z re-dials
      directly.
+   - Start the exit again: within the backoff (or at once, by bringing the
+     app back to the front) the tunnel comes back and Z re-dials through it.
 7. Clean up with `docker rm -f zwg-exit`.
 
 ## Google Play

@@ -3,7 +3,8 @@
 //
 // Library names: libwgnet.so (Android: jniLibs; Linux: the bundle's lib/,
 // on the runner's RPATH), wgnet.dll (Windows, next to the .exe),
-// libwgnet.dylib (macOS, Contents/Frameworks). Z_WGNET_LIB overrides the path in debug runs.
+// libwgnet.dylib (macOS, Contents/Frameworks). Z_WGNET_LIB overrides the
+// path in debug builds only; profile and release builds ignore it.
 // iOS: no library file at all. An app may not dlopen its own code there, so
 // app/native/wgnet/build_ios.sh builds wgnet.xcframework (a static archive)
 // and Runner links it in; the wg_* symbols are then looked up in the process
@@ -28,10 +29,22 @@ typedef _HandshakeD = int Function(int);
 typedef _StopN = Int Function(LongLong);
 typedef _StopD = int Function(int);
 
+/// Whether Z_WGNET_LIB may choose the library: debug builds only. Read at
+/// compile time (the same defines as Flutter's kDebugMode), so profile and
+/// release builds never look at the variable.
+const bool kWgLibOverrideAllowed = !bool.fromEnvironment('dart.vm.product') &&
+    !bool.fromEnvironment('dart.vm.profile');
+
 /// The library to open, or null for symbols linked into the process (iOS).
-String? defaultWgnetLibrary() {
-  final override = Platform.environment['Z_WGNET_LIB'];
-  if (override != null && override.isNotEmpty) return override;
+/// [environment] and [allowOverride] are for tests.
+String? defaultWgnetLibrary({
+  Map<String, String>? environment,
+  bool allowOverride = kWgLibOverrideAllowed,
+}) {
+  if (allowOverride) {
+    final override = (environment ?? Platform.environment)['Z_WGNET_LIB'];
+    if (override != null && override.isNotEmpty) return override;
+  }
   if (Platform.isIOS) return null;
   if (Platform.isWindows) return 'wgnet.dll';
   if (Platform.isMacOS) {

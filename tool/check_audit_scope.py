@@ -36,6 +36,16 @@ BRIEF = ROOT / "docs" / "AUDIT_SCOPE.md"
 # Test files that deliberately back no public claim. Each needs a reason: an
 # exemption without one is how this check gets hollowed out.
 UNCITED_OK = {
+    "app/test/wg_cancel_test.dart":
+        "stopping the in-app WireGuard tunnel while an attempt is waiting, "
+        "waiting for an attempt already connecting, and a missing engine "
+        "library; the brief makes no claim about the tunnel, so there is "
+        "nothing for this test to back",
+    "app/test/wg_route_status_test.dart":
+        "the relay route the Settings tile shows while the in-app WireGuard "
+        "tunnel is still trying, and which relay disconnects retry it; the "
+        "brief makes no claim about the tunnel, so there is nothing for "
+        "this test to back",
     "app/test/wg_managed_smoke_test.dart":
         "the in-app WireGuard tunnel's per-device provisioning and its fall "
         "back to Direct; the brief makes no claim about the tunnel (it hides "
