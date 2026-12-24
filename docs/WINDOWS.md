@@ -9,8 +9,13 @@ Windows-specific is missing. The only catch is that Windows binaries must be
 Every release on the [Releases page](https://github.com/FluffyHorizon1/z-messenger/releases/latest)
 carries `z-windows-x64.zip`, built by the repository's CI on GitHub's Windows
 machines, with its SHA‑256 in `SHA256SUMS.txt`. Unzip anywhere and run
-**`zapp.exe`**. On first launch, keep the default relay or paste your own
-address, hit **Test connection**, and you're in.
+**`zapp.exe`**. Leave `THIRD_PARTY_NOTICES.md` and the `LICENSES` folder
+next to it: `libmpv-2.dll`, which the zip ships for voice messages, is
+LGPL, and those files are the notice and the source offer
+([`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)).
+
+On first launch, keep the default relay or paste your own address, hit
+**Test connection**, and you're in.
 
 If you have forked the repository, the same workflow
 (`.github/workflows/build.yml`) builds the zip on every push under the
@@ -28,7 +33,11 @@ If you have forked the repository, the same workflow
    flutter build windows --release
    ```
 3. Your app is at `app\build\windows\x64\runner\Release\zapp.exe` (the whole
-   `Release` folder is the app — keep the DLLs and `data\` next to the exe).
+   `Release` folder is the app — keep the DLLs, `data\`, `LICENSES\`, and
+   `THIRD_PARTY_NOTICES.md` next to the exe). `libmpv-2.dll` is LGPL. The
+   notice and the licence texts are installed into that folder by the
+   build; [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) is the
+   source offer.
 
 ## Two things to expect on first run
 
