@@ -164,9 +164,9 @@ none before 4.11.0 — only when you claim, change or look up a handle, open
 your own handle's screen, or, on the device that holds your handle, read its
 inbox, which reads its record first, and at a kept head's checks (above); the
 handle log's witness, `handle-witness.zmessengers.com`, at those same moments,
-at most once in ten minutes while the app keeps running (it holds the record
-in memory, so the first of them after a restart asks again), save that a kept
-head's check asks it afresh;
+but not while the running app holds a record that verified in the last ten
+minutes (in memory only, so the first of them after a restart asks again),
+save that a kept head's check of its own asks it afresh;
 and, if push is on, which on Android is the default, the platform push
 service. The in-app WireGuard tunnel is switched off in every release
 build, and a release makes no tunnel call. When a debug or profile build
