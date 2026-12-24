@@ -21,7 +21,7 @@ zexit_lock
 ip="$(awk -v k="$pub" '$1==k {print $2; exit}' "$ZEXIT_DB")"
 if [ -z "$ip" ]; then
   # Addresses are tracked as integers in this shell (no process per address),
-  # so a fully used /19 is still found out in well under a second.
+  # so a fully used /16 is still found out in well under a second.
   declare -A used=()
   mark() {
     [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0

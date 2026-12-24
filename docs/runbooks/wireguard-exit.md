@@ -4,7 +4,7 @@ For whoever has root on the exit host. Design: [`docs/dev/wireguard-exit.md`](..
 API: [`docs/dev/wireguard-provisioning.md`](../dev/wireguard-provisioning.md).
 
 Everything here is **additive**. Z gets its own interface (`wg-z`), its own
-UDP port (51821), its own subnet (`10.77.0.0/19`), its own firewall table or
+UDP port (51821), its own subnet (`10.77.0.0/16`), its own firewall table or
 chains, its own HAProxy units and its own system user. Nothing edits the
 existing VPN's interface, keys, config or firewall rules (the existing VPN
 stays on UDP 51820 and `10.8.0.0/24`). Each step is safe to repeat. Run as
@@ -81,7 +81,7 @@ chmod 600 /etc/zexit/zexit.env /etc/zexit/provision.env
 
 Edit both files and replace every `<PLACEHOLDER>`. The scripts refuse to run
 while any is left. Leave the defaults for `wg-z`, UDP **51821**,
-`10.77.0.0/19`, `10.77.0.1`. `EXISTING_VPN_PORT=51820` and
+`10.77.0.0/16`, `10.77.0.1`. `EXISTING_VPN_PORT=51820` and
 `EXISTING_VPN_SUBNET` are listed only so Z avoids them; adjust the subnet if
 the existing VPN uses another.
 
@@ -107,7 +107,7 @@ The rule: a `wg-z` peer may open exactly **one** thing, TCP 443 to the
 forwarder on `10.77.0.1`. Everything else from `wg-z` (the host, SSH, the
 existing VPN's port and `10.8.0.1:53`, the existing VPN's subnet, other peers,
 the internet) is dropped, nothing is forwarded or NATed, and nothing from
-outside `wg-z` may reach `10.77.0.0/19`. No `log` rules, no counters.
+outside `wg-z` may reach `10.77.0.0/16`. No `log` rules, no counters.
 
 **nft variant** (own table `inet zexit`, priority `filter - 10`):
 
@@ -227,7 +227,7 @@ diff /root/zexit-before/existing-vpn.txt /root/zexit-after.txt
 ```
 
 The **only** differences allowed are Z's own lines: the `wg-z` route for
-`10.77.0.0/19`, UDP 51821 and the new TCP listeners in `ss`, `zexit` rules
+`10.77.0.0/16`, UDP 51821 and the new TCP listeners in `ss`, `zexit` rules
 (`table inet zexit` or `ZEXIT-*` chains) and any accept rule for ports 51821
 and 8443 you added in step 5. Anything else is a problem: stop and roll back.
 Also connect one existing VPN client and load a page through it. The existing
@@ -282,7 +282,10 @@ userdel zprov 2>/dev/null || true
 ```
 
 Then repeat step 11's comparison against the snapshot. Devices that already
-registered fall back to the direct connection (the release builds' default).
+registered lose their tunnel: on Android, release builds from 5.1.0 that carry the
+exit's configuration turn the tunnel on by default and fall back to the direct
+connection, and say so, when the tunnel is not available; desktop and iOS builds
+stay on the direct connection for now.
 
 To reinstall later, run the steps again; before step 6 copy the saved peer file
 back (`cp -n "$b/wg-z.peers.conf" /etc/wireguard/`; `render.sh` keeps an
@@ -290,7 +293,7 @@ existing one). The next registration rewrites it from the peer list anyway.
 
 ## Operating notes
 
-- **Watch the address pool.** `prune-peers.sh` prints `pool: N of 8189
+- **Watch the address pool.** `prune-peers.sh` prints `pool: N of 65533
   addresses in use` and `add-peer.sh` and the prune run warn
   (`zexit: WARNING address pool nearly full ...`) at 80%
   (`ZEXIT_POOL_WARN_PCT`). Alert on that text, for example
@@ -301,7 +304,7 @@ existing one). The next registration rewrites it from the peer list anyway.
   and, when it is full, the exit gives the least recently used address to the
   new device (never one that connected in the last 10 minutes). Beyond that,
   lower `ZEXIT_UNUSED_HOURS`, tighten the `ZPROV_*_REGISTER_*` limits, or
-  enlarge the pool. The pool is `10.77.0.0/19` (8189 peers); a larger one
+  enlarge the pool. The pool is `10.77.0.0/16` (65533 peers); a larger one
   needs a new subnet and a matching change to `WGZ_SUBNET` and `WGZ_PREFIX`.
   The sizing maths is in `docs/dev/wireguard-provisioning.md`.
 - Raise `ZPROV_DIFFICULTY` (22 at most) in `provision.env` for a higher base

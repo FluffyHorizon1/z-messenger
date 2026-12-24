@@ -28,12 +28,12 @@ Each side is enough without the other.
 | | Z (`wg-z`) | existing VPN |
 |---|---|---|
 | UDP port | `51821` | `51820` |
-| subnet | `10.77.0.0/19` (8189 peers) | `10.8.0.0/24` |
+| subnet | `10.77.0.0/16` (65533 peers) | `10.8.0.0/24` |
 | host address | `10.77.0.1` | `10.8.0.1` |
 | key | `/etc/wireguard/wg-z.key`, new | unchanged |
 
-**No overlap:** `10.77.0.0/19` is 10.77.0.0–10.77.31.255 and `10.8.0.0/24`
-is 10.8.0.0–10.8.0.255; the ports differ. Peers get a /32 each and
+**No overlap:** `10.77.0.0/16` is 10.77.0.0–10.77.255.255 and `10.8.0.0/24`
+is 10.8.0.0–10.8.0.255 (and 10.66.66.0/24 is outside it too); the ports differ. Peers get a /32 each and
 `AllowedIPs = 10.77.0.1/32` on the device (no full tunnel, no DNS).
 
 Files: `zexit.env.example` (settings, placeholders refused until filled in),
@@ -68,7 +68,7 @@ iptables-legacy chains. A drop here is final.
 - **input:** from `wg-z`, only TCP to `10.77.0.1:443` is accepted; everything
   else from wg-z to the host is dropped (SSH, the existing VPN's port and
   **`10.8.0.1:53`** included: mode A needs no DNS in the tunnel). Packets
-  for `10.77.0.0/19` arriving on any other interface are dropped too.
+  for `10.77.0.0/16` arriving on any other interface are dropped too.
 - **forward:** `wg-z` → `10.8.0.0/24` explicitly dropped, then everything
   in or out of wg-z dropped (no peer-to-peer, no internet, no NAT).
 - **output:** the host only answers established connections on wg-z.

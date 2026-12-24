@@ -190,7 +190,7 @@ reply with a keepalive outside its range, so the service cannot go past them.
 
 ## Address pool
 
-The tunnel subnet is `10.77.0.0/19` (10.77.0.0 to 10.77.31.255): **8189
+The tunnel subnet is `10.77.0.0/16` (10.77.0.0 to 10.77.255.255): **65533
 peers** (every address except the network, the broadcast and the exit's own
 `10.77.0.1`). The app only checks that its address is a single `/32`, so the
 size of the subnet is an exit-side choice.
@@ -206,7 +206,7 @@ registrations times the time they are held must stay well below the pool:
 | window before an unused registration is freed | 4 hours (240 min) |
 | worst lag until the next prune | 11 minutes (every 10 minutes, plus up to 1 minute of delay) |
 | registrations that can be unused at once | 12 x (240 + 11) + 30 = 3,042 |
-| share of the pool | 3,042 / 8,189, about 37% |
+| share of the pool | 3,042 / 65,533, about 4.6% |
 
 The 80% warning therefore only fires when real devices or connected peers
 take the pool, not from unused registrations alone. Devices that do connect

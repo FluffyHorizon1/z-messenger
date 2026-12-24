@@ -25,7 +25,7 @@ zexit_lock() {
 }
 
 # How many peers the subnet can hold: every address but the network, the
-# broadcast and the exit's own address (a /19 holds 8189).
+# broadcast and the exit's own address (a /16 holds 65533).
 zexit_pool_capacity() { echo $(( (1 << (32 - ${WGZ_SUBNET#*/})) - 3 )); }
 
 # Prints a warning on stderr (the journal, when run by systemd) once $1 peers
