@@ -1,10 +1,22 @@
 # Release signing
 
-Roadmap Phase 2. Signing is **opt-in via repository secrets**. With no secrets
-set, CI still builds every platform — Android falls back to the debug key and
-desktop ships unsigned — so PRs and forks are never blocked. Add the secrets for
-a platform and the next tagged build is signed. Nothing secret is ever committed
-(`key.properties`, `*.jks`, `*.keystore` are git-ignored).
+Roadmap Phase 2. Signing is **opt-in via repository secrets**, and in
+`build.yml` those secrets are read only on a `v*` tag. The jobs that sign
+(`sign-android`, `sign-windows`, `sign-macos`) run only when the workflow
+was not triggered by a pull request and the ref is a `v*` tag, and each is
+bound to the `release-signing` environment. Pull requests, branch pushes and
+forks never receive the secrets: Android falls back to the debug key and
+desktop ships unsigned, so those builds are never blocked.
+
+`release-signing` is not created by the workflow. The owner adds it under
+**Settings → Environments** and protects it (required reviewers, and a
+deployment branch rule limited to `v*` tags) before any `v*` tag is pushed.
+GitHub creates a missing environment with no protection rules, so a tag
+pushed first runs the signing jobs and can read the repository secrets. Do
+not push a `v*` tag until that protection is in place. Add the secrets for a
+platform and, once the environment exists and is protected, the next tagged
+build is signed. Nothing secret is ever committed (`key.properties`,
+`*.jks`, `*.keystore` are git-ignored).
 
 Set secrets under **Settings → Secrets and variables → Actions**.
 
@@ -26,10 +38,13 @@ base64 -w0 upload-keystore.jks          # value for ANDROID_KEYSTORE_BASE64
 | `ANDROID_KEY_ALIAS` | the key alias (e.g. `upload`) |
 | `ANDROID_KEY_PASSWORD` | the key password |
 
-CI decodes these into `app/android/app/upload-keystore.jks` + `key.properties`
-before building and deletes them after. Locally, drop your own
-`app/android/key.properties` (see the same four fields) to sign a local
-`flutter build`. Verify with `apksigner verify --print-certs`.
+`play-release.yml` decodes these into `app/android/app/upload-keystore.jks`
++ `key.properties` before building and deletes them after. `build.yml` does
+not: its `android` job always builds debug-signed, and `sign-android`
+re-signs that APK and AAB with `apksigner` / `jarsigner` on a `v*` tag,
+then deletes the keystore. Locally, drop your own `app/android/key.properties`
+(see the same four fields) to sign a local `flutter build`. Verify with
+`apksigner verify --print-certs`.
 
 This path is exercised in this repo: a throwaway keystore produces an APK and an
 AAB whose signer is the release cert, and with no `key.properties` the build
@@ -102,8 +117,10 @@ base64 -w0 cert.pfx                      # value for WINDOWS_CERT_BASE64
 | `WINDOWS_CERT_BASE64` | base64 of the `.pfx` |
 | `WINDOWS_CERT_PASSWORD` | its password |
 
-CI runs `signtool sign … zapp.exe` with a SHA-256 timestamp when the secret is
-present. Verify with `Get-AuthenticodeSignature zapp.exe`.
+On a `v*` tag, `sign-windows` runs `signtool sign … zapp.exe` with a
+SHA-256 timestamp when the secret is present, and re-zips. With no
+certificate the unsigned zip from the `windows` job is what ships. Verify
+with `Get-AuthenticodeSignature zapp.exe`.
 
 ## macOS (wired, needs an Apple Developer account to activate)
 
@@ -120,14 +137,15 @@ Without them, Gatekeeper warns; the build still ships.
 | `APPLE_TEAM_ID` | your 10-char team ID |
 | `APPLE_APP_PASSWORD` | app-specific password for notarytool |
 
-CI imports the cert into a throwaway keychain, `codesign`s with the hardened
-runtime, submits to `notarytool --wait`, and staples the ticket. Verify with
-`spctl -a -vv Z.app`.
+On a `v*` tag, `sign-macos` imports the cert into a throwaway keychain,
+`codesign`s with the hardened runtime, submits to `notarytool --wait`, and
+staples the ticket. With no certificate the unsigned zip from the `macos`
+job is what ships. Verify with `spctl -a -vv Z.app`.
 
 ### Known hazard — resolve before the first signed macOS build
 
 **Do not set the Apple secrets until the signing step passes the app's
-entitlements.** As written, the `macos` job re‑signs with
+entitlements.** As written, `sign-macos` re‑signs with
 `codesign --deep --force --options runtime --timestamp --sign "$APPLE_SIGN_IDENTITY"`
 and no `--entitlements`. A forced re‑sign does not carry the old signature's
 entitlements across, so the signed app has none — none of
