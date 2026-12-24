@@ -1266,9 +1266,11 @@ header, `/health` and its alarms — with these differences:
   five fewer — or when its label shares its first 48 bits with one the log
   holds, which would cost the process memory for good (PROTOCOL.md §21.5).
   The gates it passed are given back. A real handle meets this about once in
-  sixty thousand claims at worst. Someone refused chooses other digits; apps to
-  5.0.0 show "The handle service refused that." and keep the claim for the
-  person to cancel.
+  sixty thousand claims at worst. Someone refused chooses other digits: apps
+  after 5.1.0 say "The handle service would not take @alex.42. Nothing was
+  published for you. Choose other digits." and offer them in one tap; apps to
+  5.1.0 say "The handle service refused that.", under words about a restored
+  backup, and keep the claim for the person to cancel.
   - *What it does not do.* It bounds how uneven junk can make the log, not
     how much of it there is: that is `PUBLISH_NEW_ACCOUNTS_PER_MIN` (10) and
     one address's share of it, which is per client only with

@@ -174,7 +174,9 @@ Keep Z open until then — if it is closed, the handle is published 3 to 20
 minutes after you next open it; **Cancel claim** drops it, and nothing was
 published.
 If someone else's claim on the same handle got there first, Z says so and
-nothing is published for you — choose other digits.
+nothing is published for you — choose other digits. Rarely, the handle
+service will not take a handle nobody has: Z says that, nothing is published
+either, and **Choose other digits** looks for another.
 
 ### Finding someone
 
@@ -236,7 +238,7 @@ Settings → **Your handle**:
 its recovery code: the handle moves to this account with new keys, you get a
 new code, and whoever held it before can no longer change it. A backup
 carries the handle too: a restore brings it back as it was, and a claim that
-was still waiting to be published comes back waiting for you to tap
+was not published yet comes back waiting for you to tap
 **Publish now**. A restore does not ask the witness. The handle is held to
 the witness the next time a handle is looked up, or the next time the phone
 reads the handle's record before opening its inbox.

@@ -80,7 +80,16 @@
 //      removed: with no handle, on the main device, its opening paragraph
 //      says the handle's record stays in the public log for good, in English
 //      and in Spanish; and at 360×640 with text at twice its size nothing
-//      overflows and Claim can be reached.
+//      overflows and Claim can be reached;
+//  17. a claim the handle service would not take says so — not the words for a
+//      claim a restore brought back, nor that someone else holds the handle —
+//      and offers other digits or to cancel it, and to publish it again only
+//      where the refusal may pass, which a full bucket's does not; one tap on
+//      other digits, there as after a claim someone else won, drops the claim
+//      and asks for them, the name filled in; and a claim held after a restore
+//      still says the restore's words, with a problem it brought beside them
+//      or none, and offers to publish or cancel it, not other digits; in
+//      Spanish too.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1965,6 +1974,113 @@ void main() {
           '${words.localeName}: overflow: none; Claim: reached',
       ]);
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets(
+      '17. a claim the service would not take says so and offers other digits; '
+      'one held after a restore still says the restore\'s words',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.runAsync(() async {
+      final svc = await service(config: silent);
+      for (final (words, locale) in <(AppLocalizations, Locale?)>[
+        (l, null),
+        (es, const Locale('es')),
+      ]) {
+        final inWords = '(${words.localeName})';
+        Future<void> show(
+          HandleFailure? problem, {
+          HandlePhase phase = HandlePhase.held,
+        }) async {
+          svc.handles.own = published('finn.42')
+            ..version = 0
+            ..phase = phase
+            ..problem = problem?.name;
+          await tester.pumpWidget(
+            wrap(svc, HandleScreen(key: UniqueKey()), locale: locale),
+          );
+          await until(
+            tester,
+            () => find.text('@finn.42').evaluate().isNotEmpty,
+            'a claim ${phase.name}, its problem ${problem?.name} $inWords',
+          );
+        }
+
+        // Held after a restore: this device has sent nothing. The device the
+        // backup was made on may not have reached the log before it was.
+        for (final problem in [null, HandleFailure.unreachable]) {
+          await show(problem);
+          expect(find.text(words.hdlHeldBody), findsOneWidget);
+          expect(find.text(words.hdlRefusedBody('finn.42')), findsNothing);
+          expect(find.text(words.hdlPublishNow), findsOneWidget);
+          expect(find.text(words.hdlPublishAgainHelp), findsNothing);
+          expect(find.text(words.hdlCancelClaim), findsOneWidget);
+          expect(find.text(words.hdlChooseOther), findsNothing);
+        }
+
+        // Sent, and refused: for a reason that may pass, or for its bucket,
+        // which refuses the same claim again.
+        for (final problem in [
+          HandleFailure.refused,
+          HandleFailure.bucketFull,
+        ]) {
+          await show(problem);
+          expect(
+            find.text(words.hdlHeldBody),
+            findsNothing,
+            reason: '${problem.name}: nothing was restored $inWords',
+          );
+          expect(find.text(words.hdlRefusedBody('finn.42')), findsOneWidget);
+          expect(
+            find.text(words.hdlTakenBody('finn.42')),
+            findsNothing,
+            reason: '${problem.name}: nobody else is said to hold it',
+          );
+          expect(find.text(words.hdlChooseOther), findsOneWidget);
+          expect(find.text(words.hdlCancelClaim), findsOneWidget);
+          final again =
+              problem == HandleFailure.refused ? findsOneWidget : findsNothing;
+          expect(
+            find.text(words.hdlPublishNow),
+            again,
+            reason: '${problem.name}: publishing the same claim again',
+          );
+          expect(find.text(words.hdlPublishAgainHelp), again);
+        }
+
+        // One tap: the claim is dropped, and other digits are asked for — of
+        // a log that does not answer here, which is said. As it is after a
+        // claim someone else won.
+        for (final (phase, problem) in [
+          (HandlePhase.held, HandleFailure.bucketFull),
+          (HandlePhase.taken, null),
+        ]) {
+          await show(problem, phase: phase);
+          expect(
+            find.text(words.hdlTakenBody('finn.42')),
+            phase == HandlePhase.taken ? findsOneWidget : findsNothing,
+          );
+          await tester.tap(find.text(words.hdlChooseOther));
+          await until(
+            tester,
+            () => find.text(words.hdlErrUnreachable).evaluate().isNotEmpty,
+            'other digits asked for after ${phase.name} $inWords',
+          );
+          expect(svc.handles.own, isNull);
+          expect(await svc.vault.kvGet('handle'), isNull);
+          expect(
+            find.widgetWithText(TextField, 'finn'),
+            findsOneWidget,
+            reason: 'the form is open, the name filled in',
+          );
+          // The snack bar goes with the app it was shown in.
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
+      expect(es.hdlRefusedBody('x'), isNot(l.hdlRefusedBody('x')));
+      expect(es.hdlPublishAgainHelp, isNot(l.hdlPublishAgainHelp));
     });
   });
 }

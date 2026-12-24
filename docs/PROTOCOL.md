@@ -7065,13 +7065,19 @@ label back, and a record naming its own owner key is its claim, published
 by an earlier attempt whose answer was lost; any other is someone else's,
 and the person picks other digits — a new claim, with a new code, since a
 code's key depends on the label. `429`, `5xx` or no answer: five minutes
-later. Any other refusal — `400 bucket_full` (§21.5) among them, which
-clients to 5.0.0 do not know by name — the client reads the label back as
-for `taken`, and a claim that is not there it holds, with the refusal as
-its problem, for the person to publish again or cancel: one refused for its
-bucket is refused again until the log has grown, and one refused for being
-near a held label is refused for good, so the way on is to cancel it and pick
-other digits. A restore never publishes a claim it carries
+later. Any other refusal: the client reads the label back as for `taken`,
+and a claim that is not there it holds, with the refusal as its problem, and
+says that the log would not take the handle and that nothing was published.
+`400 bucket_full` (§21.5) it knows by name: the same claim is refused again
+until the log has grown, and for good when its label is near a held one, so
+the person is offered other digits, or to cancel the claim. A refusal it does
+not know by name may pass — the reference log gives a claim made as above no
+other, so it came from something in front of the log, or from a newer one —
+and the person is offered to publish the claim again as well. Other digits
+drawn at random are never the ones refused, which a lookup still finds free.
+(Clients to 5.1.0 do not know `bucket_full` by name, and show a claim held
+for any refusal as one a restore brought back, for the person to publish
+again or cancel.) A restore never publishes a claim it carries
 (below).
 
 **The introduction mailbox.** Only the account's root device holds
@@ -7348,7 +7354,9 @@ asks, or leaving a mailbox the record no longer names — and publishes
 nothing by itself: a claim that was pending
 when the backup was made comes back held, published only when the person
 asks, since the device it came from may have published it since or been
-overtaken.
+overtaken. One the log had refused comes back the same way, without the
+refusal: the restored device has sent nothing, and says of the claim what it
+says of any a backup brought.
 
 **Linked devices** hold no handle keys, drain nothing and manage nothing
 (v1); they may look a handle up and send a request, and they see the
