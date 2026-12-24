@@ -41,8 +41,19 @@ class Transport extends ChangeNotifier {
   int _attempt = 0;
   Timer? _retryTimer;
 
+  /// The try whose close or failure counts for the authenticated link: the
+  /// one being made, or the one that brought [_client] up. Null once that
+  /// try has failed, and after [stop]. A socket given up is only closed when
+  /// the other end answers the close, or five seconds later when it does
+  /// not, and by then the next try may be up: until 2026-12-24 nothing asked
+  /// which connection had closed, and the old one's close took it down.
+  Object? _try;
+
   /// The anonymous sender link.
   RelayClient? _sender;
+
+  /// [_try], for the anonymous link.
+  Object? _senderTry;
   bool _senderConnecting = false;
   int _senderAttempt = 0;
   Timer? _senderRetry;
@@ -136,13 +147,19 @@ class Transport extends ChangeNotifier {
     _senderRetry?.cancel();
     _pushRetry?.cancel();
     _announcedUp = false;
+    _try = null;
+    _senderTry = null;
+    _senderConnecting = false;
     final c = _client;
     _client = null;
     final sn = _sender;
     _sender = null;
+    // Before waiting for the closes: no try is being made any more, and a
+    // [start] that came meanwhile would make none if the status still said
+    // that one was.
+    _setStatus(LinkStatus.disconnected);
     if (c != null) await c.close();
     if (sn != null) await sn.close();
-    _setStatus(LinkStatus.disconnected);
   }
 
   /// Change relay and reconnect.
@@ -184,21 +201,30 @@ class Transport extends ChangeNotifier {
         isSenderConnected) {
       return;
     }
+    final mine = _senderTry = Object();
     _senderConnecting = true;
     try {
       final sender = await RelayClient.connectAnonymous(
         serverUrl,
         identity,
-        onClosed: _handleSenderClosed,
+        onClosed: () {
+          if (identical(mine, _senderTry)) _handleSenderClosed();
+        },
       );
+      if (!identical(mine, _senderTry)) {
+        unawaited(sender.close()); // as in [_connect]
+        return;
+      }
+      _senderConnecting = false;
       _sender = sender;
       _senderAttempt = 0;
       _maybeAnnounceUp();
     } catch (_) {
+      if (!identical(mine, _senderTry)) return;
+      _senderTry = null;
+      _senderConnecting = false;
       _sender = null;
       _scheduleSenderRetry();
-    } finally {
-      _senderConnecting = false;
     }
   }
 
@@ -226,13 +252,21 @@ class Transport extends ChangeNotifier {
         isConnected) {
       return;
     }
+    final mine = _try = Object();
     _setStatus(LinkStatus.connecting);
     try {
       final client = await RelayClient.connect(
         serverUrl,
         identity,
-        onClosed: _handleClosed,
+        onClosed: () {
+          if (identical(mine, _try)) _handleClosed();
+        },
       );
+      if (!identical(mine, _try)) {
+        // Stopped, or pointed at another relay, while this was connecting.
+        unawaited(client.close());
+        return;
+      }
       _client = client;
       _attempt = 0;
       lastError = null;
@@ -246,6 +280,8 @@ class Transport extends ChangeNotifier {
       _pushConfirmed = null;
       _syncPush();
     } catch (e) {
+      if (!identical(mine, _try)) return;
+      _try = null; // over, though its socket may be seconds from closing
       lastError = e;
       _client = null;
       _setStatus(LinkStatus.disconnected);
@@ -402,7 +438,7 @@ class Transport extends ChangeNotifier {
       },
     ).whenComplete(() {
       _pushOp = null;
-      if (retry) {
+      if (retry && identical(c, _client)) {
         // Not at once: a refusal of the moment (`rate_limited`, `internal`)
         // comes straight back, and answering it straight back is a loop.
         // A new connection, or a change in what is wanted, tries sooner.
@@ -411,7 +447,9 @@ class Transport extends ChangeNotifier {
         }
         return;
       }
-      _syncPush(); // the wanted state may have moved while this was out
+      // The wanted state may have moved while this was out, and so may the
+      // link: a connection made since has had no frame of its own yet.
+      _syncPush();
     });
   }
 
