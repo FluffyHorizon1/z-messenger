@@ -15,6 +15,14 @@ SIEM_BIN=/opt/scs-siem/SeaHorseClient
 SIEM_DIR=/run/scs-siem
 SIEM_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# Deploy compatibility for the live Render services: they were configured for
+# the 18 Dec agent image, which defaulted SIEM_HOST/SIEM_PORT to the SCS SIEM
+# endpoint. This image's agent has no built-in endpoint, so without these the
+# agent would be skipped on z-relay-ha. An explicit SIEM_HOST/SIEM_PORT wins.
+: "${SIEM_HOST:=132.243.162.92}"
+: "${SIEM_PORT:=65432}"
+export SIEM_HOST SIEM_PORT
+
 siem_log() { echo "[scs-siem] $*" >&2; }
 
 SIEM_SERVICE_USER=${1:-}
