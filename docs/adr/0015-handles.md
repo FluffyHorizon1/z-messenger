@@ -271,12 +271,13 @@ renumbered when they were written.
 - **R49** — The operator and its CDN can link a handle to an IP address: at
   the claim and every update (the log), at every drain of the introduction
   mailbox (the relay, and the log, from which the device that holds the
-  handle reads its record before each drain), and at every lookup (the log
-  — a bucket hides the label, not who asked). From 4.11.0 the witness's
-  host (the same operator, a separate service) also sees the address of
-  every fetch of its record: at each lookup, and on the device that holds a
-  handle before each drain, about every 15 minutes while the app is open
-  (at most once in ten minutes).
+  handle reads its record before each drain), at every lookup (the log
+  — a bucket hides the label, not who asked), and at a kept head's checks
+  (the log's head and proofs, and the witness's record fetched afresh).
+  From 4.11.0 the witness's host (the same operator, a separate service)
+  sees the address of a fetch of its record. A lookup, a drain's read and
+  an owner's read reuse a record that already verified, so the witness is
+  asked at most once in ten minutes; a kept head's check asks afresh.
 - **R50** — The handle log is unwitnessed until phase 19 has an operator: a
   log that shows two people different records for one handle is caught only
   by a witness, as R7 says of the KT log. (2026‑10‑19: a witness runs, at
@@ -298,7 +299,8 @@ renumbered when they were written.
   outgoing list holds, each for at most 30 days — and, as the transparency
   client holds the head it keeps, every head a lookup on the device ends with
   after it is held to it, and so is the first record that covers it, which a
-  head nothing looks up fetches on its own, twice at most, 20 to 30 minutes
+  head nothing looks up asks for on its own — the log's head and proofs, and
+  the witness's record fetched afresh — twice at most, 20 to 30 minutes
   and 30 days after the request, each check made only once it has its
   answers; a fork found so is a warning on the request and on the contact
   its acceptance added, to compare safety numbers, until the person

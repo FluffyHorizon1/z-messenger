@@ -38,6 +38,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Z could not open its storage on this device. Check that the device has space free, then start Z again.';
 
   @override
+  String get secureStorageLegacyUnreadable =>
+      'Z cannot read the keys an older version of this app saved on this device. They are still here, and nothing has been replaced. Starting Z again will not recover them. Install the previous version of Z, open it once, then install this version again.';
+
+  @override
   String get startupFailedOther =>
       'Z could not start on this device. Close it and start it again.';
 
