@@ -737,7 +737,7 @@ jobs:
             gradle.rootProject.allprojects { p ->
               p.tasks.register('prefetchResolvedArtifacts') {
                 doLast {
-                  p.configurations.each { c ->
+                  p.configurations.toList().each { c ->
                     if (!c.canBeResolved) return
                     try {
                       c.incoming.files.each { f -> f.length() }
