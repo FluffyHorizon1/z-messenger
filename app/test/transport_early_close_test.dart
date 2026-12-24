@@ -21,7 +21,6 @@
 //   2. the next try waits out the back-off, a second at least, and is the
 //      only one: the link it brings up is up, with no failure to show, and
 //      no other connection signs in.
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
