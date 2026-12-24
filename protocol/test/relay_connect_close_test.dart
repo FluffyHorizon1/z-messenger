@@ -35,7 +35,8 @@
 //   4. the same for an anonymous connection (`connectAnonymous`), which
 //      waits for the relay's challenge;
 //   5. with `abandon` given and not completed, a connection that closes
-//      before it has answered the challenge ends at once the same way;
+//      before it has answered the challenge — before the challenge has come,
+//      or while the answer is being made — ends at once the same way;
 //   6. with `abandon` given, a connection that closes once its answer has
 //      gone up is waited for to the end of its time for the welcome, as
 //      before: not given up, it ends then in a `TimeoutException`; given up,
@@ -319,6 +320,22 @@ void main() {
           abandon: Completer<void>().future,
         ),
         'abandon given, closed with nothing sent',
+      );
+      // The challenge and a close in one write: the client takes the close as
+      // it starts to make its answer, before any has gone up.
+      final frame = utf8.encode(challenge());
+      expect(frame.length, lessThan(126), reason: 'a length one byte holds');
+      final answering = await upgradedByHand((socket) {
+        socket.listen((_) {}, onError: (Object _) {});
+        socket.add([0x81, frame.length, ...frame, 0x88, 0x02, 0x03, 0xe9]);
+      });
+      expectClosedAtOnce(
+        await tryConnect(
+          answering.port,
+          timeout: patience,
+          abandon: Completer<void>().future,
+        ),
+        'abandon given, closed while its answer was being made',
       );
     },
   );
