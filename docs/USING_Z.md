@@ -139,11 +139,17 @@ from — and, on
 the phone that holds a handle, the address Z reads the handle's record from
 before each read of the handle's inbox, a few seconds after Z comes to the
 front and then about every 15 minutes while it is open. The handle service's
-witness is asked for its record at most once in ten minutes: a lookup or one
-of those reads reuses a record that already checked out, and a check of a
-request already sent asks for a fresh record. Its host too sees your address
-and roughly when Z is open — never which handle. The same operator runs it; see
-`docs/DATA_MAP.md`.
+witness is asked for its record as well: a lookup or one of those reads reuses
+one from the last ten minutes that checked out, which Z holds in memory only,
+so it asks again after a restart. Its host too sees your address and roughly
+when Z is open — never which handle. The same operator runs it; see
+`docs/DATA_MAP.md`. A request you send may rest on an answer the witness had
+not yet confirmed. Z checks such an answer later, on any device and at most
+twice — the first time it is open 20 to 30 minutes or more after the request,
+and again the first time it is open more than 30 days after, unless it has been
+settled by then — and asks both the handle service and its witness, the
+witness for a fresh record. A check that gets no answer is tried again while Z
+is open, at most every ten minutes, for a day.
 If you never claim or look up a handle, nothing goes to either. A request through a handle is an ordinary contact
 request, so it is not post-quantum protected; messages in a conversation are,
 after its first exchange.
@@ -254,6 +260,9 @@ reads the handle's record before opening its inbox.
   it changes who holds a handle you looked up before, without that handle's
   recovery code, your phone says so and sends nothing; the first time you
   look a handle up, it cannot tell.
+* **The handle service's witness**, which the same operator runs, sees the
+  internet address your phone asks for its record from, and so roughly when
+  Z is open — never which handle: its record is the same for everyone.
 * **The relay** sees how many requests your handle's inbox gets and when, and
   the address your phone reads it from — the same address your own
   connection comes from. Nothing at the relay or the handle service links the
@@ -1035,7 +1044,10 @@ No phone number, no email, no contacts-list upload, no analytics, no crash
 reporter, no advertising identifier. The app talks to the relay you configure,
 to the transparency log and its witness (the log learns which buckets of
 accounts you ask about, among decoys, not who your contacts are: above), to a
-handle service only when you claim, change or look up a handle (above), and to
+handle service and its witness only if you claim or look up a handle — when
+you claim, change or look one up; on the phone that holds a handle, when its
+screen opens and before each read of its inbox; and, on any device, when Z
+checks a request it sent (above) — and to
 your platform's notification service, which learns that a device should wake
 and nothing else. On Android push is on unless you turn it off in Settings —
 but only if you allow Z notifications: without them the app registers nothing,

@@ -222,7 +222,7 @@ makes both (§21.3). What changes is everything the analysis found missing:
 | **F5** A claim at setup links the handle to the account's KT history by millisecond timestamps, reopening R20 | Never at setup; published after a random delay; hour‑granular timestamps in every entry; a separate log, so no shared run of indexes | client (38), log (36.2) | timing across many claims is a statistical hint to the operator, part of **R49**; and the log's heads are signed as it grows, so whoever polls them learns when a record arrived, to how often they poll — a recover published straight after a new account's first transparency publish is linked to it that way. Heads signed only on the hour (2026‑10‑10) would hide that at the price of serving every change up to an hour late — a recover, so the thief's mailbox keeps the handle that much longer, and a rotation away from a leaked introduction key — with no signed head behind its `201` meanwhile; not taken |
 | Enumeration: SHA‑256 labels at 2.26 M a second enumerate every six‑character handle in twenty minutes | Argon2id labels, the ×100 of the digits, and buckets rather than labels on the wire | §21.2, `adr/0023` | dearer per name, not unenumerable. Measured here: 21 ms a guess on one core with a native Argon2id (127 ms in the app's pure Dart). A dictionary of 100,000 nicks × 100 two‑digit discriminators is 58 core‑hours. A census is expensive; checking whether one person has a handle is not |
 | No recovery: a stolen handle key was a permanent hijack | `rc` committed at claim; the code installs a new owner and a new commitment, at the version after whatever the owner key published — each entry is the label's next, so the key's holder cannot publish one at 2⁵³ − 1 and leave the code none (until 2026‑10‑10 it could) — and a recover has a day of publishes of its own at the log, which the key's holder cannot spend | §21.3, §21.4, §21.5 | the code is the stronger secret: whoever holds it can take the handle |
-| No normalisation or confusables rule (Cyrillic `fіnnіan`, `@zsupport`) | An ASCII grammar with no folding; reserved nicks refused for claim and lookup | §21.1, client | ASCII look‑alikes (`rn` for `m`, `finian` for `finnian`) are different names, as on every service; the safety number is still the check |
+| No normalisation or confusables rule (Cyrillic `fіnnіan`, `@zsupport`) | An ASCII grammar with no folding, so the Cyrillic name cannot be typed; 28 reserved nicks refused for claim and lookup, each matched as a whole nick after `A`–`Z` is lower‑cased | §21.1, client | ASCII look‑alikes (`rn` for `m`, `finian` for `finnian`) are different names, as on every service. The reserved list refuses `support` and `zmessenger` themselves, not a nick that contains or resembles one: `zsupport`, `supp0rt` and `support1` are not on it and can be claimed. The safety number is still the check |
 | Lookup privacy: resolving tells the operator who searched for whom | Bucket queries: the log learns a prefix of a label, shared with the bucket's other names | log (36.2), client (35, 38) | the address that asked: **R49** |
 | The handle log must be its own instance with its own key | `KT_MODE=handles`, its own seed, `z-handle-sth-v1` and `z-handle-witness-v1`: a handle head never verifies as a KT head | 36.2 | unwitnessed until phase 19 has an operator: **R50** |
 | Requests and blocks are not synced across devices, and an older build's restore drops archive records it does not know — the handle lost for good | v1 keeps the handle on the root device; its keys go in the vault and the backup archive (38); and if they are lost anyway, the code brings the handle back | 38 | lose the keys and the code together, and the handle is gone |
@@ -276,8 +276,9 @@ renumbered when they were written.
   (the log's head and proofs, and the witness's record fetched afresh).
   From 4.11.0 the witness's host (the same operator, a separate service)
   sees the address of a fetch of its record. A lookup, a drain's read and
-  an owner's read reuse a record that already verified, so the witness is
-  asked at most once in ten minutes; a kept head's check asks afresh.
+  an owner's read reuse a record that verified in the last ten minutes,
+  which the app holds in memory only, so a restart asks again; a kept
+  head's check asks afresh.
 - **R50** — The handle log is unwitnessed until phase 19 has an operator: a
   log that shows two people different records for one handle is caught only
   by a witness, as R7 says of the KT log. (2026‑10‑19: a witness runs, at
@@ -389,8 +390,9 @@ would have been a construction new to Z.
    in time its witness — G3's question asked again — and an operator who
    learns the addresses of claimants and resolvers (R49), and of every device
    that holds a handle, while its app is open: the device reads the handle's
-   record before each drain, from the log and, at most once in ten minutes,
-   from the witness.
+   record from the log before each drain, and asks the witness for its record
+   then too, unless the running app holds one that verified in the last ten
+   minutes (in memory only, so a restart asks again).
 2. **Wire: additive.** A log mode, a relay frame and a send member (37), one
    optional member in a `creq` (`ia`), a new vector file. Nothing an older
    client computes changes: it never claims or resolves, and it ignores `ia`.

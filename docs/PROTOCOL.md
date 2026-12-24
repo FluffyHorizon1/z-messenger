@@ -6802,7 +6802,8 @@ verify, and a lookup that fails sends nothing, so nothing of it is kept on
 which a later lookup would ask again (below). The record is fetched from the address
 exactly as configured, at most once a lookup, and one that verified serves
 every lookup under the same log key, witness address and witness key for
-**10 minutes** after it was fetched: the log re‑signs its head at least that
+**10 minutes** after it was fetched (the reference client holds it in memory
+only, so the first lookup after a restart fetches again): the log re‑signs its head at least that
 often and the reference witness syncs every five minutes, so a record that
 old is a sync or two behind, while each fetch tells the witness's host the
 address and moment of one more step — the up to five checks of a free name

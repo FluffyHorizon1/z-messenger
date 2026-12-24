@@ -128,9 +128,11 @@
 //      another witness, and after a record that did not verify; never
 //      before a lookup, nor by one the log did not answer;
 //  25. the witness's state belongs to the configuration it was recorded
-//      under: kept across a restart, forgotten by a build that pins another
-//      witness, and when Settings saves another witness, none, or another log
-//      under the same one — not when it saves the same;
+//      under: kept across a restart — the state, not the record, which is
+//      held in memory and fetched again by the first lookup after one —
+//      forgotten by a build that pins another witness, and when Settings
+//      saves another witness, none, or another log under the same one — not
+//      when it saves the same;
 //  26. THE RESIDUAL, TURNED OVER ON PURPOSE (Finnian's decision of
 //      2026-10-20; THREAT_MODEL R50, PROTOCOL §21.8): a history that departs
 //      after the witness's latest co-signed head, shown at a first lookup,
@@ -3091,6 +3093,19 @@ void main() {
     );
     expect(again.handles.witnessOkMs, agreedAt);
     expect(again.handles.witnessState, HandleWitnessState.agreed);
+    // The record is not kept with it: the app held it in memory, so the
+    // first lookup after the restart fetches it again, inside ten minutes of
+    // the last fetch, and the lookup after that uses it again. The privacy
+    // page and DATA_MAP.md say so.
+    expect(fetchesOf(f, w.url), 1, reason: 'starting asks the witness nothing');
+    await again.handles.find('@rhea.25');
+    expect(
+      fetchesOf(f, w.url),
+      2,
+      reason: 'the record is held in memory, so a restart fetches it again',
+    );
+    await again.handles.find('@rhea.25');
+    expect(fetchesOf(f, w.url), 2);
     await stop(again);
     // A build that pins another witness, over a vault that saved no
     // configuration of its own: setConfig never runs, and the last witness's
