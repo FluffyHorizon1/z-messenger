@@ -1446,14 +1446,24 @@ const PRIVACY_HTML = page(
   inbox is never registered for push.</p>
 
   <h2>In-app tunnel</h2>
-  <p>The in-app WireGuard tunnel is switched off in every release build. It
-  can be turned on only in a debug or profile build. When it is on and the
-  tunnel is up, it carries the relay WebSocket only. Key transparency,
-  handles and update checks go direct. Push notifications go through Google
-  Play services, and through Apple Push Notification service on iOS once
-  that is enabled. If the tunnel is not up, the relay WebSocket is dialled
-  directly, the same as in a release build, and a cleartext relay address
-  is not carried.</p>
+  <p>From 5.1.0, Android release builds carry an in-app WireGuard tunnel, on
+  by default and switchable off in Settings. On first use — and then about
+  weekly — the app registers this device's own tunnel public key (and a
+  proof-of-work token; no account, handle or Z identity) with our
+  provisioning service, then sends its relay connection through the WireGuard
+  exit. The exit stores only that public key, its assigned tunnel address,
+  and when it was added and last handshook, pruning unused registrations
+  after 4 hours and idle peers after 9 days; rate-limit buckets are held in
+  RAM only as keyed hashes and nothing identifying is logged. When the tunnel
+  is up, it carries the relay WebSocket only. Key transparency, handles and
+  update checks go direct. Push notifications go through Google Play
+  services, and through Apple Push Notification service on iOS once that is
+  enabled. The provisioning service and the exit are run by the same operator
+  as the relay: they see the device's IP address and its tunnel public key,
+  so this is not a promise that the operator cannot learn your IP address. If
+  the tunnel is not up, the relay WebSocket is dialled directly and a
+  cleartext relay address is not carried. Desktop, iOS and builds made
+  without that configuration make no tunnel call.</p>
 
   <h2>What the operator could technically observe</h2>
   <p>Honesty requires stating this: like any server on the internet, a running
