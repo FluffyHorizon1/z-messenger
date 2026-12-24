@@ -58,22 +58,12 @@ def pins(path: Path) -> dict[str, tuple[str, str]]:
     return found
 
 
-def main() -> int:
+def disagreements(
+    protocol: dict[str, tuple[str, str]],
+    app: dict[str, tuple[str, str]],
+) -> list[str]:
+    """Problems when the two lockfiles do not pin the same crypto bytes."""
     problems: list[str] = []
-    loaded: dict[str, dict[str, tuple[str, str]]] = {}
-    for side, path in LOCKS.items():
-        if not path.exists():
-            problems.append(f"{path.relative_to(ROOT)} is missing")
-            continue
-        loaded[side] = pins(path)
-
-    if problems:
-        for p in problems:
-            print(f"  - {p}")
-        return 1
-
-    protocol = loaded["protocol"]
-    app = loaded["app"]
     if "pqcrypto" not in protocol or "pqcrypto" not in app:
         problems.append(
             "pqcrypto must be pinned in both protocol/pubspec.lock and "
@@ -89,11 +79,9 @@ def main() -> int:
             "least pqcrypto"
         )
 
-    compared: list[str] = []
     for name in shared:
         pv, ph = protocol[name]
         av, ah = app[name]
-        compared.append(f"{name} {av}")
         if pv != av or ph != ah:
             problems.append(
                 f"{name}: protocol/pubspec.lock has {pv or 'no version'} "
@@ -102,12 +90,38 @@ def main() -> int:
                 f"The protocol tests whatever it resolved; the app ships "
                 f"the other. Move the two pins together."
             )
+    return problems
 
+
+def problems_in(root: Path) -> tuple[list[str], list[str]]:
+    """Load both lockfiles under [root] and return (problems, shared names)."""
+    problems: list[str] = []
+    loaded: dict[str, dict[str, tuple[str, str]]] = {}
+    for side in ("protocol", "app"):
+        path = root / side / "pubspec.lock"
+        if not path.exists():
+            problems.append(f"{side}/pubspec.lock is missing")
+            continue
+        loaded[side] = pins(path)
+    if problems:
+        return problems, []
+    found = disagreements(loaded["protocol"], loaded["app"])
+    app = loaded["app"]
+    shared = [
+        f"{name} {app[name][0]}"
+        for name in sorted(set(loaded["protocol"]) & set(app))
+        if is_crypto(name)
+    ]
+    return found, shared
+
+
+def main() -> int:
+    problems, compared = problems_in(ROOT)
     print("shared crypto pins: " + (", ".join(compared) or "(none)"))
     if problems:
         print(f"\n{len(problems)} problem(s):\n")
-        for p in problems:
-            print(f"  - {p}")
+        for item in problems:
+            print(f"  - {item}")
         return 1
     print("protocol and app crypto pins agree.")
     return 0

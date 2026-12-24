@@ -83,8 +83,12 @@ builds send their relay connection through an in-app WireGuard tunnel to an
 exit run by the same operator as the relay. That is one hop, not an
 anonymity network: the exit and its provisioning service see your real IP
 address and your device's tunnel key, so the tunnel does not hide your IP
-address from the operator. When the tunnel cannot connect, Z connects
-directly and Settings says Direct.
+address from the operator. When the tunnel is up, it carries the relay
+WebSocket only. Key transparency, handles and update checks go direct. Push
+notifications go through Google Play services, and through Apple Push
+Notification service on iOS once that is enabled. When the tunnel is not up,
+the relay WebSocket is dialled directly, a cleartext relay address is not
+carried, and Settings says Direct.
 
 Someone watching your network sees you connect to a relay, or, with the
 tunnel up, to Z's WireGuard exit. Someone running the

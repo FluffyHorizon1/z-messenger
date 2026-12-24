@@ -170,15 +170,19 @@ service. From 5.1.0, Android release builds (Play and the tagged GitHub
 release) carry an in-app WireGuard tunnel, on by default and switchable off
 in Settings. On first use the app registers this device's own tunnel public
 key with the provisioning service whose address is set when the app is built,
-then sends its relay connection through the WireGuard exit on UDP 51821. The
-provisioning service and the exit are run by the same operator as the relay:
-they see the device's real IP address and its tunnel public key, and the exit
-sees when and how much the device sends. With the tunnel up the relay sees the
-exit's address rather than the device's, but because one operator runs all
-three this is not a promise that the operator cannot learn your IP address.
-If the tunnel cannot connect, the app connects to the relay directly and
-Settings shows Direct. Desktop, iOS and builds made without that
-configuration make no tunnel call.
+then sends its relay connection through the WireGuard exit on UDP 51821. When
+the tunnel is up, it carries the relay WebSocket only. Key transparency,
+handles and update checks go direct. Push notifications go through Google
+Play services, and through Apple Push Notification service on iOS once that
+is enabled; they are not carried by the tunnel. The provisioning service and
+the exit are run by the same operator as the relay: they see the device's
+real IP address and its tunnel public key, and the exit sees when and how
+much the device sends. With the tunnel up the relay sees the exit's address
+rather than the device's, but because one operator runs all three this is
+not a promise that the operator cannot learn your IP address. If the tunnel
+is not up, the relay WebSocket is dialled directly, a cleartext relay
+address is not carried, and Settings shows Direct. Desktop, iOS and builds
+made without that configuration make no tunnel call.
 The public relay, the
 transparency log, the handle log and its witness are all reached through
 Cloudflare, above. There are no fonts fetched at
