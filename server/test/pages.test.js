@@ -438,7 +438,7 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   // log. A handle given up stays in the log. The page promises a new
   // effective date for a material change.
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
-  assert.ok(privacy.includes('Effective 13 December 2026'),
+  assert.ok(privacy.includes('Effective 24 December 2026'),
     'the effective date is the date the handle text changed');
   assert.ok(/applies to the Z app[^<]*handles\.zmessengers\.com[^<]*handle-witness\.zmessengers\.com/.test(privacy),
     'the scope line names the handle log and its witness');
@@ -446,6 +446,12 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'the handle log is asked at every read of a holder\'s inbox, not only the witness');
   assert.ok(/a phone that holds a handle contacts both about every 15 minutes while the app is open/.test(privacy),
     'the choices list says a holder contacts the log as well as the witness');
+  assert.ok(/if you never claim or look up a handle, nothing goes to the handle log/.test(privacy),
+    'the choices list does not treat claiming as the only contact');
+  assert.ok(!/if you never claim one/.test(privacy),
+    'claiming is not the only way a handle contacts the log or its witness');
+  assert.ok(/asks the handle log for its head and the proofs, and asks the witness for a fresh record/.test(privacy),
+    'a kept-head check names the log and a fresh witness record');
   assert.ok(/up to four groups of handles/.test(privacy),
     'a lookup asks for the handle\'s bucket and three decoys');
   assert.ok(/every handle in the log, while it holds fewer than 64/.test(privacy),
