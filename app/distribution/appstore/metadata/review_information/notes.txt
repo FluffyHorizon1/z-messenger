@@ -8,6 +8,12 @@ To test messaging, the reviewer needs two devices (or one device and a desktop b
 
 Account deletion: there is no server account. Settings > Wipe deletes the identity, messages and keys from the device.
 
-Encryption: Z uses standard end-to-end encryption (X25519, XChaCha20-Poly1305, ML-KEM-768). Export compliance information is provided in App Store Connect.
+Encryption: Z uses standard end-to-end encryption (X25519, XChaCha20-Poly1305, ML-KEM-768). Export compliance: standard encryption only (exempt); ITSAppUsesNonExemptEncryption is false.
 
 Push notifications are optional and carry no message content or sender.
+
+Review contact: Finnian Bond. The contact phone number is set in App Store Connect.
+
+Age rating: 17+.
+
+Export compliance: Z uses only standard encryption and is declared exempt. Info.plist sets ITSAppUsesNonExemptEncryption to false.
