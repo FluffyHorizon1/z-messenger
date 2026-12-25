@@ -16,7 +16,7 @@ FROM node:22-alpine
 # already in that base image; su-exec is the drop used here.
 RUN apk add --no-cache 'su-exec=0.3-r0'
 WORKDIR /app
-COPY package.json server.js docker-entrypoint.sh ./
+COPY package.json server.js docker-entrypoint.sh nexus-heartbeat.js ./
 COPY lib ./lib
 COPY tools ./tools
 COPY siem/siem-entrypoint.sh /usr/local/bin/siem-entrypoint.sh

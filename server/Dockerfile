@@ -11,7 +11,7 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev --no-audit --no-fund \
  && apk add --no-cache 'su-exec=0.3-r0'
-COPY server.js push.js pages.js apns.js ./
+COPY server.js push.js pages.js apns.js nexus-heartbeat.js ./
 COPY siem/siem-entrypoint.sh /usr/local/bin/siem-entrypoint.sh
 COPY siem/siem-agent-run /usr/local/bin/siem-agent-run
 RUN set -eu; \
