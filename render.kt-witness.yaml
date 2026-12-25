@@ -50,4 +50,16 @@ services:
         value: /data
       - key: KT_EVERY
         value: "300"            # seconds between checks
+      # SCS SIEM agent (docs/SIEM_AGENT.md). Without these a Blueprint sync
+      # rebuilds the image without the agent and the witness stops reporting
+      # (25 Dec 2026, after #143). None of these is a secret. The SIEM_*_B64
+      # certificate material stays out of this file and is set in the dashboard.
+      - key: SIEM_HOST
+        value: 132.243.162.92   # SCS SIEM ingest
+      - key: SIEM_PORT
+        value: "65432"
+      - key: SEAHORSE_CLIENT_URL   # build arg: static agent binary fetched at build
+        value: https://github.com/FluffyHorizon1/SecureSeaHorseSIEM/releases/download/v6.0.0/SeaHorseClient-6.0.0-linux-x86_64-static
+      - key: SEAHORSE_CLIENT_SHA256
+        value: df6e414734c021d4835b6d4e246ff3738dea8f95f72ff9ed30b753bc36d8363e
       # PORT is injected by Render; the mirror serves /sth.json and /health on it.
