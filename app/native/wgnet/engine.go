@@ -156,7 +156,10 @@ func (c *Config) validate() error {
 		return ErrBadConfig
 	}
 	if c.MTU == 0 {
-		c.MTU = 1420
+		// 1280, the same as the exit (wg-z, WGZ_MTU=1280). At 1420 full-size
+		// packets were lost when the phone reached the exit through another
+		// tunnel or a PPPoE/mobile link (24 Dec 2026).
+		c.MTU = 1280
 	}
 	if c.MTU < 1280 || c.MTU > 1500 {
 		return ErrBadConfig

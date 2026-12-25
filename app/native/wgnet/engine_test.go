@@ -59,7 +59,7 @@ func TestParseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.AllowHosts[0] != "relay.test" || c.MTU != 1420 || len(c.AllowedIPs) != 2 {
+	if c.AllowHosts[0] != "relay.test" || c.MTU != 1280 || len(c.AllowedIPs) != 2 {
 		t.Fatalf("defaults/normalisation wrong: %+v", c.AllowHosts)
 	}
 	bad := map[string]func(m map[string]any){
@@ -342,3 +342,23 @@ type bufConn struct {
 }
 
 func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
+
+func TestDefaultMTUMatchesExit(t *testing.T) {
+	c, err := parse(t, baseConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MTU != 1280 {
+		t.Fatalf("default MTU = %d, want 1280 to match the exit (wg-z)", c.MTU)
+	}
+	// An explicit MTU is still honoured.
+	m := baseConfig(t)
+	m["mtu"] = 1420
+	c, err = parse(t, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MTU != 1420 {
+		t.Fatalf("explicit MTU = %d, want 1420", c.MTU)
+	}
+}
