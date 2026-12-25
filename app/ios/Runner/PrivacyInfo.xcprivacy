@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  App Store privacy manifest for Z (Runner). The plugins and the Flutter
+  engine ship their own manifests inside their bundles; this one covers the
+  app's own code (Runner/*.swift and the Dart in App.framework).
+
+  NSPrivacyTracking is false: Z does not track users across apps or
+  websites, and contacts no advertising or data broker service.
+
+  NSPrivacyCollectedDataTypes is deliberately empty. The App Store privacy
+  answers ("nutrition label") are filled in App Store Connect by the
+  maintainer, from docs/DATA_MAP.md; this file does not try to restate them.
+
+  NSPrivacyAccessedAPITypes is empty because Runner's own Swift code calls
+  none of the required-reason APIs (no UserDefaults, file timestamps, boot
+  time, disk space or active keyboard APIs). tool/check_ios_privacy_manifest.py
+  fails if that stops being true, so the reason can be added deliberately.
+-->
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array/>
+</dict>
+</plist>

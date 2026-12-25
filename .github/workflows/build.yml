@@ -241,6 +241,8 @@ jobs:
           python3 tool/check_version_parity.py
       - name: iOS Secure Enclave and macOS keychain are wired
         run: python3 tool/check_ios_readiness.py
+      - name: iOS privacy manifest is present and bundled
+        run: python3 tool/check_ios_privacy_manifest.py
       - name: App tests (incl. concurrency regression through the real relay)
         working-directory: app
         run: |
@@ -659,6 +661,8 @@ jobs:
           # Runner binary, so no separate wgnet library or framework (and
           # no Android .so) may be in the bundle.
           test ! -e Runner.app/GoogleService-Info.plist
+          # The app's own privacy manifest (App Store requirement) must be copied in.
+          test -f Runner.app/PrivacyInfo.xcprivacy
           if find Runner.app \( -iname '*wgnet*' -o -name '*.so' \) | grep -q .; then
             echo "a separate engine library found in the iOS bundle" >&2; exit 1
           fi
