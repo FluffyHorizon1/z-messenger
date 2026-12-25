@@ -736,6 +736,7 @@ generating keys is free:
 | `PUBLISH_NEW_ACCOUNTS_PER_MIN` | 10 | first publishes from accounts the log has never held, in total. Charged after the signature and only for a label the index does not have — and the index is built by accepted publishes, so a refused first publish leaves the account unknown |
 | `PUBLISH_NEW_ACCOUNTS_PER_ADDR_PER_MIN` | a quarter of the above (3) | one address's share of the first‑publish rate, so that one client cannot take all of it and starve every new account. Behind a proxy with `KT_CLIENT_IP_HEADER` empty every request is one address, and this is then the whole log's first‑publish rate |
 | `KT_MAX_VALUE_BYTES` | 32768 | what this log accepts; at most the protocol's 262 144. Sets entries‑per‑gigabyte |
+| `KT_MAX_BUCKET_BYTES` | 1048576 | the handle log only: what one bucket answer may come to, from 262144 to 4194304; any other value refuses the start, of either log ("A full bucket refuses claims", below) |
 | `KT_MIN_FREE_BYTES` | 67108864 | below this much free space, publishes are refused `503 log_full` and reads continue. `/health` still answers 200 with `full: true`, so a host's health check does not restart a log whose only problem is a disk it cannot grow |
 | `KT_MAX_PUBLISH_IN_FLIGHT` | 256 | publish bodies being read at once; a further one is told `503 busy` before anything is read. Not a rate — a request that finishes frees its slot in milliseconds — so it bounds memory (256 × 400 KB) against sockets held open, which the request timeout (a minute) then lets go of |
 | `READ_BYTES_PER_MIN` | 33554432 | bytes of `/kt/v1/entries` a minute from one address (32 MiB — eight full pages). Over it, `429` with `retry-after`, before anything is built. Per‑client only with `KT_CLIENT_IP_HEADER`; otherwise one budget for every reader, mirrors included |
@@ -775,10 +776,11 @@ service; what it can no longer do is stop publishing.
 
 **Reads are bounded by what one request can cost, and the mirrors' page by
 the minute besides.** A page of entries is at most 4 MiB, a page of one
-label's history 256 KiB, a lookup one entry with its proofs (~7 KB for an
-ordinary list), a consistency proof a few hundred bytes. `/kt/v1/entries` —
-the route a mirror pages a whole log through, and the only one that answers
-a fifty‑byte request with megabytes (measured before the budget: 3.9 MiB in
+label's history 256 KiB, a bucket answer in the handle log 1 MiB, a lookup
+one entry with its proofs (~7 KB for an ordinary list), a consistency proof a
+few hundred bytes. `/kt/v1/entries` —
+the route a mirror pages a whole log through, and the one that answers a
+fifty‑byte request with the most (measured before the budget: 3.9 MiB in
 176 ms, 85 000:1, stalling the event loop for 74 ms, as often as anyone
 liked) — is budgeted per address and in total, and a reader over it is told
 `429` with `retry-after` before anything is built; the mirror waits exactly
@@ -1246,18 +1248,80 @@ header, `/health` and its alarms — with these differences:
   11,047 handles): **1.81 KB retained an entry**, 167.9 MiB resident; what the
   owner rule keeps is per handle — 64 bytes each (720,896 bytes for 11,047),
   nothing per entry. Size it like the transparency log, at 4 KB an entry plus
-  128 MiB.
+  128 MiB. A label claimed next to another on purpose costs more, up to 11 KB,
+  so watch `rssBytes` against `memLimitBytes` in `/health` and not the count
+  alone. A log that has outgrown its instance starts on a larger one with
+  nothing lost.
 - **The gates count handles.** `PUBLISH_PER_ACCT_PER_DAY` is one handle's
   publishes a day, and as many recoveries again, counted apart so that whoever
   holds a handle's owner key cannot spend its recovery; `PUBLISH_NEW_ACCOUNTS_PER_MIN` and its per‑address share
   are claims a minute — the rate at which anyone can take names. They bound
   the rate of squatting, not its total (`adr/0015`).
+- **A full bucket refuses claims.** A label is whatever 32 bytes a claim
+  names, and readers find a handle by asking for its bucket, which the log
+  answers only up to 1 MiB. So that junk claims cannot make buckets too large
+  to answer, a claim is refused `400 bucket_full` when it would leave a
+  bucket fuller than chance does — the mean and five standard deviations, at
+  the bits the log recommends (`bucketBits` in `/kt/v1/sth`) and at up to
+  five fewer — or when its label shares its first 48 bits with one the log
+  holds, which would cost the process memory for good (PROTOCOL.md §21.5).
+  The gates it passed are given back. A real handle meets this about once in
+  sixty thousand claims at worst. Someone refused chooses other digits: apps
+  after 5.1.0 say "The handle service would not take @alex.42. Nothing was
+  published for you. Choose other digits." and offer them in one tap; apps to
+  5.1.0 say "The handle service refused that.", under words about a restored
+  backup, and keep the claim for the person to cancel.
+  - *What it does not do.* It bounds how uneven junk can make the log, not
+    how much of it there is: that is `PUBLISH_NEW_ACCOUNTS_PER_MIN` (10) and
+    one address's share of it, which is per client only with
+    `KT_CLIENT_IP_HEADER` set. In a log of a few handles junk is soon most of
+    the log, and then a phone's first lookup can be led to a bucket too large
+    to answer and say the service is unreachable. In the worst layouts found,
+    in a log of two real handles, that is next to none up to two thousand junk
+    claims, one in fifty from some three thousand, one in nine at twenty‑four
+    thousand and one in seven at forty thousand; asked again, most are
+    answered, and a phone that has once been answered is seldom refused after
+    (`THREAT_MODEL.md` R58). Real handles are what ends it: with five hundred
+    in the log, nine thousand junk claims refuse one first lookup in three
+    hundred, and twenty‑four thousand one in forty.
+  - *Watch.* In `/health`: `bucketFull`, the claims refused so since the
+    start — real handles all but never are, so more than a stray one is
+    somebody filling a region of the log — and `labels` and `rssBytes`, for
+    growth nobody announced.
+  - *Levers.* If junk comes, `KT_MAX_BUCKET_BYTES` at 2097152 lets an answer
+    come to 2 MiB and brings the one in seven above to about one in thirty;
+    it takes a restart and no build, and can go to 4194304, the most the app
+    reads. It is not the default because the app checks every record in an
+    answer — 1 MiB of them took a server's core 0.4 seconds, and a phone's
+    takes longer — and one that remembers the log as small asks for that much
+    once; and because each such answer takes the log's one thread some twelve
+    milliseconds a MiB, on a route no budget holds. Raise it, do not lower it:
+    under the default, claims the log still takes can fill a handle's bucket
+    past it. A lower
+    `PUBLISH_NEW_ACCOUNTS_PER_MIN` slows junk in proportion, and the app
+    tries a claim that finds the minute spent again five minutes later; but
+    not under 4, because one address's share is never less than one, and at 1
+    a single address can hold every claim off. `PUBLISH_PER_MIN_TOTAL` (120)
+    bounds how fast the log can grow at all, updates included; a log of a few
+    handles loses nothing at 30, with `PUBLISH_PER_MIN` at 8 so that no one
+    address can hold it.
+  - *Junk from before this.* It stays: nothing leaves a log, and the rule
+    refuses only what would be added. Look at `labels` before deploying it,
+    against the handles you know of. A bucket junk has filled is answered if
+    `KT_MAX_BUCKET_BYTES` allows it (a label costs at most its record, 780
+    bytes as estimated, and 47 for each level of the audit path), and claims
+    that fall in its part of the label space are refused until the log has
+    grown around it: four hundred junk labels beside one handle, in a log of
+    two, refuse half of all claims until some two hundred more handles are in.
 - **The witness.** `node tools/mirror.js --mode handles` (or `KT_MODE=handles`
   for the witness service) mirrors and co‑signs the handle log under its own
   contexts, with its own directory and its own witness key. Until someone runs
   one and the app holds the log to it — a build pinning the two together, or
   Settings setting them — the handle log is unwitnessed (R50), as the
   transparency log was until a build pinned its witness on 2026‑10‑17 (G3).
+  On 512 MB set its `KT_MIRROR_MAX_ENTRIES` to 40000: its default counts 4 KB
+  an entry, and past a ceiling it can hold it keeps its head and says so,
+  where past its memory it stops.
 - **Repairs.** `KT_MODE=handles node tools/repair.js <entries.jsonl>`, so the
   file is checked under the handle log's rules.
 

@@ -40,7 +40,9 @@ String handleFailureText(AppLocalizations l, HandleFailure f) => switch (f) {
       HandleFailure.badAnswer => l.hdlErrBadAnswer,
       HandleFailure.stale => l.hdlErrStale,
       HandleFailure.forked => l.hdlErrForked,
-      HandleFailure.refused => l.hdlErrRefused,
+      // A full bucket's refusal is a claim's, which the handle screen says in
+      // words of its own (hdlRefusedBody); anywhere else it is a refusal.
+      HandleFailure.refused || HandleFailure.bucketFull => l.hdlErrRefused,
       HandleFailure.taken => l.hdlErrTaken,
       HandleFailure.changed => l.hdlErrChanged,
       HandleFailure.lost => l.hdlErrLost,

@@ -1,0 +1,59 @@
+name: exit
+
+# Tests for the exit-side tooling under app/tool/exit: the anonymous
+# provisioning service, the root-side helper, the peer scripts, and the
+# rendered TLS front end. Nothing here touches a real host, installs a unit
+# or opens a socket outside the runner. Not a required check by itself; it
+# only runs when these files change.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/tool/exit/**'
+      - '.github/workflows/exit.yml'
+  pull_request:
+    paths:
+      - 'app/tool/exit/**'
+      - '.github/workflows/exit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  exit-tools:
+    name: Exit tooling (provisioning service and peer scripts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Provisioning service tests (Node standard library only)
+        working-directory: app/tool/exit/provision
+        run: node --test --test-timeout=30000 test/*.test.js
+      - name: shellcheck
+        run: |
+          set -eu
+          shellcheck -x -P SCRIPTDIR app/tool/exit/*.sh app/tool/exit/provision/*.sh \
+            app/tool/exit/provision/zexit-register-helper app/tool/exit/test/*.sh
+      - name: Peer scripts and root helper (fake wg, no root)
+        run: bash app/tool/exit/test/peers_test.sh
+      - name: Install haproxy and gettext (config check only)
+        run: |
+          set -eu
+          for i in 1 2 3; do
+            sudo apt-get update -o Acquire::Retries=3 && break
+            [ "$i" = 3 ] && exit 1
+            sleep 10
+          done
+          sudo apt-get install -y --no-install-recommends haproxy gettext-base
+          sudo systemctl disable --now haproxy || true
+      - name: Rendered provisioning front end passes haproxy -c
+        run: bash app/tool/exit/test/render_provision_test.sh

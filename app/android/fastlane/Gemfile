@@ -7,4 +7,4 @@
 # never talks to Play and never uses secrets.
 source "https://rubygems.org"
 
-gem "fastlane", "2.242.0"
+gem "fastlane", "2.243.0"

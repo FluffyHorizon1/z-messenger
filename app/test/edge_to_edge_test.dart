@@ -108,24 +108,88 @@ void main() {
     expect(sup, greaterThan(call));
   });
 
-  // These lists set their own padding, which replaces the automatic inset.
-  test('lists that set their own padding keep the navigation-bar inset', () {
-    const files = <String>[
-      'lib/ui/add_contact_screen.dart',
-      'lib/ui/backup_screen.dart',
-      'lib/ui/group_screens.dart',
-      'lib/ui/handle_screen.dart',
-      'lib/ui/intro_link_screen.dart',
-      'lib/ui/requests_screen.dart',
-    ];
-    for (final path in files) {
-      expect(
-        File(path).readAsStringSync(),
-        contains('MediaQuery.paddingOf(context).bottom'),
-        reason: path,
-      );
+  // Any scrollable that sets its own padding replaces the automatic inset.
+  // SafeArea already applied it. Expanded sits above something else (the
+  // chat composer is in its own SafeArea). A scaffold-body list has neither,
+  // so its padding has to add the bar itself. A new screen is caught; the
+  // guard is not a list of file names.
+  test('a scrollable that sets its own padding keeps the bar inset', () {
+    final misses = <String>[];
+    for (final entity in Directory('lib').listSync(recursive: true)) {
+      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      misses.addAll(_paddingMisses(entity.path, entity.readAsStringSync()));
     }
+    expect(misses, isEmpty, reason: misses.join('\n'));
   });
+}
+
+final _scrollable = RegExp(
+  r'\b(ListView|GridView|SingleChildScrollView|CustomScrollView)'
+  r'(?:\.\w+)?\s*\(',
+);
+final _wrapped = RegExp(r'\b(SafeArea|Expanded)\s*\(');
+
+int _matchParen(String text, int openParen) {
+  var depth = 0;
+  for (var i = openParen; i < text.length; i++) {
+    final c = text[i];
+    if (c == '(') {
+      depth++;
+    } else if (c == ')') {
+      depth--;
+      if (depth == 0) return i;
+    }
+  }
+  return text.length;
+}
+
+int _exprEnd(String text, int start) {
+  var depth = 0;
+  for (var i = start; i < text.length; i++) {
+    final c = text[i];
+    if (c == '(') {
+      depth++;
+    } else if (c == ')') {
+      if (depth == 0) return i;
+      depth--;
+    } else if (c == ',' && depth == 0) {
+      return i;
+    }
+  }
+  return text.length;
+}
+
+String? _topLevelPadding(String args) {
+  var depth = 0;
+  for (var i = 0; i < args.length; i++) {
+    final c = args[i];
+    if (c == '(') {
+      depth++;
+    } else if (c == ')') {
+      depth--;
+    } else if (depth == 0 && args.startsWith('padding:', i)) {
+      return args.substring(i, _exprEnd(args, i + 'padding:'.length));
+    }
+  }
+  return null;
+}
+
+List<String> _paddingMisses(String path, String text) {
+  final wrapped = <(int, int)>[];
+  for (final m in _wrapped.allMatches(text)) {
+    wrapped.add((m.start, _matchParen(text, m.end - 1)));
+  }
+  final misses = <String>[];
+  for (final m in _scrollable.allMatches(text)) {
+    final close = _matchParen(text, m.end - 1);
+    final expr = _topLevelPadding(text.substring(m.end, close));
+    if (expr == null || expr.contains('MediaQuery')) continue;
+    final inside = wrapped.any((r) => r.$1 < m.start && m.start < r.$2);
+    if (inside) continue;
+    final line = '\n'.allMatches(text.substring(0, m.start)).length + 1;
+    misses.add('$path:$line');
+  }
+  return misses;
 }
 
 class _NoGate implements BiometricGate {

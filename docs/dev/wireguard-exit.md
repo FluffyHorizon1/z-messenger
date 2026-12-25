@@ -28,12 +28,12 @@ Each side is enough without the other.
 | | Z (`wg-z`) | existing VPN |
 |---|---|---|
 | UDP port | `51821` | `51820` |
-| subnet | `10.77.0.0/22` (1021 peers) | `10.8.0.0/24` |
+| subnet | `10.77.0.0/16` (65533 peers) | `10.8.0.0/24` |
 | host address | `10.77.0.1` | `10.8.0.1` |
 | key | `/etc/wireguard/wg-z.key`, new | unchanged |
 
-**No overlap:** `10.77.0.0/22` is 10.77.0.0–10.77.3.255 and `10.8.0.0/24`
-is 10.8.0.0–10.8.0.255; the ports differ. Peers get a /32 each and
+**No overlap:** `10.77.0.0/16` is 10.77.0.0–10.77.255.255 and `10.8.0.0/24`
+is 10.8.0.0–10.8.0.255 (and 10.66.66.0/24 is outside it too); the ports differ. Peers get a /32 each and
 `AllowedIPs = 10.77.0.1/32` on the device (no full tunnel, no DNS).
 
 Files: `zexit.env.example` (settings, placeholders refused until filled in),
@@ -68,7 +68,7 @@ iptables-legacy chains. A drop here is final.
 - **input:** from `wg-z`, only TCP to `10.77.0.1:443` is accepted; everything
   else from wg-z to the host is dropped (SSH, the existing VPN's port and
   **`10.8.0.1:53`** included: mode A needs no DNS in the tunnel). Packets
-  for `10.77.0.0/22` arriving on any other interface are dropped too.
+  for `10.77.0.0/16` arriving on any other interface are dropped too.
 - **forward:** `wg-z` → `10.8.0.0/24` explicitly dropped, then everything
   in or out of wg-z dropped (no peer-to-peer, no internet, no NAT).
 - **output:** the host only answers established connections on wg-z.
@@ -76,6 +76,32 @@ iptables-legacy chains. A drop here is final.
 
 The template begins with `table inet zexit` / `delete table inet zexit`, so
 loading it again replaces the table atomically.
+
+**Other tables still get a say.** An `accept` in a base chain is not final:
+the packet goes on to the next base chain on the same hook. If the host
+already has an input chain with `policy drop` in another table (for example
+a host firewall table), that chain drops `wg-z` -> `10.77.0.1:443` unless it
+accepts it too, even though `inet zexit` accepted it. On 24 Dec 2026 this
+silently broke every device connection: tunnels came up, nothing came back.
+`preflight-host-firewall.sh` (read only, needs `python3`) lists such chains
+and, for each one that does not accept the relay traffic, prints the rule to
+add there, e.g.
+
+```
+nft insert rule inet <table> input iifname "wg-z" ip daddr 10.77.0.1 tcp dport 443 accept comment "zwg"
+```
+
+Add that rule to the host's own table and to its persistent nftables file
+(check with `nft -c -f`), then re-run the preflight until it says `ok`.
+Exit status: 0 nothing to add (or no nft), 1 rule missing or chain not
+understood (e.g. jumps), 2 bad input. `render.sh` runs it after a real
+render (not with `ZEXIT_OUT`) and never fails because of it. It changes no
+ruleset and does not touch the existing VPN's rules.
+
+**MTU.** `WGZ_MTU` defaults to 1280 (`zexit.env.example`). At 1420,
+full-size packets from phones that reach wg-z through another WireGuard
+tunnel (or PPPoE/mobile links) no longer fit in the outer tunnel and are
+lost; this was the second cause of the 24 Dec 2026 outage.
 
 `zexit-iptables.sh up|down|status` is the same policy as `ZEXIT-IN`,
 `ZEXIT-FWD`, `ZEXIT-OUT` chains inserted at position 1 (IPv4) plus an IPv6
@@ -122,17 +148,30 @@ with the `ip filter` tables iptables-nft creates.
   `/var/lib/zexit/peers.db` (mode 600), rewrites the persistent peer file
   `/etc/wireguard/wg-z.peers.conf`, applies it with `wg set`, and prints the
   client JSON (`relayVia`, no DNS).
-- `prune-peers.sh [--dry-run] [--max-age-days N]` (daily, default 30):
-  removes peers whose last handshake is older than N days, and peers that
-  never shook hands and were added more than N days ago.
+- `prune-peers.sh [--dry-run] [--max-age-days N] [--max-unused-hours H]`
+  (every ten minutes): removes peers that never completed a handshake once
+  they are older than H hours (default 4), and peers whose last handshake is
+  older than N days (default 9). The last handshake time is kept in the peer list so a
+  restart does not make peers look unused. It reports how much of the address
+  pool is in use and warns near full.
 - Both share the lock; neither stores any identity data.
 - Tests: `app/tool/exit/test/peers_test.sh` (fake `wg`, no root).
-- For real use, devices need a way to register a WG key without tying it to
-  a Z identity or a payment record (anonymous token, shared exit keys, or
-  registration through the relay with an unlinkable token). To be designed
-  with the PM.
+- Devices register their own key through the provisioning service in
+  `app/tool/exit/provision/`: a proof-of-work challenge, no Z identity or
+  payment record, per-source and global rate limits in RAM, and a root-side
+  helper reached over a unix socket. API and privilege split:
+  [`wireguard-provisioning.md`](wireguard-provisioning.md).
+- `zexit-prune.timer` runs `prune-peers.sh` every ten minutes. When the pool
+  has no free address, `add-peer.sh` gives the new device the address of the
+  least recently used peer instead of refusing it; see
+  [`wireguard-provisioning.md`](wireguard-provisioning.md#address-pool).
 
 ## Install runbook
+
+The complete, current runbook (including the provisioning service, the timer,
+the "existing VPN untouched" checks and the build secret names) is
+[`docs/runbooks/wireguard-exit.md`](../runbooks/wireguard-exit.md). The
+shorter list below is kept for the exit alone.
 
 Every step is safe to repeat. Run as root on the exit. Nothing here edits the
 existing VPN's interface, keys, config or firewall rules.
@@ -160,12 +199,20 @@ existing VPN's interface, keys, config or firewall rules.
    wg genkey > /etc/wireguard/wg-z.key)`.
 4. **Render:** `/opt/zexit/render.sh` (refuses unfilled placeholders, creates
    an empty peer file if missing).
+   On a real render it then runs `preflight-host-firewall.sh` (read only)
+   and prints a warning plus the rule to add if another table's policy-drop
+   input chain would drop `wg-z` -> `10.77.0.1:443`.
 5. **Firewall, before the interface comes up:**
    - nft: `nft -c -f /etc/zexit/zexit.nft && cp /opt/zexit/zexit-nft.service
      /etc/systemd/system/ && systemctl daemon-reload && systemctl enable
      --now zexit-nft`
    - iptables-legacy: `/opt/zexit/zexit-iptables.sh up` (persist with the
      host's existing mechanism, e.g. a oneshot unit calling `up`/`down`).
+   - nft hosts: `/opt/zexit/preflight-host-firewall.sh`. If it warns, add
+     the printed rule to the named host chain and persist it there (see
+     Firewall above), then re-run it until it says `ok`. Upgrades: if an
+     existing `/etc/zexit/zexit.env` still says `WGZ_MTU=1420`, set
+     `WGZ_MTU=1280` and render again before restarting `wg-quick@wg-z`.
 6. **Interface:** `systemctl enable --now wg-quick@wg-z`; check `wg show
    wg-z` lists port 51821.
 7. **Forwarder:** `haproxy -c -f /etc/zexit/haproxy-zexit.cfg && cp
@@ -178,8 +225,9 @@ existing VPN's interface, keys, config or firewall rules.
    - add a test device with `add-peer.sh`, run the app with the printed
      JSON, and confirm the relay connects through the exit; a browser on the
      same device is unaffected (no full tunnel).
-9. **Prune timer:** a daily systemd timer or cron entry running
-   `/opt/zexit/prune-peers.sh`.
+9. **Prune timer:** `cp /opt/zexit/zexit-prune.{service,timer}
+   /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now
+   zexit-prune.timer`.
 
 ### Rollback
 
@@ -204,7 +252,8 @@ rm -f /etc/wireguard/wg-z.conf /etc/wireguard/wg-z.peers.conf
   throwaway network namespace.
 - SNI test against a local TLS stub: `www.zmessengers.com` (any case) is
   forwarded; another SNI, no SNI and plain HTTP are rejected.
-- `shellcheck` on all scripts; `test/peers_test.sh` passes.
+- `shellcheck` on all scripts; `test/peers_test.sh` and
+  `test/render_preflight_test.sh` pass.
 - Not yet tested: packet-level behaviour of the firewall with a real wg-z
   interface, and anything on the actual host.
 
@@ -218,7 +267,12 @@ relay (which sees the exit's IP and the same timing). That company can
 correlate the two sides by timing.
 
 Do not say, in public wording, that Z routes a connection or hides an IP
-this way. Release builds leave the in-app tunnel switched off, and these
-notes are not a feature of release 5.0.0. Message content stays end-to-end
+this way. Before 5.1.0, release builds left the in-app tunnel switched off,
+and these notes are not a feature of release 5.0.0. From 5.1.0, Android
+release builds that carry the exit's configuration run the tunnel, fall back
+to the direct connection (and say so) whenever the tunnel is not available,
+and the exit and its provisioning service, run by the same operator as the
+relay, see the device's real IP address. Desktop and iOS builds stay on the
+direct connection for now. Message content stays end-to-end
 encrypted either way. Make no Swiss-hosting or Swiss-law claim, and no
 audit claim.

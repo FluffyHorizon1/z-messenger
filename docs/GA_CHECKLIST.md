@@ -161,7 +161,7 @@ C14, C19, C21, C22.
 
 ### G6 — Published threat model ✅
 
-`THREAT_MODEL.md` including a fifty-seven-row residual-risk register, `DATA_MAP.md`
+`THREAT_MODEL.md` including a fifty-eight-row residual-risk register, `DATA_MAP.md`
 for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 `WHAT_Z_CANNOT_DO.md` for the version a user can act on. Claims C28, C29.
 
@@ -221,7 +221,7 @@ doing before 1.0 and is not something a test replaces.
 
 The foundation is in — `flutter_localizations`, `gen-l10n`, an ARB with a
 description on every string, and `tool/check_l10n.py` holding the migrated
-screens — **26 of 26 screens** — to zero hardcoded literals and, now,
+screens — **27 of 27 screens** — to zero hardcoded literals and, now,
 holding every other locale to exactly the English key set with the same
 placeholders and plural cases.
 The service stores its forty-seven kinds of system message as a kind and its

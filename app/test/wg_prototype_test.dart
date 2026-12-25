@@ -2,18 +2,25 @@
 // flag, the bring-up state machine and its direct fallback, and the
 // independence of the WG keypair from the Z identity.
 //
-// Uses only lib/core/wireguard/{wg_config,wg_flag,wg_keys,wg_tunnel}.dart,
-// which are pure Dart, so the native engine is a fake. The engine itself
+// Uses lib/core/wireguard/{wg_config,wg_ffi,wg_flag,wg_keys,wg_tunnel}.dart,
+// which are pure Dart, so the native engine is a fake; and the transport's
+// start-up hold, which keeps the relay from being dialled before the
+// tunnel attempt has finished. The engine itself
 // is tested in Go (app/native/wgnet) and end to end by tool/wg_e2e.dart.
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:z_protocol/z_protocol.dart';
+import 'package:zapp/core/models.dart' show LinkStatus;
+import 'package:zapp/core/transport.dart';
 import 'package:zapp/core/wireguard/wg_config.dart';
+import 'package:zapp/core/wireguard/wg_ffi.dart';
 import 'package:zapp/core/wireguard/wg_flag.dart';
 import 'package:zapp/core/wireguard/wg_keys.dart';
+import 'package:zapp/core/wireguard/wg_provision.dart';
 import 'package:zapp/core/wireguard/wg_tunnel.dart';
 
 final _pub = base64.encode(List<int>.generate(32, (i) => i + 1));
@@ -346,6 +353,8 @@ void main() {
     WgController make({
       Duration startTimeout = const Duration(milliseconds: 200),
       Duration handshakeTimeout = const Duration(milliseconds: 50),
+      Duration retryBase = const Duration(hours: 1),
+      Duration retryCap = const Duration(hours: 2),
       int Function()? nowMs,
     }) =>
         WgController(
@@ -359,6 +368,8 @@ void main() {
           handshakeTimeout: handshakeTimeout,
           pollInterval: const Duration(milliseconds: 1),
           staleAfter: const Duration(minutes: 3),
+          retryBase: retryBase,
+          retryCap: retryCap,
           nowMs: nowMs ?? () => now,
         );
 
@@ -496,6 +507,7 @@ void main() {
         () async {
       final c = make();
       await c.start();
+      p.handshakeMs = 0; // the exit does not answer either
       await c.reportRelayAttempt(ok: false);
       await c.reportRelayAttempt(ok: false);
       await c.reportRelayAttempt(ok: true); // resets the count
@@ -506,6 +518,40 @@ void main() {
       expect(c.status.reason, WgDirectReason.proxyError);
       expect(routes.last.state, WgState.direct);
       expect(p.calls.last, 'stop');
+    });
+
+    test('dial failures while the exit answers: new session once, then direct',
+        () async {
+      final c = make();
+      await c.start();
+      final first = c.session!.handle;
+      for (var i = 0; i < 3; i++) {
+        await c.reportRelayAttempt(ok: false);
+      }
+      expect(c.status.state, WgState.up);
+      expect(c.session!.handle, isNot(first));
+      expect(p.calls, ['load', 'start', 'stop', 'load', 'start']);
+      expect(routes.map((r) => r.state), [WgState.up, WgState.up]);
+      for (var i = 0; i < 3; i++) {
+        await c.reportRelayAttempt(ok: false);
+      }
+      expect(c.status.reason, WgDirectReason.proxyError);
+      expect(routes.last.state, WgState.direct);
+    });
+
+    test('a good dial after the new session allows another one later',
+        () async {
+      final c = make();
+      await c.start();
+      for (var i = 0; i < 3; i++) {
+        await c.reportRelayAttempt(ok: false);
+      }
+      await c.reportRelayAttempt(ok: true);
+      for (var i = 0; i < 3; i++) {
+        await c.reportRelayAttempt(ok: false);
+      }
+      expect(c.status.state, WgState.up);
+      expect(p.calls.where((x) => x == 'start'), hasLength(3));
     });
 
     test('relay attempts while direct are ignored', () async {
@@ -553,6 +599,504 @@ void main() {
       await sub.cancel();
       p.loads = false;
       expect((await make().start()).summary, contains('engineUnavailable'));
+    });
+
+    group('retry after direct', () {
+      test('backoff doubles, is capped, and is jittered', () {
+        Duration d(int a, double j) => WgController.retryDelay(a,
+            base: const Duration(seconds: 5),
+            cap: const Duration(minutes: 5),
+            jitter: j);
+        expect(d(0, 1), const Duration(seconds: 5));
+        expect(d(1, 1), const Duration(seconds: 10));
+        expect(d(3, 1), const Duration(seconds: 40));
+        expect(d(10, 1), const Duration(minutes: 5));
+        expect(d(1000, 1), const Duration(minutes: 5));
+        expect(d(0, 0), const Duration(milliseconds: 2500));
+        expect(d(10, 0), const Duration(seconds: 150));
+      });
+
+      test('which reasons are retried', () {
+        for (final r in [
+          WgDirectReason.startFailed,
+          WgDirectReason.timeout,
+          WgDirectReason.noHandshake,
+          WgDirectReason.proxyError,
+          WgDirectReason.stale,
+        ]) {
+          expect(WgController.retryable(r), isTrue, reason: r.name);
+        }
+        for (final r in [
+          WgDirectReason.disabled,
+          WgDirectReason.noConfig,
+          WgDirectReason.badConfig,
+          WgDirectReason.engineUnavailable,
+          WgDirectReason.stopped,
+          null,
+        ]) {
+          expect(WgController.retryable(r), isFalse, reason: r?.name);
+        }
+      });
+
+      test('a failed start is retried on its own and comes back up', () async {
+        p.startError = 'endpoint';
+        final c = make(
+          retryBase: const Duration(milliseconds: 10),
+          retryCap: const Duration(milliseconds: 40),
+        );
+        expect((await c.start()).reason, WgDirectReason.startFailed);
+        expect(c.retryScheduled, isTrue);
+        // A retry sets connecting, then direct again once the start fails.
+        // A fixed wait can land in connecting when the runner is busy; wait
+        // until one retry has finished and the tunnel is direct again.
+        final until = DateTime.now().add(const Duration(seconds: 2));
+        while (DateTime.now().isBefore(until)) {
+          final starts = p.calls.where((x) => x == 'start').length;
+          if (starts > 1 && c.status.state == WgState.direct) break;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(c.status.state, WgState.direct); // still failing, still trying
+        expect(p.calls.where((x) => x == 'start').length, greaterThan(1));
+        p.startError = null;
+        final up = await c.changes
+            .firstWhere((s) => s.state == WgState.up)
+            .timeout(const Duration(seconds: 2));
+        expect(up.handshakeVerified, isTrue);
+        expect(routes.last.state, WgState.up); // relay link moves over
+        expect(c.retryScheduled, isFalse);
+        await c.dispose();
+      });
+
+      test('stale exit → direct, then back up by itself', () async {
+        final c = make(retryBase: const Duration(milliseconds: 10));
+        await c.start();
+        now += const Duration(minutes: 4).inMilliseconds;
+        await c.checkHealth();
+        expect(c.status.reason, WgDirectReason.stale);
+        expect(c.retryScheduled, isTrue);
+        p.handshakeMs = now;
+        await c.changes
+            .firstWhere((s) => s.state == WgState.up)
+            .timeout(const Duration(seconds: 2));
+        expect(routes.map((r) => r.state),
+            [WgState.up, WgState.direct, WgState.up]);
+        await c.dispose();
+      });
+
+      test('no retry when direct was chosen: flag off, no config, stop',
+          () async {
+        enabled = false;
+        final a = make(retryBase: const Duration(milliseconds: 1));
+        await a.start();
+        expect(a.retryScheduled, isFalse);
+        enabled = true;
+        configJson = null;
+        final b = make(retryBase: const Duration(milliseconds: 1));
+        await b.start();
+        expect(b.retryScheduled, isFalse);
+        configJson = jsonEncode(_json());
+        p.startError = 'endpoint';
+        final c = make();
+        await c.start();
+        expect(c.retryScheduled, isTrue);
+        await c.stop();
+        expect(c.retryScheduled, isFalse);
+      });
+
+      test('dispose cancels a pending retry', () async {
+        p.startError = 'endpoint';
+        final c = make(retryBase: const Duration(milliseconds: 5));
+        await c.start();
+        await c.dispose();
+        final n = p.calls.length;
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(p.calls.length, n);
+      });
+
+      test('recover: tries again now (network change, resume)', () async {
+        p.startError = 'endpoint';
+        final c = make(); // the backoff timer would wait an hour
+        await c.start();
+        expect(c.retryScheduled, isTrue);
+        p.startError = null;
+        expect((await c.recover()).state, WgState.up);
+        expect(c.retryScheduled, isFalse);
+        expect(routes.last.state, WgState.up);
+      });
+
+      test('recover while up checks the exit; while disabled does nothing',
+          () async {
+        final c = make();
+        await c.start();
+        now += const Duration(minutes: 4).inMilliseconds;
+        expect((await c.recover()).reason, WgDirectReason.stale);
+        enabled = false;
+        final d = make();
+        await d.start();
+        final n = p.calls.length;
+        expect((await d.recover()).reason, WgDirectReason.disabled);
+        expect(p.calls.length, n);
+        await c.dispose();
+      });
+    });
+
+    group('start-up wait', () {
+      test('returns the first attempt when it finishes in time', () async {
+        final s =
+            await waitForTunnel(make().start(), const Duration(seconds: 2));
+        expect(s!.state, WgState.up);
+      });
+
+      test('gives up after the limit; the attempt carries on', () async {
+        p.startDelay = const Duration(milliseconds: 100);
+        final c = make(startTimeout: const Duration(seconds: 2));
+        final sw = Stopwatch()..start();
+        final s =
+            await waitForTunnel(c.start(), const Duration(milliseconds: 10));
+        expect(s, isNull);
+        expect(sw.elapsed, lessThan(const Duration(milliseconds: 90)));
+        await c.changes
+            .firstWhere((s) => s.state == WgState.up)
+            .timeout(const Duration(seconds: 2));
+        expect(routes.last.state, WgState.up);
+      });
+
+      test('never throws', () async {
+        expect(
+          await waitForTunnel(
+              Future<WgStatus>.error(StateError('x')), wgStartupWait),
+          isNull,
+        );
+      });
+
+      test('the default wait is short', () {
+        expect(wgStartupWait, lessThanOrEqualTo(const Duration(seconds: 5)));
+      });
+    });
+  });
+
+  group('library override', () {
+    const env = {'Z_WGNET_LIB': '/tmp/other/libwgnet.so'};
+
+    test('honoured in debug builds', () {
+      expect(defaultWgnetLibrary(environment: env, allowOverride: true),
+          '/tmp/other/libwgnet.so');
+    });
+
+    test('ignored in release and profile builds', () {
+      final lib = defaultWgnetLibrary(environment: env, allowOverride: false);
+      expect(lib, isNot('/tmp/other/libwgnet.so'));
+      expect(lib, defaultWgnetLibrary(environment: const {}));
+    });
+
+    test('this test build is a debug build, so the override is allowed', () {
+      expect(kWgLibOverrideAllowed, isTrue);
+    });
+  });
+
+  group('managed: provisioning and recovery', () {
+    final serverKey = base64.encode(List<int>.generate(32, (i) => i + 1));
+    late MemStore store;
+    late WgKeyManager keys;
+    late FakeEngine engine;
+    var now = 1000000;
+    var registerStatus = 200;
+    Object? down;
+    var registers = 0;
+
+    Future<WgHttpResult> http(
+      String method,
+      Uri url, {
+      String? body,
+      required Duration timeout,
+    }) async {
+      if (down != null) throw down!;
+      if (url.path == '/v1/wg/challenge') return const WgHttpResult(404, '');
+      registers++;
+      return WgHttpResult(
+        registerStatus,
+        jsonEncode({
+          'address': '10.77.0.9/32',
+          'serverPublicKey': serverKey,
+          'endpoint': 'exit.example.test:51821',
+          'allowedIPs': '10.77.0.1/32',
+          'keepalive': 25,
+        }),
+      );
+    }
+
+    WgProvisioner prov() => WgProvisioner(
+          keys: keys,
+          store: store,
+          serverPublicKey: serverKey,
+          provisionUrl: 'https://provision.example.test',
+          http: http,
+          nowMs: () => now,
+        );
+
+    WgController controller(WgProvisioner p, {bool retryNoConfig = true}) =>
+        WgController(
+          engine: engine,
+          loadConfigJson: p.loadConfigJson,
+          keys: keys,
+          enabled: () => true,
+          relayTarget: () => (host: 'www.zmessengers.com', port: 443),
+          startTimeout: const Duration(milliseconds: 200),
+          handshakeTimeout: const Duration(milliseconds: 50),
+          pollInterval: const Duration(milliseconds: 1),
+          retryBase: const Duration(milliseconds: 10),
+          retryCap: const Duration(milliseconds: 40),
+          retryNoConfig: retryNoConfig,
+          // Ticks forward on every read, so a handshake wait can time out.
+          nowMs: () => now += 20,
+        );
+
+    setUp(() {
+      store = MemStore();
+      keys = WgKeyManager(store);
+      engine = FakeEngine();
+      now = 1000000;
+      engine.handshakeMs = now;
+      registerStatus = 200;
+      down = null;
+      registers = 0;
+    });
+
+    test('registration needed: first run, after expiry, after invalidate',
+        () async {
+      final p = prov();
+      expect(await p.needsRegistration(), isTrue);
+      expect(await p.loadConfigJson(), isNotNull);
+      expect(await p.needsRegistration(), isFalse);
+      now += const Duration(days: 8).inMilliseconds;
+      expect(await p.needsRegistration(), isTrue);
+      await p.loadConfigJson();
+      expect(await p.needsRegistration(), isFalse);
+      await p.invalidate();
+      expect(await p.needsRegistration(), isTrue);
+    });
+
+    test('start-up waits longer while this device registers', () {
+      expect(wgStartupLimitFor(registering: false), wgStartupWait);
+      expect(wgStartupLimitFor(registering: true), wgProvisionWait);
+      expect(wgProvisionWait, greaterThan(wgStartupWait));
+      expect(wgProvisionWait, lessThanOrEqualTo(const Duration(minutes: 1)));
+    });
+
+    test('a refused registration drops the older one', () async {
+      final p = prov();
+      await p.loadConfigJson();
+      now += const Duration(days: 8).inMilliseconds;
+      registerStatus = 403;
+      expect(await p.loadConfigJson(), isNull);
+      expect(await p.needsRegistration(), isTrue);
+      registerStatus = 200;
+      expect(await p.loadConfigJson(), isNotNull);
+    });
+
+    test('403 on a stale proof of work: fresh challenge, retried, then ok',
+        () async {
+      var challenges = 0;
+      var posts = 0;
+      Future<WgHttpResult> h(
+        String method,
+        Uri url, {
+        String? body,
+        required Duration timeout,
+      }) async {
+        if (url.path == '/v1/wg/challenge') {
+          challenges++;
+          return WgHttpResult(
+              200, jsonEncode({'challenge': 'c$challenges', 'difficulty': 0}));
+        }
+        posts++;
+        if (posts < 3) return const WgHttpResult(403, '');
+        return http(method, url, body: body, timeout: timeout);
+      }
+
+      final p = WgProvisioner(
+        keys: keys,
+        store: store,
+        serverPublicKey: serverKey,
+        provisionUrl: 'https://provision.example.test',
+        http: h,
+        nowMs: () => now,
+      );
+      expect(await p.loadConfigJson(), isNotNull);
+      expect(challenges, 3);
+      expect(posts, 3);
+    });
+
+    test('403 every time: gives up after the retries, as a refusal', () async {
+      final p = prov();
+      await p.loadConfigJson();
+      now += const Duration(days: 8).inMilliseconds;
+      var posts = 0;
+      final q = WgProvisioner(
+        keys: keys,
+        store: store,
+        serverPublicKey: serverKey,
+        provisionUrl: 'https://provision.example.test',
+        http: (m, u, {body, required timeout}) async {
+          if (u.path == '/v1/wg/challenge') return const WgHttpResult(404, '');
+          posts++;
+          return const WgHttpResult(403, '');
+        },
+        nowMs: () => now,
+      );
+      expect(await q.loadConfigJson(), isNull);
+      expect(posts, kWgRegisterRetries + 1);
+      expect(await q.needsRegistration(), isTrue);
+    });
+
+    test('other 4xx: one attempt, key refused and cache dropped', () async {
+      final p = prov();
+      await p.loadConfigJson();
+      now += const Duration(days: 8).inMilliseconds;
+      registerStatus = 400;
+      final before = registers;
+      expect(await p.loadConfigJson(), isNull);
+      expect(registers, before + 1);
+      expect(await p.needsRegistration(), isTrue);
+    });
+
+    test('rate limited or unreachable: the older registration is kept',
+        () async {
+      final p = prov();
+      await p.loadConfigJson();
+      now += const Duration(days: 8).inMilliseconds;
+      registerStatus = 429;
+      expect(await p.loadConfigJson(), isNotNull);
+      registerStatus = 200;
+      down = const SocketException('down');
+      expect(await p.loadConfigJson(), isNotNull);
+    });
+
+    test('first-run provisioning fails: retried while running, then up',
+        () async {
+      down = const SocketException('down');
+      final c = controller(prov());
+      expect((await c.start()).reason, WgDirectReason.noConfig);
+      expect(c.retryScheduled, isTrue);
+      down = null;
+      await c.changes
+          .firstWhere((s) => s.state == WgState.up)
+          .timeout(const Duration(seconds: 2));
+      expect(registers, greaterThanOrEqualTo(1));
+      await c.dispose();
+    });
+
+    test('recover() also retries a missing config when allowed', () async {
+      down = const SocketException('down');
+      final c = controller(prov());
+      await c.start();
+      down = null;
+      expect((await c.recover()).state, WgState.up);
+      await c.dispose();
+    });
+
+    test('a typed-in (developer) config missing is not retried', () async {
+      down = const SocketException('down');
+      final c = controller(prov(), retryNoConfig: false);
+      expect((await c.start()).reason, WgDirectReason.noConfig);
+      expect(c.retryScheduled, isFalse);
+      expect((await c.recover()).reason, WgDirectReason.noConfig);
+    });
+
+    test('stale config: no handshake twice, dropped, registers again',
+        () async {
+      final p = prov();
+      final c = controller(p);
+      expect((await c.start()).state, WgState.up);
+      expect(registers, 1);
+      engine.handshakeMs = 0;
+      var misses = 0;
+      final sub = c.changes.listen((s) {
+        if (s.state == WgState.direct &&
+            s.reason == WgDirectReason.noHandshake) {
+          misses++;
+          unawaited(p.noteHandshake(ok: false));
+        }
+      });
+      await c.start(); // no handshake; the backoff retries by itself
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (!await p.needsRegistration()) {
+        if (DateTime.now().isAfter(deadline)) fail('never dropped');
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(misses, greaterThanOrEqualTo(WgProvisioner.missedHandshakeLimit));
+      engine.handshakeMs = now;
+      await c.changes
+          .firstWhere((s) => s.state == WgState.up)
+          .timeout(const Duration(seconds: 2));
+      expect(registers, 2);
+      await sub.cancel();
+      await c.dispose();
+    });
+  });
+
+  group('transport start-up hold', () {
+    late Transport t;
+    late List<LinkStatus> seen;
+
+    setUp(() async {
+      t = Transport(
+        identity: await ZIdentity.generate(),
+        serverUrl: 'ws://127.0.0.1:1',
+      );
+      seen = [];
+      t.addListener(() => seen.add(t.status));
+    });
+
+    tearDown(() => t.stop());
+
+    test('no dial while held, even when nudged; dials once released', () async {
+      final gate = Completer<void>();
+      t.holdUntil(gate.future);
+      t.start();
+      t.nudge();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(t.isHeld, isTrue);
+      expect(seen, isNot(contains(LinkStatus.connecting)));
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(t.isHeld, isFalse);
+      expect(seen, contains(LinkStatus.connecting));
+    });
+
+    test('a hold that fails still lets the dial go ahead', () async {
+      final gate = Completer<void>();
+      t.holdUntil(gate.future);
+      t.start();
+      gate.completeError(StateError('tunnel'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(t.isHeld, isFalse);
+      expect(seen, contains(LinkStatus.connecting));
+    });
+
+    test('released before start: nothing is dialled until start', () async {
+      t.holdUntil(Future<void>.value());
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(t.isRunning, isFalse);
+      expect(seen, isEmpty);
+      t.start();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(seen, contains(LinkStatus.connecting));
+    });
+
+    test('a newer hold replaces an older one', () async {
+      final first = Completer<void>();
+      final second = Completer<void>();
+      t.holdUntil(first.future);
+      t.holdUntil(second.future);
+      t.start();
+      first.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(t.isHeld, isTrue);
+      expect(seen, isNot(contains(LinkStatus.connecting)));
+      second.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(seen, contains(LinkStatus.connecting));
     });
   });
 }

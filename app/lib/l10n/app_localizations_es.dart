@@ -39,6 +39,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Z no pudo abrir su almacenamiento en este dispositivo. Comprueba que el dispositivo tiene espacio libre y vuelve a iniciar Z.';
 
   @override
+  String get secureStorageLegacyUnreadable =>
+      'Z no puede leer las claves que una versión anterior de esta app guardó en este dispositivo. Siguen aquí y no se ha sustituido nada. Volver a iniciar Z no las recupera. Instala la versión anterior de Z, ábrela una vez y luego vuelve a instalar esta versión.';
+
+  @override
   String get startupFailedOther =>
       'Z no pudo iniciarse en este dispositivo. Ciérralo y vuelve a iniciarlo.';
 
@@ -2926,7 +2930,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get hdlIntro =>
-      'Un alias es un nombre por el que la gente puede encontrarte, como @alex.42. Es opcional, y puedes pausarlo o renunciar a él más adelante.';
+      'Un alias es un nombre por el que la gente puede encontrarte, como @alex.42. Es opcional, y puedes pausarlo o renunciar a él más adelante, pero su registro se queda para siempre en el registro público.';
 
   @override
   String get hdlWhatItShows =>
@@ -3036,6 +3040,15 @@ class AppLocalizationsEs extends AppLocalizations {
   String hdlClaimForked(String handle) {
     return 'El servicio de alias respondió que @$handle ya está reservado, pero luego mostró un historial que su testigo no vio, así que por él no se puede saber quién tiene el alias. No se ha publicado nada a tu nombre. Puedes volver a publicar la reserva o cancelarla.';
   }
+
+  @override
+  String hdlRefusedBody(String handle) {
+    return 'El servicio de alias no aceptó @$handle. No se ha publicado nada a tu nombre. Elige otros dígitos.';
+  }
+
+  @override
+  String get hdlPublishAgainHelp =>
+      'Puede que el servicio lo acepte si lo intentas más tarde.';
 
   @override
   String hdlTakenBody(String handle) {
@@ -3707,4 +3720,28 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get wgSave => 'Guardar';
+
+  @override
+  String get wgSwitchTitle => 'Conectar mediante el servidor WireGuard de Z';
+
+  @override
+  String get wgStateProtected => 'Protegido';
+
+  @override
+  String get wgStateDirect => 'Directo';
+
+  @override
+  String get wgStateConnecting => 'Conectando…';
+
+  @override
+  String get wgHelpProtected =>
+      'Z llega a su relé a través del servidor WireGuard de Z, por lo que el relé no ve tu dirección IP. La ve en su lugar quien opera el servidor. Los mensajes van cifrados de extremo a extremo en ambos casos.';
+
+  @override
+  String get wgHelpDirect =>
+      'Z se conecta a su relé directamente, por lo que el relé puede ver tu dirección IP. Los mensajes siguen cifrados de extremo a extremo.';
+
+  @override
+  String get wgHelpOff =>
+      'Desactivado. Z se conecta a su relé directamente, por lo que el relé puede ver tu dirección IP.';
 }

@@ -32,6 +32,10 @@
   "@startupFailedStorage": {
     "description": "Full-screen message at launch: Z's storage — its files or its database — could not be opened or read. One line in the reader's language, never the error's own text."
   },
+  "secureStorageLegacyUnreadable": "Z cannot read the keys an older version of this app saved on this device. They are still here, and nothing has been replaced. Starting Z again will not recover them. Install the previous version of Z, open it once, then install this version again.",
+  "@secureStorageLegacyUnreadable": {
+    "description": "Startup and unlock message when Android secure storage still holds keys written with the EncryptedSharedPreferences backend that flutter_secure_storage 11 removed. They were not deleted and were not replaced. Opening this build again cannot migrate them; a previous build, which still runs 10.3.4, migrates them on the first open."
+  },
   "startupFailedOther": "Z could not start on this device. Close it and start it again.",
   "@startupFailedOther": {
     "description": "Full-screen message at launch for any other failure. One line in the reader's language, never the error's own text."
@@ -1890,7 +1894,7 @@
   },
   "stRelayOfflineUnreachable": "Offline: this device cannot reach the relay",
   "@stRelayOfflineUnreachable": {
-    "description": "Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, or no answer in time."
+    "description": "Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, no answer in time, or a connection lost before the relay had answered."
   },
   "stRelayOfflineRefused": "Offline: this device could not sign in to the relay",
   "@stRelayOfflineRefused": {
@@ -3165,7 +3169,7 @@
   "hdlRowPending": "@{handle}, waiting to be published",
   "@hdlRowPending": {"description": "Settings row subtitle: the handle is claimed and will be published to the handle service shortly (a deliberate random delay).", "placeholders": {"handle": {"type": "String"}}},
   "hdlRowHeld": "@{handle}, not published",
-  "@hdlRowHeld": {"description": "Settings row subtitle: a claim restored from a backup that has not been published from this device.", "placeholders": {"handle": {"type": "String"}}},
+  "@hdlRowHeld": {"description": "Settings row subtitle: a claim that is not published and waits for the person to decide, because it was restored from a backup or because the handle service refused it.", "placeholders": {"handle": {"type": "String"}}},
   "hdlRowPaused": "@{handle}, paused",
   "@hdlRowPaused": {"description": "Settings row subtitle: the handle exists but is not taking requests.", "placeholders": {"handle": {"type": "String"}}},
   "hdlRowTaken": "@{handle}, taken by someone else",
@@ -3208,8 +3212,8 @@
   "@hdlUnavailable": {"description": "Shown on every handle surface when this device has no handle service configured. Plain and complete: nothing about handles works without one."},
   "hdlLinkedDevice": "Only your main device can hold a handle. Claim or manage it there; the people you meet through it appear here too.",
   "@hdlLinkedDevice": {"description": "Shown on a linked device: in this version only the account's main device holds and manages the handle; contacts made through it still sync to this device."},
-  "hdlIntro": "A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later.",
-  "@hdlIntro": {"description": "Opening paragraph of the handle screen when the account has none: what a handle is."},
+  "hdlIntro": "A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later, but its record stays in the public log for good.",
+  "@hdlIntro": {"description": "Opening paragraph of the handle screen when the account has none: what a handle is. Load-bearing: keep the last clause. Giving a handle up does not remove it, because the handle log keeps every record, and no other text says so before the claim."},
   "hdlWhatItShows": "Anyone can look a handle up and send it a request. Requests go to an inbox of the handle's own, not to your account, and you decide whether to accept each one. A handle is public: anyone can learn that it exists, and the people who run the handle service and the relay can see your device's internet address when you claim, check or use it.",
   "@hdlWhatItShows": {"description": "What claiming a handle makes public, stated before the claim: requests from anyone, an inbox separate from the account, the handle's existence public, and the operators seeing the device's IP address. Load-bearing; keep every clause."},
   "hdlClaim": "Claim a handle",
@@ -3263,13 +3267,17 @@
   "hdlHeldBody": "This claim was waiting to be published when the backup you restored was made. It has not been published from this device.",
   "@hdlHeldBody": {"description": "Shown for a claim restored from a backup: a restore never publishes anything by itself, so the person decides."},
   "hdlPublishNow": "Publish now",
-  "@hdlPublishNow": {"description": "Button: publish a claim restored from a backup."},
+  "@hdlPublishNow": {"description": "Button: publish a claim that is not published yet: one restored from a backup, or one the handle service refused before."},
   "hdlClaimForked": "The handle service answered that @{handle} is taken, but then showed a history its witness did not see, so who holds the handle cannot be told from it. Nothing was published for you. You can publish the claim again, or cancel it.",
   "@hdlClaimForked": {"description": "Shown for a claim the handle service refused as taken, when reading the handle back to see whose it is was refused because the service's answer contradicted its witness's co-signed record. The claim is kept for the person to publish again or cancel. Load-bearing: nothing was published for them.", "placeholders": {"handle": {"type": "String"}}},
+  "hdlRefusedBody": "The handle service would not take @{handle}. Nothing was published for you. Choose other digits.",
+  "@hdlRefusedBody": {"description": "Shown for a claim that was sent to the handle service and refused, for another reason than somebody else holding the handle (that is hdlTakenBody). Load-bearing: the claim was sent, and nothing was published for them; a claim restored from a backup, which was not sent, says hdlHeldBody instead. The last sentence names the button below it, hdlChooseOther.", "placeholders": {"handle": {"type": "String"}}},
+  "hdlPublishAgainHelp": "The service may take it if you try again later.",
+  "@hdlPublishAgainHelp": {"description": "Under the hdlPublishNow button of a claim the handle service refused for a reason that may pass. Not shown, and the button not offered, when the service would refuse the same claim again."},
   "hdlTakenBody": "Someone else claimed @{handle} before your claim was published. Nothing was published for you.",
   "@hdlTakenBody": {"description": "Shown when the claim lost the race to the handle service.", "placeholders": {"handle": {"type": "String"}}},
   "hdlChooseOther": "Choose other digits",
-  "@hdlChooseOther": {"description": "Button after a lost claim: claim the same name with other digits."},
+  "@hdlChooseOther": {"description": "Button after a claim somebody else won, or one the handle service refused: claim the same name with other digits."},
   "hdlDismiss": "Dismiss",
   "@hdlDismiss": {"description": "Button after a lost claim: forget it."},
   "hdlLiveBody": "Taking requests. Each request costs its sender some work, which makes sending them in bulk slow from a phone, though not from fast computers.",
@@ -3603,5 +3611,19 @@
   "wgClear": "Clear",
   "@wgClear": {"description": "Developer settings, debug builds only: button that removes the saved exit configuration."},
   "wgSave": "Save",
-  "@wgSave": {"description": "Developer settings, debug builds only: button that saves the pasted exit configuration after it parses."}
+  "@wgSave": {"description": "Developer settings, debug builds only: button that saves the pasted exit configuration after it parses."},
+  "wgSwitchTitle": "Connect through Z's WireGuard server",
+  "@wgSwitchTitle": {"description": "Settings, Privacy section: the switch (on by default) for routing Z's connection to its relay through Z's WireGuard server using an in-app WireGuard tunnel. This is not a system VPN and other apps are unaffected."},
+  "wgStateProtected": "Protected",
+  "@wgStateProtected": {"description": "Settings, under the WireGuard server switch: the state when Z's connection to its relay currently goes through the WireGuard server. One word; it is read aloud by screen readers as the connection state."},
+  "wgStateDirect": "Direct",
+  "@wgStateDirect": {"description": "Settings, under the WireGuard server switch: the state when Z connects to its relay directly, without the WireGuard server (turned off, not available, or still trying). Contrast with Protected. One word."},
+  "wgStateConnecting": "Connecting…",
+  "@wgStateConnecting": {"description": "Settings, under the WireGuard server switch: the state while the tunnel to the WireGuard server is being set up. Z still connects directly meanwhile."},
+  "wgHelpProtected": "Z reaches its relay through its WireGuard server, so the relay does not see your IP address. The server's operator sees it instead. Messages are end-to-end encrypted either way.",
+  "@wgHelpProtected": {"description": "Settings: help text under the Protected state. The claims are exact and must not be strengthened: the relay does not see the IP; the operator of the WireGuard server does; message content is end-to-end encrypted regardless. No anonymity claim."},
+  "wgHelpDirect": "Z connects to its relay directly, so the relay can see your IP address. Messages are still end-to-end encrypted.",
+  "@wgHelpDirect": {"description": "Settings: help text under the Direct state when the switch is on. Z falls back to a direct connection whenever the tunnel is not available."},
+  "wgHelpOff": "Turned off. Z connects to its relay directly, so the relay can see your IP address.",
+  "@wgHelpOff": {"description": "Settings: help text under the Direct state when the user has switched the WireGuard server off."}
 }

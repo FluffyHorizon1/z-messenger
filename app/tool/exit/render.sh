@@ -28,3 +28,9 @@ envsubst "$vars" < "$here/forwarder-haproxy.cfg.template" > "$out/etc/zexit/hapr
 peers="$out${WGZ_PEERS_CONF}"
 [ -e "$peers" ] || : > "$peers"
 echo "rendered under ${out:-/}"
+# Read-only reminder: another table's policy-drop input chain can still drop
+# wg-z -> relay traffic. Skipped for dry runs (ZEXIT_OUT) and where nft is
+# missing; never fails the render and never changes any ruleset.
+if [ -z "$out" ] && [ -x "$here/preflight-host-firewall.sh" ]; then
+  "$here/preflight-host-firewall.sh" || echo "render: see the preflight warning above (host firewall)" >&2
+fi

@@ -101,13 +101,19 @@ class RelayClient {
   /// the relay may log it in from then on, whatever this side does next.
   bool _answered = false;
 
+  /// True for a connection [connect] was given an `abandon` for. Closing
+  /// once its answer has gone up ([_answered]), it does not end [connect]'s
+  /// wait for the welcome, which runs to the end of its time ([_closed]).
+  final bool _waitsOutAnswer;
+
   RelayClient._(
     this._ws,
     this._identity,
     this._onClosed,
     this._authority, {
     this.anonymous = false,
-  }) {
+    bool waitsOutAnswer = false,
+  }) : _waitsOutAnswer = waitsOutAnswer {
     // dart:io WebSockets are single-subscription: this is the ONE listener,
     // covering both the auth phase and normal operation.
     _ws.listen(_onFrame, onDone: _closed, onError: (_) => _closed());
@@ -183,22 +189,36 @@ class RelayClient {
   /// Connects to [url] and logs in as [identity], within [timeout] for the
   /// socket and [timeout] again for the relay's welcome.
   ///
+  /// A connection that closes once its socket is open, before the relay has
+  /// welcomed or refused it — the relay closed it, or it dropped — ends this
+  /// when it closes, in a [RelayException] that says the connection closed.
+  /// Until 2026-12-24 it was waited for to the end of its time for the
+  /// welcome, and this then threw a [TimeoutException].
+  ///
   /// [abandon], when it completes before the welcome, gives the connection
   /// up, and this throws [RelayAbandoned]. A socket still opening is closed
   /// as soon as it opens, and nothing is read from it; one that is open is
   /// closed at once, and a challenge the relay sends is not answered after
   /// that. Both end at once. A connection whose answer to the challenge had
   /// already gone up is waited for instead, until the relay welcomes it —
-  /// it is then closed at once — or its time for the welcome runs out; one
-  /// that fails meanwhile is waited for to the end of that time too, its
-  /// failure not ending the wait: the relay logs a connection in once that
-  /// answer reaches it,
-  /// and closed at once, its answer still on the way, it could be logged in
-  /// after a connection its caller went on to make as the same identity,
-  /// and the relay would close that one. So when this throws, the
-  /// connection is not logged in, and is logged in later only by an answer
-  /// held on its way past its time for the welcome. [abandon] coming once
-  /// the connection is ready changes nothing.
+  /// it is then closed at once — or its time for the welcome runs out: the
+  /// relay logs a connection in once that answer reaches it, and closed at
+  /// once, its answer still on the way, it could be logged in after a
+  /// connection its caller went on to make as the same identity, and the
+  /// relay would close that one.
+  ///
+  /// For the same reason a connection given an [abandon], whether or not it
+  /// has completed, that closes with no word from the relay once its answer
+  /// has gone up does not end this when it closes: a closed socket does not
+  /// say whether the answer reached the relay. It is waited for to the end
+  /// of its time for the welcome, and this then throws [RelayAbandoned] if
+  /// it had been given up by then, and a [TimeoutException] if not. So when
+  /// this throws for a connection given an [abandon], the connection is not
+  /// logged in, and is logged in later only by an answer held on its way
+  /// past its time for the welcome. With no [abandon] that does not hold: a
+  /// connection that closes once it has answered ends this when it closes,
+  /// and the relay may log it in after that, until it sees the connection
+  /// closed. [abandon] coming once the connection is ready changes nothing.
   static Future<RelayClient> connect(
     String url,
     ZIdentity identity, {
@@ -241,6 +261,7 @@ class RelayClient {
       identity,
       onClosed,
       relayAuthority(url),
+      waitsOutAnswer: true,
     );
     made = client;
     try {
@@ -300,8 +321,10 @@ class RelayClient {
   /// A connection that never authenticates: usable for [send] of sealed
   /// envelopes only; it receives nothing and [routingId] stays empty. The
   /// relay's challenge is awaited (it proves this is a Z relay) and left
-  /// unanswered. [identity] is kept only so the type is one class; it is
-  /// never signed with here.
+  /// unanswered. A connection that closes before the challenge has come
+  /// ends this when it closes, in a [RelayException] that says so, as
+  /// [connect]'s does before its welcome. [identity] is kept only so the
+  /// type is one class; it is never signed with here.
   static Future<RelayClient> connectAnonymous(
     String url,
     ZIdentity identity, {
@@ -787,6 +810,14 @@ class RelayClient {
 
   void _closed() {
     _pinger?.cancel();
+    // Closed before the relay's welcome — an anonymous connection, before
+    // its challenge: the wait for it ends here, not at the end of its time.
+    // Except for a connection [connect] was given an `abandon` for whose
+    // answer has gone up: the relay may yet log that one in, and [connect]
+    // waits out its time for the welcome.
+    if (!_ready.isCompleted && !(_waitsOutAnswer && _answered)) {
+      _ready.completeError(RelayException('connection closed'));
+    }
     for (final c in _sendAcks.values) {
       if (!c.isCompleted) c.completeError(RelayException('connection closed'));
     }

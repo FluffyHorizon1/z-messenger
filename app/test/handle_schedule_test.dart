@@ -45,7 +45,13 @@
 //  10. a day flooded with 500 000 distinct requests refuses every one of
 //      them again and none of 20 000 it never saw, within 4 MiB; at the
 //      day's cap the next request is filed unremembered, and still nothing
-//      never seen is refused.
+//      never seen is refused;
+//  11. a claim the log had refused when the backup was made — held, or being
+//      published again — comes back held with no refusal, as one that was
+//      waiting to be published does: the restored device has sent nothing, and
+//      the claim may have been published since; the rest of it, and a claim
+//      held because the witness contradicted its read-back, come back as they
+//      were.
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -650,5 +656,45 @@ void main() {
       [for (var i = 0; i < trials; i++) g()].where(capped.refuses),
       isEmpty,
     );
+  });
+
+  test('11. a refusal stays with the device that met it', () {
+    OwnHandle claim(HandlePhase phase, String problem) => OwnHandle(
+          handle: Handle.parse('alice.42'),
+          label: Uint8List(32)..fillRange(0, 32, 7),
+          ownerSeed: Uint8List(32)..fillRange(0, 32, 1),
+          introSeed: Uint8List(32)..fillRange(0, 32, 2),
+          pow: 20,
+          rc: Uint8List(32)..fillRange(0, 32, 3),
+          version: 0,
+          phase: phase,
+          publishAt: phase == HandlePhase.pending ? 1791500000000 : null,
+          problem: problem,
+        );
+    Object? restored(OwnHandle o) => jsonDecode(
+          HandleBackup.restore({
+            't': 'handle',
+            'keep': 1,
+            'v': 1,
+            'kv': {'handle': o.toJson()},
+          }, const {})['handle']!,
+        );
+    for (final problem in ['refused', 'bucketFull']) {
+      for (final phase in [HandlePhase.held, HandlePhase.pending]) {
+        final o = claim(phase, problem);
+        expect(
+          restored(o),
+          {
+            ...o.toJson(),
+            'phase': 'held',
+          }
+            ..remove('problem')
+            ..remove('at'),
+          reason: '${phase.name}, $problem',
+        );
+      }
+    }
+    final forked = claim(HandlePhase.held, HandleFailure.forked.name);
+    expect(restored(forked), forked.toJson());
   });
 }

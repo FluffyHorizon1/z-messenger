@@ -75,7 +75,21 @@
 //      request sent on an earlier answer may have relied on that history, and
 //      to see the warning on it, in the danger tone, in English and in
 //      Spanish; an answer never confirmed for another reason leaves the
-//      refused lookup's sentence as it was.
+//      refused lookup's sentence as it was;
+//  16. before a claim, the handle screen says that a handle given up is not
+//      removed: with no handle, on the main device, its opening paragraph
+//      says the handle's record stays in the public log for good, in English
+//      and in Spanish; and at 360×640 with text at twice its size nothing
+//      overflows and Claim can be reached;
+//  17. a claim the handle service would not take says so — not the words for a
+//      claim a restore brought back, nor that someone else holds the handle —
+//      and offers other digits or to cancel it, and to publish it again only
+//      where the refusal may pass, which a full bucket's does not; one tap on
+//      other digits, there as after a claim someone else won, drops the claim
+//      and asks for them, the name filled in; and a claim held after a restore
+//      still says the restore's words, with a problem it brought beside them
+//      or none, and offers to publish or cancel it, not other digits; in
+//      Spanish too.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -175,7 +189,12 @@ void main() {
     dirs.clear();
   });
 
-  Widget wrap(ChatService svc, Widget child, {Locale? locale}) =>
+  Widget wrap(
+    ChatService svc,
+    Widget child, {
+    Locale? locale,
+    double? textScale,
+  }) =>
       ChangeNotifierProvider<ChatService>.value(
         value: svc,
         child: MaterialApp(
@@ -184,6 +203,16 @@ void main() {
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          // The size the person set their text to, as the platform hands
+          // it over.
+          builder: textScale == null
+              ? null
+              : (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(textScale)),
+                    child: child!,
+                  ),
           home: Scaffold(body: child),
         ),
       );
@@ -467,12 +496,21 @@ void main() {
           final reqs = (jsonDecode(stored) as Map)['reqs'] as Map?;
           return (reqs?[rid] as Map?)?['seen'] == 1;
         }, 'the seen mark stored in the vault');
-        // Off the screen, so no later frame asks again. The callback that
-        // marked the request seen is not awaited by the screen; finish that
-        // write before tearDown closes the vault under it.
+        // Off the screen, so no later frame asks again. The screen does not
+        // await the callback that marks the request seen, and calling
+        // markRequestsSeen() again would not wait for that write either: the
+        // first call has already added the request to the seen set, so a
+        // second call finds nothing unseen and returns before the first has
+        // stored it. Wait for the stored requests_meta itself, so tearDown
+        // does not close the vault under the write.
         await tester.pumpWidget(const SizedBox());
         await tester.pump();
-        await svc.markRequestsSeen();
+        await untilAsync(tester, () async {
+          final stored = await svc.vault.kvGet('requests_meta');
+          if (stored == null) return false;
+          final seen = (jsonDecode(stored) as Map)['seen'] as List?;
+          return seen?.contains(rid) ?? false;
+        }, 'the seen mark stored in requests_meta');
       });
     },
   );
@@ -1838,6 +1876,211 @@ void main() {
       expect(l.stHdlWitnessForkedRelied('x'), isNot(l.stHdlWitnessForked('x')));
       expect(l.stHdlWitnessForkedRelied('x'), isNot(contains('Nothing from')));
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets(
+      '16. before a claim, the screen says a handle given up is not removed: '
+      'its record stays in the public log for good, in both languages, and '
+      'at 360×640 with text at twice its size nothing overflows and Claim '
+      'can be reached', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    // The words themselves, not the getter: a paragraph that lost them would
+    // still be found by its own text.
+    const stays = {
+      'en': 'its record stays in the public log for good',
+      'es': 'su registro se queda para siempre en el registro público',
+    };
+    final languages = <(AppLocalizations, Locale)>[
+      (l, const Locale('en')),
+      (es, const Locale('es')),
+    ];
+    // One block: a sentence missing below ends the test there, before the
+    // overflow check takes the binding's pending exception.
+    await tester.runAsync(() async {
+      final svc = await service(config: silent);
+      expect(svc.handles.canManage, isTrue);
+      expect(svc.handles.own, isNull);
+      for (final (words, locale) in languages) {
+        final lang = words.localeName;
+        await tester.pumpWidget(
+          wrap(svc, HandleScreen(key: UniqueKey()), locale: locale),
+        );
+        await until(
+          tester,
+          () => find.text(words.hdlClaim).evaluate().isNotEmpty,
+          'the handle screen with no handle ($lang)',
+        );
+        expect(
+          find.textContaining(stays[lang]!).hitTestable(),
+          findsOneWidget,
+          reason: 'giving a handle up does not remove its record, and the '
+              'screen that offers the claim has to say so ($lang)',
+        );
+        expect(
+          find.text(words.hdlIntro),
+          findsOneWidget,
+          reason: 'in the opening paragraph ($lang)',
+        );
+      }
+      expect(es.hdlIntro, isNot(l.hdlIntro));
+
+      // A small phone, the text at twice its size: the paragraph is longer
+      // now, in a list that scrolls.
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      final seen = <String>[];
+      for (final (words, locale) in languages) {
+        final lang = words.localeName;
+        await tester.pumpWidget(
+          wrap(
+            svc,
+            HandleScreen(key: UniqueKey()),
+            locale: locale,
+            textScale: 2,
+          ),
+        );
+        final said = find.textContaining(stays[lang]!);
+        await until(
+          tester,
+          () => said.evaluate().isNotEmpty,
+          'the opening paragraph at twice the text size ($lang)',
+        );
+        expect(
+          MediaQuery.textScalerOf(tester.element(said)),
+          const TextScaler.linear(2),
+          reason: 'the paragraph is laid out at the size asked for ($lang)',
+        );
+        expect(
+          tester.getSize(find.byType(HandleScreen)),
+          const Size(360, 640),
+          reason: 'on the small screen ($lang)',
+        );
+        final claim = find.text(words.hdlClaim);
+        await tester.scrollUntilVisible(
+          claim,
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pump();
+        final overflow = tester.takeException();
+        final reached = claim.hitTestable().evaluate().isNotEmpty;
+        seen.add(
+          '$lang: overflow: ${overflow == null ? 'none' : 'some'}; '
+          'Claim: ${reached ? 'reached' : 'out of reach'}',
+        );
+      }
+      expect(seen, [
+        for (final (words, _) in languages)
+          '${words.localeName}: overflow: none; Claim: reached',
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets(
+      '17. a claim the service would not take says so and offers other digits; '
+      'one held after a restore still says the restore\'s words',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.runAsync(() async {
+      final svc = await service(config: silent);
+      for (final (words, locale) in <(AppLocalizations, Locale?)>[
+        (l, null),
+        (es, const Locale('es')),
+      ]) {
+        final inWords = '(${words.localeName})';
+        Future<void> show(
+          HandleFailure? problem, {
+          HandlePhase phase = HandlePhase.held,
+        }) async {
+          svc.handles.own = published('finn.42')
+            ..version = 0
+            ..phase = phase
+            ..problem = problem?.name;
+          await tester.pumpWidget(
+            wrap(svc, HandleScreen(key: UniqueKey()), locale: locale),
+          );
+          await until(
+            tester,
+            () => find.text('@finn.42').evaluate().isNotEmpty,
+            'a claim ${phase.name}, its problem ${problem?.name} $inWords',
+          );
+        }
+
+        // Held after a restore: this device has sent nothing. The device the
+        // backup was made on may not have reached the log before it was.
+        for (final problem in [null, HandleFailure.unreachable]) {
+          await show(problem);
+          expect(find.text(words.hdlHeldBody), findsOneWidget);
+          expect(find.text(words.hdlRefusedBody('finn.42')), findsNothing);
+          expect(find.text(words.hdlPublishNow), findsOneWidget);
+          expect(find.text(words.hdlPublishAgainHelp), findsNothing);
+          expect(find.text(words.hdlCancelClaim), findsOneWidget);
+          expect(find.text(words.hdlChooseOther), findsNothing);
+        }
+
+        // Sent, and refused: for a reason that may pass, or for its bucket,
+        // which refuses the same claim again.
+        for (final problem in [
+          HandleFailure.refused,
+          HandleFailure.bucketFull,
+        ]) {
+          await show(problem);
+          expect(
+            find.text(words.hdlHeldBody),
+            findsNothing,
+            reason: '${problem.name}: nothing was restored $inWords',
+          );
+          expect(find.text(words.hdlRefusedBody('finn.42')), findsOneWidget);
+          expect(
+            find.text(words.hdlTakenBody('finn.42')),
+            findsNothing,
+            reason: '${problem.name}: nobody else is said to hold it',
+          );
+          expect(find.text(words.hdlChooseOther), findsOneWidget);
+          expect(find.text(words.hdlCancelClaim), findsOneWidget);
+          final again =
+              problem == HandleFailure.refused ? findsOneWidget : findsNothing;
+          expect(
+            find.text(words.hdlPublishNow),
+            again,
+            reason: '${problem.name}: publishing the same claim again',
+          );
+          expect(find.text(words.hdlPublishAgainHelp), again);
+        }
+
+        // One tap: the claim is dropped, and other digits are asked for — of
+        // a log that does not answer here, which is said. As it is after a
+        // claim someone else won.
+        for (final (phase, problem) in [
+          (HandlePhase.held, HandleFailure.bucketFull),
+          (HandlePhase.taken, null),
+        ]) {
+          await show(problem, phase: phase);
+          expect(
+            find.text(words.hdlTakenBody('finn.42')),
+            phase == HandlePhase.taken ? findsOneWidget : findsNothing,
+          );
+          await tester.tap(find.text(words.hdlChooseOther));
+          await until(
+            tester,
+            () => find.text(words.hdlErrUnreachable).evaluate().isNotEmpty,
+            'other digits asked for after ${phase.name} $inWords',
+          );
+          expect(svc.handles.own, isNull);
+          expect(await svc.vault.kvGet('handle'), isNull);
+          expect(
+            find.widgetWithText(TextField, 'finn'),
+            findsOneWidget,
+            reason: 'the form is open, the name filled in',
+          );
+          // The snack bar goes with the app it was shown in.
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
+      expect(es.hdlRefusedBody('x'), isNot(l.hdlRefusedBody('x')));
+      expect(es.hdlPublishAgainHelp, isNot(l.hdlPublishAgainHelp));
     });
   });
 }

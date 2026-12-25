@@ -1,0 +1,22 @@
+Z es un mensajero construido sobre una idea: el servidor no debería saber nada.
+
+No hay registro. Sin número de teléfono, sin correo, sin nombre de usuario, sin contraseña. Tu identidad es un par de claves criptográficas que tu dispositivo genera la primera vez que abres la app. Nunca sale de tu dispositivo sin cifrar, y nadie, ni siquiera nosotros, guarda una copia.
+
+CIFRADO DE EXTREMO A EXTREMO, SIEMPRE
+Cada mensaje y adjunto se cifra en tu dispositivo con un doble ratchet al estilo de Signal antes de salir, y solo los dispositivos de tu contacto pueden descifrarlo. No hay un modo de "chat secreto", porque todos los chats son el modo secreto. Una capa híbrida poscuántica (ML-KEM-768) protege las conversaciones frente a un futuro ordenador cuántico.
+
+UN SERVIDOR QUE NO GUARDA NADA
+Los mensajes pasan por un relay que solo guarda texto cifrado indescifrable, dirigido a identificadores de buzón anónimos, en memoria, hasta que se entregan. Después desaparecen. Nada se escribe nunca en una base de datos ni en un disco.
+
+TODOS TUS DISPOSITIVOS, UNA IDENTIDAD
+Vincula tu ordenador o un segundo teléfono comparando un código de seguridad corto entre las dos pantallas. Si pierdes un dispositivo, revócalo con un toque.
+
+HECHO PARA VERIFICARSE, NO PARA CONFIAR
+- Compara los números de seguridad con un contacto en persona
+- Mensajes que desaparecen, desde 30 segundos hasta una semana
+- Adjuntos cifrados de hasta 24 MB
+- Bóveda local cifrada, con frase de contraseña opcional y bloqueo con Face ID
+- Notificaciones sin contenido: el aviso no incluye mensaje ni remitente
+- Código fuente publicado y auditable
+
+Z es para quienes piensan que la privacidad debería ser lo normal, no una función.

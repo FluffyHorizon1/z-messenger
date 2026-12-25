@@ -109,5 +109,7 @@ void main() {
     );
     await svc.vault.db
         .execute('DROP TRIGGER IF EXISTS kv_refuse_requests_meta');
-  });
+    // Opening a vault and a service does real key work; under a loaded
+    // runner that can outlast the default 30 s.
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

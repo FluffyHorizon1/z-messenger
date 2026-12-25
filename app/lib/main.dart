@@ -75,7 +75,9 @@ void startApp({String? operatingSystem, MediaKitLoader? loadAudio}) {
     // chosen file in the app's cache directory, and until 2.8.4 nothing ever
     // deleted it. The attach path clears it per pick (chat_screen.dart);
     // this is the one-off for what is already there.
-    FilePicker.platform.clearTemporaryFiles().catchError((_) => null);
+    unawaited(
+      FilePicker.clearTemporaryFiles().catchError((Object _) {}),
+    );
   }
   // 42.2: and the camera/gallery picker's, which nothing swept: a photo
   // taken while Android killed the app in the background, a capture
@@ -240,6 +242,8 @@ class _BootstrapperState extends State<Bootstrapper>
     final wasLocked = lock?.locked ?? false;
     lock?.onLifecycle(state);
     if (state == AppLifecycleState.resumed) {
+      // Back in front: retry the tunnel if it had fallen back to Direct.
+      if (_service != null) unawaited(WgExit.current?.onResume());
       _service?.transport.nudge();
       _service?.flushOutbox();
       // Pending connect invites poll only while the app is in front (17.3):
@@ -404,6 +408,13 @@ class _BootstrapperState extends State<Bootstrapper>
     final name = await vault.kvGet('display_name') ?? 'Me';
     final serverUrl = await relayUrlFor(vault);
     final transport = Transport(identity: identity, serverUrl: serverUrl);
+    // WireGuard exit (debug builds only for now, off unless enabled in
+    // developer settings or by --dart-define=Z_WG_PROTOTYPE=true). Tried
+    // before the relay is dialled: the transport's first dial waits for the
+    // tunnel attempt, for a few seconds at most, then goes ahead directly
+    // (Direct). Messaging never waits longer than that.
+    final wg = await WgExit.start(vault, transport);
+    if (wg != null) transport.holdUntil(wg.startupWait());
     final service = await ChatService.init(
       vault: vault,
       identity: identity,
@@ -414,11 +425,6 @@ class _BootstrapperState extends State<Bootstrapper>
     for (final rid in [...service.contacts.keys, ...service.groups.keys]) {
       await service.loadMessages(rid);
     }
-    // WireGuard exit prototype (debug builds only, off unless enabled in
-    // developer settings or by --dart-define=Z_WG_PROTOTYPE=true). Runs in
-    // the background: the relay link above does not wait for it, and any
-    // failure leaves Z talking to the relay directly.
-    unawaited(WgExit.start(vault, transport));
     // Push (Android): registers this device's wake token with the relay.
     final push = PushService(transport: transport, vault: vault);
     unawaited(push.init());

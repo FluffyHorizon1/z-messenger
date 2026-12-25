@@ -14,6 +14,7 @@ import 'package:z_protocol/z_protocol.dart'
 
 import '../core/app_lock.dart' show BoundKeyException;
 import '../core/models.dart' show ContactCodeRefused;
+import '../core/secure_storage.dart' show SecureStorageLegacyUnreadable;
 import '../core/vault.dart' show VaultTooNewException, WrongPassphraseException;
 import 'app_localizations.dart';
 import 'refusal_text.dart';
@@ -75,10 +76,14 @@ String addContactFailureText(AppLocalizations l, Object error) =>
 
 /// The relay's status in Settings while this device is not connected, from
 /// the last try's failure ([error], null when there was none): a relay this
-/// device could not reach at all, one it reached but could not sign in to
-/// (it refused the sign-in, or is too old to sign in to), or just offline.
+/// device could not reach at all, or whose connection was lost before the
+/// relay had answered ([RelayClient.connect]); one it reached but could not
+/// sign in to (it refused the sign-in, or is too old to sign in to); or just
+/// offline.
 String relayOfflineText(AppLocalizations l, Object? error) => switch (error) {
       null => l.stRelayOffline,
+      RelayException(code: null, message: 'connection closed') =>
+        l.stRelayOfflineUnreachable,
       RelayException() => l.stRelayOfflineRefused,
       _ when _unreachable(error) => l.stRelayOfflineUnreachable,
       _ => l.stRelayOffline,
@@ -97,6 +102,7 @@ bool _storage(Object error) =>
 String startupFailureText(AppLocalizations l, Object error) => switch (error) {
       VaultTooNewException() => l.vaultTooNew,
       WrongPassphraseException() => l.startupFailedKey,
+      SecureStorageLegacyUnreadable() => l.secureStorageLegacyUnreadable,
       _ when _storage(error) => l.startupFailedStorage,
       _ => l.startupFailedOther,
     };
@@ -106,6 +112,7 @@ String startupFailureText(AppLocalizations l, Object error) => switch (error) {
 /// or read, the system's secure storage or its prompt refusing, or anything
 /// else. Until 2026-10-31 it was the error, as it came.
 String unlockFailureText(AppLocalizations l, Object error) => switch (error) {
+      SecureStorageLegacyUnreadable() => l.secureStorageLegacyUnreadable,
       _ when _storage(error) => l.unlockFailedStorage,
       PlatformException() || BoundKeyException() => l.unlockFailedKeystore,
       _ => l.unlockFailedOther,

@@ -36,14 +36,33 @@ BRIEF = ROOT / "docs" / "AUDIT_SCOPE.md"
 # Test files that deliberately back no public claim. Each needs a reason: an
 # exemption without one is how this check gets hollowed out.
 UNCITED_OK = {
+    "app/test/wg_cancel_test.dart":
+        "stopping the in-app WireGuard tunnel while an attempt is waiting, "
+        "waiting for an attempt already connecting, and a missing engine "
+        "library; the brief makes no claim about the tunnel, so there is "
+        "nothing for this test to back",
+    "app/test/wg_route_status_test.dart":
+        "the relay route the Settings tile shows while the in-app WireGuard "
+        "tunnel is still trying, and which relay disconnects retry it; the "
+        "brief makes no claim about the tunnel, so there is nothing for "
+        "this test to back",
+    "app/test/wg_managed_smoke_test.dart":
+        "the in-app WireGuard tunnel's per-device provisioning and its fall "
+        "back to Direct; the brief makes no claim about the tunnel (it hides "
+        "the IP address from the relay, not message content, which the brief "
+        "already covers), so there is nothing for this test to back",
     "app/test/wg_prototype_test.dart":
-        "the optional in-app WireGuard exit, which is forced off in release "
-        "builds (wg_flag.dart); the brief makes no claim about it, so there "
-        "is nothing for this test to back until the feature ships",
+        "the optional in-app WireGuard exit's debug-build prototype path, "
+        "which release builds do not use (wg_flag.dart); the brief makes no "
+        "claim about it, so there is nothing for this test to back",
     "protocol/test/relay_http_client_hook_test.dart":
         "that RelayClient's optional httpClientFactory hook is used when set "
         "and the default client otherwise; a plumbing seam for the WireGuard "
         "exit, not a security claim",
+    "app/test/vault_device_secret_test.dart":
+        "where the device secret that helps wrap the master key is kept, and "
+        "moving it from the file fallback into the keystore without locking "
+        "the vault; the brief makes no claim about which store holds it",
     "app/test/screenshots_test.dart":
         "renders theme screenshots for the README; asserts no security property",
     "app/test/a11y_test.dart":
@@ -139,6 +158,20 @@ UNCITED_OK = {
         "that markRequestsSeen returns when the vault is already closed and "
         "still throws on any other database error — a teardown race, not a "
         "claim about secrecy",
+    "app/test/transport_early_close_test.dart":
+        "that a try to connect counts only while it is the link's: one that "
+        "failed, ran out of time or was given up takes nothing down later, "
+        "and one made directly while the in-app WireGuard tunnel comes up "
+        "does not become the link — availability of the app's own link, and "
+        "the route Settings names, which THREAT_MODEL.md states and the "
+        "brief makes no claim about; that the client's wait ends at the "
+        "close is relay_connect_close_test's (C8)",
+    "app/test/transport_late_close_test.dart":
+        "that a connection the app's link has given up — a try out of its "
+        "time, or one left for another relay — does not take down the one "
+        "made after it when its socket closes, and that a close of the one "
+        "the link holds still counts — availability of the app's own link, "
+        "not a claim about secrecy",
     "app/test/desktop_audio_test.dart":
         "24.1 — which desktop platforms register the media_kit voice-note "
         "backend (Linux/Windows only; the rest keep their native player). A "

@@ -19,6 +19,8 @@ name: play-release
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 #   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD   - the Play UPLOAD key
 #   PLAY_SERVICE_ACCOUNT_JSON                 - Google Cloud service account key
+#   ZWG_SERVER_PUBKEY, ZWG_PROVISION_URL      - the WireGuard exit (required)
+#   ZWG_ENDPOINT                              - the exit's host:port (optional)
 # Each secret is only ever passed through `env:`, never interpolated into a
 # script and never printed. The keystore only exists in the `build` job; the
 # Play credential only exists in the jobs that talk to Play.
@@ -162,11 +164,45 @@ jobs:
             exit 1
           fi
           "$cmake" --version | head -1
+      # The in-app WireGuard engine for every ABI, built exactly as build.yml
+      # and the reproducibility slots build it (Go from go.mod, the NDK the
+      # Flutter SDK pins, -trimpath, empty build id).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: z/app/native/wgnet/go.mod
+          cache-dependency-path: z/app/native/wgnet/go.sum
+      - name: WireGuard engine (libwgnet.so for arm64-v8a, armeabi-v7a, x86_64)
+        run: z/app/native/wgnet/ci_android.sh
+      # The exit's endpoint, its public key and the provisioning URL reach the
+      # app only here, from repository secrets (ZWG_ENDPOINT, ZWG_SERVER_PUBKEY,
+      # ZWG_PROVISION_URL), passed through env and never printed. The key and
+      # the URL are required: a Play build without them would only ever be
+      # Direct. The endpoint is optional (the provisioning reply names it).
       - name: Build the App Bundle
         working-directory: z/app
+        env:
+          ZWG_ENDPOINT: ${{ secrets.ZWG_ENDPOINT }}
+          ZWG_SERVER_PUBKEY: ${{ secrets.ZWG_SERVER_PUBKEY }}
+          ZWG_PROVISION_URL: ${{ secrets.ZWG_PROVISION_URL }}
         run: |
+          if [ -z "$ZWG_SERVER_PUBKEY" ] || [ -z "$ZWG_PROVISION_URL" ]; then
+            echo "ZWG_SERVER_PUBKEY and ZWG_PROVISION_URL secrets are required for a Play build." >&2
+            exit 1
+          fi
           flutter pub get
-          flutter build appbundle --release
+          flutter build appbundle --release \
+            --dart-define=ZWG_ENDPOINT="$ZWG_ENDPOINT" \
+            --dart-define=ZWG_SERVER_PUBKEY="$ZWG_SERVER_PUBKEY" \
+            --dart-define=ZWG_PROVISION_URL="$ZWG_PROVISION_URL"
+      # The bundle itself: libwgnet.so with its entry points for every ABI,
+      # the gate and the build-time values compiled in, no VpnService.
+      - name: WireGuard engine, gate and configuration are in the bundle
+        working-directory: z/app
+        env:
+          ZWG_EXPECT_CONFIGURED: '1'
+          ZWG_SERVER_PUBKEY: ${{ secrets.ZWG_SERVER_PUBKEY }}
+          ZWG_PROVISION_URL: ${{ secrets.ZWG_PROVISION_URL }}
+        run: tool/check_wg_artifact.sh build/app/outputs/bundle/release/app-release.aab
       - name: 16 KB page-size alignment (Play requirement for Android 15+ targets)
         working-directory: z/app
         run: tool/check_16k.sh build/app/outputs/bundle/release/app-release.aab

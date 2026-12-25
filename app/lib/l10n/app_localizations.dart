@@ -146,6 +146,12 @@ abstract class AppLocalizations {
   /// **'Z could not open its storage on this device. Check that the device has space free, then start Z again.'**
   String get startupFailedStorage;
 
+  /// Startup and unlock message when Android secure storage still holds keys written with the EncryptedSharedPreferences backend that flutter_secure_storage 11 removed. They were not deleted and were not replaced. Opening this build again cannot migrate them; a previous build, which still runs 10.3.4, migrates them on the first open.
+  ///
+  /// In en, this message translates to:
+  /// **'Z cannot read the keys an older version of this app saved on this device. They are still here, and nothing has been replaced. Starting Z again will not recover them. Install the previous version of Z, open it once, then install this version again.'**
+  String get secureStorageLegacyUnreadable;
+
   /// Full-screen message at launch for any other failure. One line in the reader's language, never the error's own text.
   ///
   /// In en, this message translates to:
@@ -2420,7 +2426,7 @@ abstract class AppLocalizations {
   /// **'Offline'**
   String get stRelayOffline;
 
-  /// Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, or no answer in time.
+  /// Settings, the relay's status: not connected, and the last try could not reach the relay at all — no network, nothing listening, no secure connection to be had, no answer in time, or a connection lost before the relay had answered.
   ///
   /// In en, this message translates to:
   /// **'Offline: this device cannot reach the relay'**
@@ -4400,7 +4406,7 @@ abstract class AppLocalizations {
   /// **'@{handle}, waiting to be published'**
   String hdlRowPending(String handle);
 
-  /// Settings row subtitle: a claim restored from a backup that has not been published from this device.
+  /// Settings row subtitle: a claim that is not published and waits for the person to decide, because it was restored from a backup or because the handle service refused it.
   ///
   /// In en, this message translates to:
   /// **'@{handle}, not published'**
@@ -4532,10 +4538,10 @@ abstract class AppLocalizations {
   /// **'Only your main device can hold a handle. Claim or manage it there; the people you meet through it appear here too.'**
   String get hdlLinkedDevice;
 
-  /// Opening paragraph of the handle screen when the account has none: what a handle is.
+  /// Opening paragraph of the handle screen when the account has none: what a handle is. Load-bearing: keep the last clause. Giving a handle up does not remove it, because the handle log keeps every record, and no other text says so before the claim.
   ///
   /// In en, this message translates to:
-  /// **'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later.'**
+  /// **'A handle is a name people can find you by, like @alex.42. It is optional, and you can pause it or give it up later, but its record stays in the public log for good.'**
   String get hdlIntro;
 
   /// What claiming a handle makes public, stated before the claim: requests from anyone, an inbox separate from the account, the handle's existence public, and the operators seeing the device's IP address. Load-bearing; keep every clause.
@@ -4694,7 +4700,7 @@ abstract class AppLocalizations {
   /// **'This claim was waiting to be published when the backup you restored was made. It has not been published from this device.'**
   String get hdlHeldBody;
 
-  /// Button: publish a claim restored from a backup.
+  /// Button: publish a claim that is not published yet: one restored from a backup, or one the handle service refused before.
   ///
   /// In en, this message translates to:
   /// **'Publish now'**
@@ -4706,13 +4712,25 @@ abstract class AppLocalizations {
   /// **'The handle service answered that @{handle} is taken, but then showed a history its witness did not see, so who holds the handle cannot be told from it. Nothing was published for you. You can publish the claim again, or cancel it.'**
   String hdlClaimForked(String handle);
 
+  /// Shown for a claim that was sent to the handle service and refused, for another reason than somebody else holding the handle (that is hdlTakenBody). Load-bearing: the claim was sent, and nothing was published for them; a claim restored from a backup, which was not sent, says hdlHeldBody instead. The last sentence names the button below it, hdlChooseOther.
+  ///
+  /// In en, this message translates to:
+  /// **'The handle service would not take @{handle}. Nothing was published for you. Choose other digits.'**
+  String hdlRefusedBody(String handle);
+
+  /// Under the hdlPublishNow button of a claim the handle service refused for a reason that may pass. Not shown, and the button not offered, when the service would refuse the same claim again.
+  ///
+  /// In en, this message translates to:
+  /// **'The service may take it if you try again later.'**
+  String get hdlPublishAgainHelp;
+
   /// Shown when the claim lost the race to the handle service.
   ///
   /// In en, this message translates to:
   /// **'Someone else claimed @{handle} before your claim was published. Nothing was published for you.'**
   String hdlTakenBody(String handle);
 
-  /// Button after a lost claim: claim the same name with other digits.
+  /// Button after a claim somebody else won, or one the handle service refused: claim the same name with other digits.
   ///
   /// In en, this message translates to:
   /// **'Choose other digits'**
@@ -5719,6 +5737,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Save'**
   String get wgSave;
+
+  /// Settings, Privacy section: the switch (on by default) for routing Z's connection to its relay through Z's WireGuard server using an in-app WireGuard tunnel. This is not a system VPN and other apps are unaffected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect through Z\'s WireGuard server'**
+  String get wgSwitchTitle;
+
+  /// Settings, under the WireGuard server switch: the state when Z's connection to its relay currently goes through the WireGuard server. One word; it is read aloud by screen readers as the connection state.
+  ///
+  /// In en, this message translates to:
+  /// **'Protected'**
+  String get wgStateProtected;
+
+  /// Settings, under the WireGuard server switch: the state when Z connects to its relay directly, without the WireGuard server (turned off, not available, or still trying). Contrast with Protected. One word.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get wgStateDirect;
+
+  /// Settings, under the WireGuard server switch: the state while the tunnel to the WireGuard server is being set up. Z still connects directly meanwhile.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get wgStateConnecting;
+
+  /// Settings: help text under the Protected state. The claims are exact and must not be strengthened: the relay does not see the IP; the operator of the WireGuard server does; message content is end-to-end encrypted regardless. No anonymity claim.
+  ///
+  /// In en, this message translates to:
+  /// **'Z reaches its relay through its WireGuard server, so the relay does not see your IP address. The server\'s operator sees it instead. Messages are end-to-end encrypted either way.'**
+  String get wgHelpProtected;
+
+  /// Settings: help text under the Direct state when the switch is on. Z falls back to a direct connection whenever the tunnel is not available.
+  ///
+  /// In en, this message translates to:
+  /// **'Z connects to its relay directly, so the relay can see your IP address. Messages are still end-to-end encrypted.'**
+  String get wgHelpDirect;
+
+  /// Settings: help text under the Direct state when the user has switched the WireGuard server off.
+  ///
+  /// In en, this message translates to:
+  /// **'Turned off. Z connects to its relay directly, so the relay can see your IP address.'**
+  String get wgHelpOff;
 }
 
 class _AppLocalizationsDelegate

@@ -1,2 +1,5 @@
-- New: optional public handles (@alex.42); Z never asks for one. The handle log keeps your record for good and sees your IP when you claim or look up. Its witness sees it at lookups. With a handle, both see it every ~15 min while the app is open.
-- Handle requests are ordinary contact requests, so not post-quantum. Still classical: the opening exchange, contact requests, invites this version creates, the sealed-sender layer, and a linked device's channel if its first key offer is lost.
+Internal testing build 5.1.3 (production ready).
+- Fixed: a connection the link had given up could take down the next connection attempt.
+- Handles: a refused claim is now shown as refused, with other digits offered.
+- WireGuard tunnel: client MTU now defaults to 1280 to match the exit, and the relay connection stays in the tunnel when Settings says Protected.
+- Updated app dependencies.
