@@ -166,6 +166,12 @@ UNCITED_OK = {
         "the route Settings names, which THREAT_MODEL.md states and the "
         "brief makes no claim about; that the client's wait ends at the "
         "close is relay_connect_close_test's (C8)",
+    "app/test/transport_late_close_test.dart":
+        "that a connection the app's link has given up — a try out of its "
+        "time, or one left for another relay — does not take down the one "
+        "made after it when its socket closes, and that a close of the one "
+        "the link holds still counts — availability of the app's own link, "
+        "not a claim about secrecy",
     "app/test/desktop_audio_test.dart":
         "24.1 — which desktop platforms register the media_kit voice-note "
         "backend (Linux/Windows only; the rest keep their native player). A "

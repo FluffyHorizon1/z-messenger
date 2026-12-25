@@ -496,7 +496,7 @@ class Transport extends ChangeNotifier {
       },
     ).whenComplete(() {
       _pushOp = null;
-      if (retry) {
+      if (retry && identical(c, _client)) {
         // Not at once: a refusal of the moment (`rate_limited`, `internal`)
         // comes straight back, and answering it straight back is a loop.
         // A new connection, or a change in what is wanted, tries sooner.
@@ -505,7 +505,9 @@ class Transport extends ChangeNotifier {
         }
         return;
       }
-      _syncPush(); // the wanted state may have moved while this was out
+      // The wanted state may have moved while this was out, and so may the
+      // link: a connection made since has had no frame of its own yet.
+      _syncPush();
     });
   }
 
