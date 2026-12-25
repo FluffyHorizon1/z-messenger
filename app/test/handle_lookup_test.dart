@@ -23,9 +23,10 @@
 //      and only random ones, one bit finer each, within the probe's eight
 //      (the review's P2b); with the lookup's own k refused, it ends
 //      unreachable having asked the same buckets and nothing finer; and an
-//      estimate the log outgrew (k = 1 in a log of 1,000, refused by the log
-//      itself as too large) is made again from random buckets, and the
-//      handle found at k = 4 with no k between asked;
+//      estimate the log outgrew (k = 1 in a log of 1,000 that answers no
+//      bucket past 256 KiB, refused by the log itself as too large) is made
+//      again from random buckets, and the handle found at k = 4 with no k
+//      between asked;
 //   4. decoys: looking a handle up again asks the same buckets in the same
 //      order, a restart of the app keeps them, and another handle's are its
 //      own — each set exactly what the install's key gives for the label;
@@ -681,6 +682,7 @@ void main() {
     int labels = 0,
     String? versions,
     bool ruleless = false,
+    int? bucketBytes,
     required Completer<List<String>> ready,
   }) async {
     final proc = await Process.start(
@@ -693,6 +695,7 @@ void main() {
         'FILL_LABELS': '$labels',
         if (versions != null) 'FILL_VERSIONS': versions,
         if (ruleless) 'RULELESS': '1',
+        if (bucketBytes != null) 'BUCKET_BYTES': '$bucketBytes',
       },
     );
     proc.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
@@ -708,12 +711,13 @@ void main() {
 
   /// A handle log of [labels] handles nobody can name, [versions] ("a:v")
   /// inflating the first a of them to version v, the owner rule taken out
-  /// when [ruleless] — under a key of its own, or under [key]'s: a second
-  /// history the same operator signs.
+  /// when [ruleless], one bucket answer held to [bucketBytes] — under a key of
+  /// its own, or under [key]'s: a second history the same operator signs.
   Future<_Log> startLog({
     int labels = 0,
     String? versions,
     bool ruleless = false,
+    int? bucketBytes,
     Uint8List? key,
   }) async {
     final n = ++seeds;
@@ -728,6 +732,7 @@ void main() {
       labels: labels,
       versions: versions,
       ruleless: ruleless,
+      bucketBytes: bucketBytes,
       ready: ready,
     );
     final parts = await ready.future.timeout(const Duration(seconds: 120));
@@ -758,9 +763,13 @@ void main() {
     await ready.future.timeout(const Duration(seconds: 60));
   }
 
-  // Logs more than one test asks: started once, when first asked for.
+  // Logs more than one test asks: started once, when first asked for. The
+  // big one answers no bucket past 256 KiB, as every log did until
+  // 2026-12-24, so that a thousand handles outgrow a bucket of one bit
+  // (test 3); at the default, 1 MiB, that takes twice as many.
   Future<_Log>? big, inflated, tall;
-  Future<_Log> bigLog() => big ??= startLog(labels: 1000);
+  Future<_Log> bigLog() =>
+      big ??= startLog(labels: 1000, bucketBytes: 256 * 1024);
   Future<_Log> inflatedLog() =>
       inflated ??= startLog(labels: 300, versions: '4:1000');
   // 301 handles and ~16,300 entries: the signed size allows k = 8 where the
