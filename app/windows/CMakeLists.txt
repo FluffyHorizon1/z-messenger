@@ -114,3 +114,20 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# libmpv-2.dll is copied beside zapp.exe by media_kit_libs_windows_audio.
+# The LGPL notice and the licence texts have to sit in that same folder so
+# the zip of this directory (and sign-windows, which re-packs that zip)
+# ships them with the DLL. The repository copies are the source of the
+# files. THIRD_PARTY_NOTICES.md says which upstream text each one is.
+set(Z_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+install(FILES "${Z_REPO_ROOT}/THIRD_PARTY_NOTICES.md"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
+install(FILES
+  "${Z_REPO_ROOT}/LICENSES/LGPL-2.1.txt"
+  "${Z_REPO_ROOT}/LICENSES/GPL-2.0.txt"
+  "${Z_REPO_ROOT}/LICENSES/LGPL-3.0.txt"
+  "${Z_REPO_ROOT}/LICENSES/GPL-3.0.txt"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/LICENSES"
+  COMPONENT Runtime)

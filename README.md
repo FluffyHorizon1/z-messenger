@@ -95,6 +95,7 @@ normative one is [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 | [`docs/adr/`](docs/adr/) | the decisions that shaped the security model, with their reasoning |
 | [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | running your own relay, and your own transparency log |
 | [`docs/BUILD.md`](docs/BUILD.md) · [`docs/WINDOWS.md`](docs/WINDOWS.md) | building from source |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | libmpv and FFmpeg in the Windows build, and the source offer |
 | [`docs/REPRODUCIBLE_BUILDS.md`](docs/REPRODUCIBLE_BUILDS.md) · [`docs/PROVENANCE.md`](docs/PROVENANCE.md) | checking that a release is what the source says |
 | [`docs/GA_CHECKLIST.md`](docs/GA_CHECKLIST.md) | what 1.0 requires and where each condition stands |
 | [`SECURITY.md`](SECURITY.md) · [`docs/VDP.md`](docs/VDP.md) | reporting a vulnerability, and the safe harbour for looking |
@@ -152,4 +153,7 @@ affiliated with Signal.
 
 Proprietary, source‑available — see [`LICENSE`](LICENSE). You may read,
 audit, and self‑host for personal use; commercial use and redistribution
-need written permission.
+need written permission. The Windows build also ships `libmpv-2.dll`.
+That library is under the GNU LGPL;
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) is the notice, the
+licence texts, and the source offer.

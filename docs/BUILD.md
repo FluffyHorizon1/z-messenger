@@ -59,6 +59,29 @@ Without `parecord`, recording says it is unavailable. The Windows build ships
 its own `libmpv-2.dll` beside `zapp.exe`; macOS and Android use their native
 players.
 
+### What the Windows build ships next to `libmpv-2.dll`
+
+`flutter build windows` installs `THIRD_PARTY_NOTICES.md` and
+`LICENSES/LGPL-2.1.txt`, `GPL-2.0.txt`, `LGPL-3.0.txt`, and `GPL-3.0.txt`
+into the Release folder, beside `zapp.exe` and `libmpv-2.dll`. The Windows
+CI job zips that whole folder and stops if any of those files is missing.
+`sign-windows` unpacks the zip and packs it again with the same contents, so
+a signed tag keeps them. Keep the `LICENSES` folder and
+`THIRD_PARTY_NOTICES.md` next to the exe when you copy the build by hand.
+
+The DLL fetched by `media_kit_libs_windows_audio` 1.0.9 is the 2023‑09‑24
+audio build (mpv `652a1dd`, archive MD5 `cd738e16e2a19626d7cfa48801524f8c`).
+Strings in that DLL include mpv `-Dgpl=false` and FFmpeg
+`--disable-gpl --disable-nonfree --enable-version3`, version string
+`n6.0`, with the FFmpeg libraries naming LGPL version 3 or later.
+`THIRD_PARTY_NOTICES.md` has the full strings, the source offer, and the
+checks that are still open: the DLL does not embed an FFmpeg commit, and
+`packages/ffmpeg.cmake` in the media-kit build repos from that week still
+contains `--enable-gpl --enable-nonfree`, which is not the string in the
+DLL. Read the new DLL before reusing the notice if that package is bumped.
+`tool/check_windows_notices.py` checks the files and the workflow. It does
+not open a DLL.
+
 ## Relay (Node)
 
 ```bash
