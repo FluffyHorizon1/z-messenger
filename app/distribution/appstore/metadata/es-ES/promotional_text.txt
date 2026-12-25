@@ -1,0 +1,1 @@
+Mensajería cifrada de extremo a extremo sin registro, sin número de teléfono y sin un servidor que guarde tus mensajes.
