@@ -51,3 +51,6 @@ __pycache__/
 
 # Coverage output (see docs/COVERAGE.md). Reports are CI artifacts.
 coverage/
+
+# SIEM client binary. Images fetch it at build time from SEAHORSE_CLIENT_URL.
+**/siem/SeaHorseClient
