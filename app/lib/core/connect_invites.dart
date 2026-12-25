@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show DatabaseException;
 import 'package:z_protocol/z_protocol.dart';
 
 import 'chat_service.dart';
@@ -839,11 +840,22 @@ class ConnectInvites extends ChangeNotifier {
     // throws still leaves them as the invites need. Until 2026-10-30 they
     // were armed only once the last round was over, and a pass that left
     // early — a write the vault refused after a round that threw — never
-    // armed them.
+    // armed them. A pass that was still writing when the vault closed is
+    // the screen going away, not an invite left unmoved: the next pump
+    // reads what was stored, and the polls are not armed against a closed
+    // vault.
+    var closed = false;
     try {
       await _rounds(nowMs: nowMs);
+    } on DatabaseException catch (e) {
+      if (!e.isDatabaseClosedError()) rethrow;
+      closed = true;
     } finally {
-      _arm();
+      if (closed || !_svc.vault.db.isOpen) {
+        _disarm();
+      } else {
+        _arm();
+      }
     }
   }
 

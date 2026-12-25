@@ -8004,20 +8004,30 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
   // ------------------------------------------------------------------
 
   Future<void> markChatOpened(String rid) async {
-    openChatRid = rid;
-    unread[rid] = 0;
-    final group = groups.containsKey(rid);
-    // A group's read state goes by when it was last opened (30.3).
-    final before = group
-        ? int.tryParse(await vault.kvGet('last_open_$rid') ?? '') ?? 0
-        : 0;
-    await vault.kvPut('last_open_$rid', '${_now()}', sensitive: false);
-    if (group) {
-      await _readGroupHere(rid, since: before);
-    } else {
-      await _sendReadReceipts(rid);
+    // The chat screen awaits this from the load that opened the screen. A
+    // dispose can still close the vault under the write — the screen is
+    // taken down, a lock does the same — and SQLite then says "database
+    // closed". That is the screen going away, not a chat left unread: the
+    // next open marks it again. Anything else still propagates.
+    if (_disposed || !vault.db.isOpen) return;
+    try {
+      openChatRid = rid;
+      unread[rid] = 0;
+      final group = groups.containsKey(rid);
+      // A group's read state goes by when it was last opened (30.3).
+      final before = group
+          ? int.tryParse(await vault.kvGet('last_open_$rid') ?? '') ?? 0
+          : 0;
+      await vault.kvPut('last_open_$rid', '${_now()}', sensitive: false);
+      if (group) {
+        await _readGroupHere(rid, since: before);
+      } else {
+        await _sendReadReceipts(rid);
+      }
+      notifyListeners();
+    } on DatabaseException catch (e) {
+      if (!e.isDatabaseClosedError()) rethrow;
     }
-    notifyListeners();
   }
 
   void markChatClosed(String rid) {

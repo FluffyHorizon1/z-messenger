@@ -53,7 +53,9 @@ class _HandleScreenState extends State<HandleScreen> {
     super.initState();
     final h = context.read<ChatService>().handles;
     // Read the handle back from the log: its version, its difficulty, and
-    // whether it is still this device's to manage.
+    // whether it is still this device's to manage. Not awaited: the screen
+    // paints first, and the read is a round trip. A vault that closes under
+    // the write that follows is the screen going away (HandleService.refresh).
     if (h.available && h.canManage && h.own != null) unawaited(h.refresh());
   }
 

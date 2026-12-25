@@ -566,6 +566,7 @@
   "stKtWitnessNeedsKey": "Esa dirección necesita una clave. Sin ella, quien responda coincide con el registro usando una clave que nunca fijaste, y la comprobación no significa nada.",
   "stKtWitnessNeedsUrl": "Esa clave necesita una dirección. Por sí sola nunca se usa.",
   "stKtWitnessBadKey": "Una clave de testigo son 32 bytes, escritos en base64.",
+  "stKtUrlNotHttps": "Esa dirección tiene que ser https. Solo una dirección en este dispositivo puede ser http.",
   "stKtWitnessKeyTitle": "Clave pública del testigo (base64)",
   "stKtNone": "ninguna",
   "stKtReset": "Olvidar el historial del registro",

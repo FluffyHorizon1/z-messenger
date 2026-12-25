@@ -160,16 +160,27 @@ class MemorySecretStore implements SecretStore {
 
 /// A sealed pass key: AES-GCM ciphertext under a hardware key that only the
 /// authenticated user can operate (see `BioKey.kt`).
+///
+/// [slot] says which hardware key sealed it, when the platform keeps the
+/// previous key until this blob is stored (Android). Absent on a blob from
+/// before that, and on iOS, which has one enrolled key.
 class BoundBlob {
   final Uint8List iv;
   final Uint8List ct;
-  const BoundBlob({required this.iv, required this.ct});
+  final int? slot;
+  const BoundBlob({required this.iv, required this.ct, this.slot});
 
-  Map<String, Object?> toJson() => {'v': 2, 'iv': zp.b64(iv), 'ct': zp.b64(ct)};
+  Map<String, Object?> toJson() => {
+        'v': 2,
+        'iv': zp.b64(iv),
+        'ct': zp.b64(ct),
+        if (slot != null) 'slot': slot,
+      };
 
   factory BoundBlob.fromJson(Map<String, Object?> j) => BoundBlob(
         iv: zp.unb64(j['iv'] as String),
         ct: zp.unb64(j['ct'] as String),
+        slot: j['slot'] is int ? j['slot'] as int : null,
       );
 }
 
@@ -190,8 +201,14 @@ class BoundKeyException implements Exception {
 abstract class BoundKeyStore {
   Future<bool> get available;
 
-  /// Seals [secret] under a fresh key. Throws [BoundKeyException].
-  Future<BoundBlob> seal(Uint8List secret);
+  /// Seals [secret] under a fresh key, leaving any key already enrolled in
+  /// place. Throws [BoundKeyException]. The previous key is retired only by
+  /// [promote], after the blob has been stored, so a prompt that does not
+  /// complete cannot orphan the vault.
+  ///
+  /// [replacing] is the [BoundBlob.slot] already stored, when there is one,
+  /// so the platform does not treat that key as a leftover.
+  Future<BoundBlob> seal(Uint8List secret, {int? replacing});
 
   /// Opens [blob]; `invalidated` means the key is gone for good (new
   /// biometric enrolment, or the entry was never made on this install).
@@ -199,6 +216,15 @@ abstract class BoundKeyStore {
 
   /// Deletes the key (the blob becomes permanently unreadable).
   Future<void> forget();
+
+  /// The blob from [seal] is stored. Drop the key it replaced. [slot] is
+  /// [BoundBlob.slot]; null means this platform already retired the previous
+  /// key inside [seal] (iOS) and there is nothing to do.
+  Future<void> promote(int? slot);
+
+  /// [seal] returned a blob that was not stored. Drop that new key and leave
+  /// the enrolled one. A no-op when [seal] already failed.
+  Future<void> abandon();
 }
 
 /// [BoundKeyStore] over the app's own `z/biokey` platform channel.
@@ -221,12 +247,17 @@ class ChannelBoundKeyStore implements BoundKeyStore {
   }
 
   @override
-  Future<BoundBlob> seal(Uint8List secret) async {
+  Future<BoundBlob> seal(Uint8List secret, {int? replacing}) async {
     try {
       final r = await _channel.invokeMapMethod<String, Object?>('seal', {
         'secret': secret,
+        if (replacing != null) 'replacing': replacing,
       });
-      return BoundBlob(iv: r!['iv'] as Uint8List, ct: r['ct'] as Uint8List);
+      return BoundBlob(
+        iv: r!['iv'] as Uint8List,
+        ct: r['ct'] as Uint8List,
+        slot: r['slot'] is int ? r['slot'] as int : null,
+      );
     } on PlatformException catch (e) {
       throw BoundKeyException(e.code, e.message);
     } catch (e) {
@@ -240,6 +271,7 @@ class ChannelBoundKeyStore implements BoundKeyStore {
       final r = await _channel.invokeMethod<Uint8List>('open', {
         'iv': blob.iv,
         'ct': blob.ct,
+        if (blob.slot != null) 'slot': blob.slot,
       });
       if (r == null) throw const BoundKeyException('failed', 'empty result');
       return r;
@@ -256,6 +288,23 @@ class ChannelBoundKeyStore implements BoundKeyStore {
   Future<void> forget() async {
     try {
       await _channel.invokeMethod<void>('forget');
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> promote(int? slot) async {
+    // iOS retires the previous key inside seal and does not implement
+    // this call. A missing method is that platform, not a failure.
+    if (slot == null) return;
+    try {
+      await _channel.invokeMethod<void>('promote', {'slot': slot});
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> abandon() async {
+    try {
+      await _channel.invokeMethod<void>('abandon');
     } catch (_) {}
   }
 }
@@ -587,9 +636,20 @@ class AppLock extends ChangeNotifier {
     required bool useBound,
   }) async {
     if (useBound) {
-      final blob = await bound.seal(passKey); // prompts
-      await store.write(passKeyStorageKey, jsonEncode(blob.toJson()));
+      // The previous key stays until this blob is stored. A prompt that
+      // does not complete throws here and changes nothing; a store that
+      // refuses the blob drops only the key just made.
+      final held = _parseEntry(await store.read(passKeyStorageKey)).$2;
+      final replacing = held is BoundBlob ? held.slot : null;
+      final blob = await bound.seal(passKey, replacing: replacing); // prompts
+      try {
+        await store.write(passKeyStorageKey, jsonEncode(blob.toJson()));
+      } catch (e) {
+        await bound.abandon();
+        rethrow;
+      }
       _entryBound = true;
+      await bound.promote(blob.slot);
     } else {
       await store.write(passKeyStorageKey, zp.b64(passKey));
       _entryBound = false;

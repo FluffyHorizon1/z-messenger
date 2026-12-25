@@ -2118,6 +2118,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'A witness key is 32 bytes, written in base64.';
 
   @override
+  String get stKtUrlNotHttps =>
+      'That address has to be https. Only an address on this device may be http.';
+
+  @override
   String get stKtWitnessKeyTitle => 'Witness public key (base64)';
 
   @override

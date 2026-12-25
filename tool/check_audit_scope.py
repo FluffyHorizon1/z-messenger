@@ -158,6 +158,17 @@ UNCITED_OK = {
         "that markRequestsSeen returns when the vault is already closed and "
         "still throws on any other database error — a teardown race, not a "
         "claim about secrecy",
+    "app/test/closed_vault_writes_test.dart":
+        "that opening a chat, refreshing a handle and pumping an invite "
+        "return when the vault closes under the write — a teardown race, as "
+        "mark_requests_seen_test's is, not a claim about secrecy",
+    "app/test/dev_mode_url_test.dart":
+        "that a developer-mode handle, witness or transparency-log address "
+        "has to be https (loopback http aside) and that a restored handle "
+        "config drops a half witness or a cleartext remote address — the "
+        "door setConfig already keeps; the brief makes no claim about those "
+        "addresses (C36 is the relay's), so there is nothing for this test "
+        "to back",
     "app/test/transport_early_close_test.dart":
         "that a try to connect counts only while it is the link's: one that "
         "failed, ran out of time or was given up takes nothing down later, "

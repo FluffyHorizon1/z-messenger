@@ -2667,6 +2667,10 @@
   "@stKtWitnessBadKey": {
     "description": "Refusal shown when the witness key is not a 32-byte base64 value."
   },
+  "stKtUrlNotHttps": "That address has to be https. Only an address on this device may be http.",
+  "@stKtUrlNotHttps": {
+    "description": "Refusal shown when a developer-mode log or witness address is not https. Loopback http is the one exception, for a log running on this device."
+  },
   "stKtWitnessKeyTitle": "Witness public key (base64)",
   "@stKtWitnessKeyTitle": {
     "description": "Dialog title for editing the witness key."

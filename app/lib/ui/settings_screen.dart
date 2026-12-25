@@ -1212,6 +1212,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return l.stKtWitnessNeedsKey;
       case 'keyWithoutUrl':
         return l.stKtWitnessNeedsUrl;
+      case 'urlNotHttps':
+        return l.stKtUrlNotHttps;
       default:
         return l.stKtWitnessBadKey;
     }

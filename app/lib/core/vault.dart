@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
@@ -475,14 +476,15 @@ class Vault {
       if (hasPass && !havePassphrase && passKey == null) {
         throw VaultLockedException();
       }
-      final wrapKey = hasPass && !havePassphrase
-          ? await _deriveWrapKey(deviceSecret, passKey: passKey, salt: salt)
-          : await _deriveWrapKey(
-              deviceSecret,
-              passphrase: hasPass ? passphrase : null,
-              salt: salt,
-            );
-      masterKeyBytes = await _unwrap(j['wrapped'] as String, wrapKey);
+      // Argon2, HKDF and the device-secret unwrap run off the UI isolate.
+      // Opening a passphrase vault is the frame the person is looking at.
+      masterKeyBytes = await _unwrapMasterOffThread(
+        deviceSecret: deviceSecret,
+        wrapped: j['wrapped'] as String,
+        passphrase: hasPass && havePassphrase ? passphrase : null,
+        passKey: hasPass && !havePassphrase ? passKey : null,
+        salt: salt,
+      );
     } else {
       // First open with the new scheme: migrate a legacy key or make a new one.
       final legacy = await _legacyMasterKey(root, deleteAfter: true);
@@ -824,19 +826,72 @@ class Vault {
       throw StateError('no passphrase is set');
     }
     final salt = zp.unb64(j['salt'] as String);
-    final passKey = await _argon2(passphrase, salt);
-    final wrapKey = await _deriveWrapKey(
-      _deviceSecret,
-      passKey: passKey,
+    return _passKeyOffThread(
+      passphrase: passphrase,
       salt: salt,
+      deviceSecret: _deviceSecret,
+      wrapped: j['wrapped'] as String,
     );
-    await _unwrap(j['wrapped'] as String, wrapKey); // WrongPassphraseException
-    return passKey;
   }
 
   // ------------------------------------------------------------------
   // Key wrapping internals
   // ------------------------------------------------------------------
+
+  /// The device-secret decrypt [open] does, in an isolate of its own.
+  ///
+  /// Returns the clear master key. A passphrase or pass key that does not
+  /// open the blob comes back as null from the worker and is thrown here as
+  /// [WrongPassphraseException]: the exception stays on this isolate.
+  static Future<Uint8List> _unwrapMasterOffThread({
+    required Uint8List deviceSecret,
+    required String wrapped,
+    String? passphrase,
+    Uint8List? passKey,
+    required Uint8List salt,
+  }) async {
+    final clear = await Isolate.run(() async {
+      try {
+        final wrapKey = await _deriveWrapKey(
+          deviceSecret,
+          passphrase: passphrase,
+          passKey: passKey,
+          salt: salt,
+        );
+        return await _unwrap(wrapped, wrapKey);
+      } on WrongPassphraseException {
+        return null;
+      }
+    }, debugName: 'vault-unwrap');
+    if (clear == null) throw WrongPassphraseException();
+    return clear;
+  }
+
+  /// [passKeyFor], off the UI isolate: Argon2id, then the same unwrap, and
+  /// the pass key itself comes back only when the unwrap opened.
+  static Future<Uint8List> _passKeyOffThread({
+    required String passphrase,
+    required Uint8List salt,
+    required Uint8List deviceSecret,
+    required String wrapped,
+  }) async {
+    final passKey = await Isolate.run(() async {
+      try {
+        final derived = await _argon2(passphrase, salt);
+        final wrapKey = await _deriveWrapKey(
+          deviceSecret,
+          passKey: derived,
+          salt: salt,
+        );
+        await _unwrap(wrapped, wrapKey);
+        return derived;
+      } on WrongPassphraseException {
+        return null;
+      }
+    }, debugName: 'vault-passkey');
+    if (passKey == null) throw WrongPassphraseException();
+    return passKey;
+  }
 
   static Future<Uint8List> _argon2(String passphrase, Uint8List salt) async {
     final k = await _kdf().deriveKey(
