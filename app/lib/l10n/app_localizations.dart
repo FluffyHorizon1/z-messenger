@@ -3374,6 +3374,12 @@ abstract class AppLocalizations {
   /// **'A witness key is 32 bytes, written in base64.'**
   String get stKtWitnessBadKey;
 
+  /// Refusal shown when a developer-mode log or witness address is not https. Loopback http is the one exception, for a log running on this device.
+  ///
+  /// In en, this message translates to:
+  /// **'That address has to be https. Only an address on this device may be http.'**
+  String get stKtUrlNotHttps;
+
   /// Dialog title for editing the witness key.
   ///
   /// In en, this message translates to:

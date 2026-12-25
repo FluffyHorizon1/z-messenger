@@ -2140,6 +2140,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Una clave de testigo son 32 bytes, escritos en base64.';
 
   @override
+  String get stKtUrlNotHttps =>
+      'Esa dirección tiene que ser https. Solo una dirección en este dispositivo puede ser http.';
+
+  @override
   String get stKtWitnessKeyTitle => 'Clave pública del testigo (base64)';
 
   @override

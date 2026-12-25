@@ -92,11 +92,13 @@ import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show DatabaseException;
 import 'package:z_protocol/z_protocol.dart';
 
 import 'handle_lookups.dart';
 import 'intro_links.dart';
-import 'key_transparency.dart' show KtFetcher, KtResponse;
+import 'key_transparency.dart'
+    show KtFetcher, KtResponse, serviceUrlSchemeProblem;
 import 'vault.dart';
 
 export 'handle_lookups.dart' show HandleChange;
@@ -204,6 +206,16 @@ class HandleConfig {
   /// whoever served it could sign, which the log's own operator can. Half a
   /// pair is no witness, and its address is never fetched.
   bool get hasWitness => witnessUrl.trim().isNotEmpty && witnessPub != null;
+
+  /// A log or witness address that is not https, loopback `http` aside.
+  /// The same rule as the transparency log ([serviceUrlSchemeProblem]).
+  String? get logUrlProblem => serviceUrlSchemeProblem(logUrl);
+
+  /// The witness address, judged the same way as [logUrlProblem].
+  String? get witnessUrlProblem => serviceUrlSchemeProblem(witnessUrl);
+
+  /// Either address. What [setConfig] and a restore refuse before the pair.
+  String? get urlProblem => logUrlProblem ?? witnessUrlProblem;
 
   /// Why this configuration cannot be saved, or null — the transparency
   /// client's rule (`KtConfig.witnessProblem`) and its three reasons: half a
@@ -2381,8 +2393,12 @@ class HandleService extends ChangeNotifier {
 
   /// Save [c]. Half a witness is refused here, not only by the screen that
   /// edits it, as the transparency client refuses it: it is the one
-  /// configuration that looks like protection and is not.
+  /// configuration that looks like protection and is not. A remote address
+  /// that is not https is refused the same way: developer mode may point at
+  /// another log, not at a cleartext one.
   Future<void> setConfig(HandleConfig c) async {
+    final urls = c.urlProblem;
+    if (urls != null) throw HandleConfigInvalid(urls);
     final problem = c.witnessProblem;
     if (problem != null) throw HandleConfigInvalid(problem);
     final before = _witnessOf(config);
@@ -3710,6 +3726,12 @@ class HandleService extends ChangeNotifier {
   /// [HandlePhase.lost]. Called when the handle screen opens and before
   /// every update; every drain reads the record too ([_recordBeforeDrain]).
   Future<void> refresh() => _serial(() async {
+        // The handle screen starts this from initState and does not await
+        // it: the screen paints first, and the read is a round trip. A
+        // dispose can close the vault under the write that follows. That is
+        // the screen going away, not a handle left unread — the next open
+        // reads it again. Anything else still propagates.
+        if (_disposed || !vault.db.isOpen) return;
         final o = own;
         if (o == null || !available || !canManage) return;
         if (o.phase == HandlePhase.pending ||
@@ -3725,9 +3747,18 @@ class HandleService extends ChangeNotifier {
           // never in place of why a handle was lost.
           if (e.failure != HandleFailure.lost && o.phase != HandlePhase.lost) {
             o.problem = e.failure.name;
-            await _saveOwn();
+            try {
+              await _saveOwn();
+            } on DatabaseException catch (w) {
+              if (!w.isDatabaseClosedError()) rethrow;
+              return;
+            }
           }
+        } on DatabaseException catch (e) {
+          if (!e.isDatabaseClosedError()) rethrow;
+          return;
         }
+        if (_disposed || !vault.db.isOpen) return;
         notifyListeners();
       });
 
@@ -6178,9 +6209,10 @@ abstract final class HandleBackup {
     final config = kv['handle_config'];
     if (config is Map) {
       try {
-        out['handle_config'] = jsonEncode(
-          HandleConfig.fromJson(config.cast<String, Object?>()).toJson(),
+        final kept = _witnessCheck(
+          HandleConfig.fromJson(config.cast<String, Object?>()),
         );
+        if (kept != null) out['handle_config'] = jsonEncode(kept.toJson());
       } catch (_) {}
     }
     final lookups = kv[handleLookupKey];
@@ -6189,5 +6221,26 @@ abstract final class HandleBackup {
       if (m != null) out[handleLookupKey] = jsonEncode(m.toJson());
     }
     return out;
+  }
+
+  /// The configuration a restore may write, or null when none of it may.
+  ///
+  /// The same door as [HandleService.setConfig]. A half witness is not a
+  /// witness ([HandleConfig.witnessProblem]), and a remote log or witness
+  /// address that is not https is not kept ([HandleConfig.urlProblem]). A
+  /// half witness, or a witness address that is not https, beside a log
+  /// address that is itself acceptable comes back as that log alone: the
+  /// witness halves are what the check refuses, and dropping the log would
+  /// point the restored device at the build's defaults.
+  ///
+  /// The comparison a live lookup runs ([HandleService._witnessCheck]) needs
+  /// the log's head and the witness's record, which an archive does not
+  /// hold. A kept head this restore writes is held to the witness at the
+  /// next check-back, which [HandleService.start] arms.
+  static HandleConfig? _witnessCheck(HandleConfig c) {
+    if (c.logUrlProblem != null) return null;
+    final witnessOk = c.witnessProblem == null && c.witnessUrlProblem == null;
+    if (witnessOk) return c;
+    return HandleConfig(logUrl: c.logUrl, logPubB64: c.logPubB64);
   }
 }

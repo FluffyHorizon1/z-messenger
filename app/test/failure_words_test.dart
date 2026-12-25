@@ -153,13 +153,17 @@ class NoBoundKeys implements BoundKeyStore {
   @override
   Future<bool> get available async => false;
   @override
-  Future<BoundBlob> seal(Uint8List secret) =>
+  Future<BoundBlob> seal(Uint8List secret, {int? replacing}) =>
       throw const BoundKeyException('unavailable');
   @override
   Future<Uint8List> open(BoundBlob blob) =>
       throw const BoundKeyException('unavailable');
   @override
   Future<void> forget() async {}
+  @override
+  Future<void> promote(int? slot) async {}
+  @override
+  Future<void> abandon() async {}
 }
 
 /// A transparency log on loopback that this file answers for: the head it

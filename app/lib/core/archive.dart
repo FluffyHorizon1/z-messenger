@@ -791,7 +791,9 @@ class BackupArchive {
     if (m is! Map) return false;
     try {
       final c = KtConfig.fromJson(m.cast<String, Object?>());
-      return c.witnessProblem == null;
+      // The same door as setConfig: a half witness, or a remote address
+      // that is not https, is not a configuration a restore may put back.
+      return c.witnessProblem == null && c.urlProblem == null;
     } catch (_) {
       return false;
     }

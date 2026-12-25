@@ -78,6 +78,39 @@ const String defaultKtWitnessPub = String.fromEnvironment(
   defaultValue: 'UN8IAA1wBHbrl0/gOleaZdIF+Vw7fRSNmovsS3HqFnE=',
 );
 
+/// Why [url] cannot be saved as a developer-mode log or witness address,
+/// or null when it can.
+///
+/// Empty is off: no log, or no witness. A remote address has to be `https`.
+/// `http` is only an address on this device (loopback), which is what a
+/// test and a local log use. Anything else — `http` to another host, a
+/// missing host, a scheme that is not `http` or `https` — is `urlNotHttps`.
+String? serviceUrlSchemeProblem(String url) {
+  final s = url.trim();
+  if (s.isEmpty) return null;
+  final u = Uri.tryParse(s);
+  if (u == null || !u.hasScheme || u.host.isEmpty) return 'urlNotHttps';
+  switch (u.scheme) {
+    case 'https':
+      return null;
+    case 'http':
+      return _isLoopbackHost(u.host) ? null : 'urlNotHttps';
+    default:
+      return 'urlNotHttps';
+  }
+}
+
+bool _isLoopbackHost(String host) {
+  switch (host.toLowerCase()) {
+    case 'localhost':
+    case '127.0.0.1':
+    case '::1':
+      return true;
+    default:
+      return false;
+  }
+}
+
 /// A configuration that cannot be saved. [reason] is an l10n key, not a
 /// sentence: this is core, and core does not decide what language the user
 /// reads. The screen that catches it renders the word.
@@ -127,6 +160,16 @@ class KtConfig {
   /// is that it is somebody else; a key that arrived with the answer is not
   /// somebody else.
   bool get hasWitness => witnessUrl.trim().isNotEmpty && witnessPub != null;
+
+  /// A log or witness address that is not https, loopback `http` aside.
+  /// Empty addresses are not a problem here: off is a whole configuration.
+  String? get logUrlProblem => serviceUrlSchemeProblem(logUrl);
+
+  /// The witness address, judged the same way as [logUrlProblem].
+  String? get witnessUrlProblem => serviceUrlSchemeProblem(witnessUrl);
+
+  /// Either address. What [setConfig] refuses before it looks at the pair.
+  String? get urlProblem => logUrlProblem ?? witnessUrlProblem;
 
   /// Why this configuration cannot be saved, or null. Half a witness is not
   /// a weaker witness, so it is refused rather than quietly ignored — being
@@ -1100,8 +1143,11 @@ class KeyTransparency {
   Future<void> setConfig(KtConfig c) async {
     // The refusal lives here, not only in the screen that edits it: a
     // half-configured witness is the one configuration that looks like
-    // protection and is not, and a UI is the wrong place to keep the only
-    // copy of that rule.
+    // protection and is not, and a cleartext remote address is a log or a
+    // witness anyone on the path can answer. A UI is the wrong place to
+    // keep the only copy of either rule.
+    final urls = c.urlProblem;
+    if (urls != null) throw KtConfigInvalid(urls);
     final problem = c.witnessProblem;
     if (problem != null) throw KtConfigInvalid(problem);
     final witnessBefore = _witnessOf(config);

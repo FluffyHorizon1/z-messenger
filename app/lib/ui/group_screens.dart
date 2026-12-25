@@ -284,6 +284,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     // drawn and the button being pressed.
     if (!context.read<ChatService>().mayIssueGroupList(widget.gid, '')) return;
     await invites.create(gid: widget.gid);
+    // The first round writes as it goes. It is not awaited: the invite
+    // screen opens while that round runs. A vault that closes under the
+    // write is the screen going away (ConnectInvites.pump).
     unawaited(invites.pump());
     if (!mounted) return;
     await nav.push(

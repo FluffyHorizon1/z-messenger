@@ -48,15 +48,23 @@ class FakeBoundKeyStore implements BoundKeyStore {
   @override
   Future<bool> get available async => isAvailable;
 
+  int? staged;
+
   @override
-  Future<BoundBlob> seal(Uint8List secret) async {
+  Future<BoundBlob> seal(Uint8List secret, {int? replacing}) async {
     seals++;
     final err = nextSeal;
     nextSeal = null;
     if (err != null) throw BoundKeyException(err);
-    keyGen++;
-    vault[keyGen] = Uint8List.fromList(secret);
-    return BoundBlob(iv: Uint8List.fromList([keyGen]), ct: Uint8List(1));
+    // The previous key stays until [promote]. A failure above leaves it.
+    final gen = (staged ?? keyGen) + 1;
+    vault[gen] = Uint8List.fromList(secret);
+    staged = gen;
+    return BoundBlob(
+      iv: Uint8List.fromList([gen]),
+      ct: Uint8List(1),
+      slot: gen,
+    );
   }
 
   @override
@@ -75,12 +83,31 @@ class FakeBoundKeyStore implements BoundKeyStore {
   @override
   Future<void> forget() async {
     vault.remove(keyGen);
+    if (staged != null) vault.remove(staged);
     keyGen = 0;
+    staged = null;
+  }
+
+  @override
+  Future<void> promote(int? slot) async {
+    if (slot == null) return;
+    final previous = keyGen;
+    keyGen = slot;
+    staged = null;
+    if (previous != 0 && previous != slot) vault.remove(previous);
+  }
+
+  @override
+  Future<void> abandon() async {
+    if (staged == null) return;
+    vault.remove(staged);
+    staged = null;
   }
 
   /// A new fingerprint was enrolled: the key is permanently gone.
   void invalidate() {
     vault.clear();
+    staged = null;
   }
 }
 
@@ -494,6 +521,44 @@ void main() {
       expect(await lock.enrolBiometricUnlock(vault, pass), isTrue);
       expect(lock.biometricUnlockBound, isTrue);
       expect(store.map[AppLock.passKeyStorageKey]!, contains('"v":2'));
+      await vault.db.close();
+    },
+  );
+
+  test(
+    'a cancelled re-enrolment keeps the previous biometric key',
+    () async {
+      const pass = 'correct horse battery staple';
+      bound.isAvailable = true;
+      final vault = await Vault.open(rootOverride: dir);
+      await vault.setPassphrase(pass);
+      final lock = makeLock();
+      await lock.load();
+      expect(await lock.enrolBiometricUnlock(vault, pass), isTrue);
+      final before = store.map[AppLock.passKeyStorageKey]!;
+      final gen = bound.keyGen;
+      final previous = BoundBlob.fromJson(
+        (jsonDecode(before) as Map).cast<String, Object?>(),
+      );
+
+      bound.nextSeal = 'cancelled';
+      expect(await lock.enrolBiometricUnlock(vault, pass), isFalse);
+      expect(store.map[AppLock.passKeyStorageKey], before);
+      expect(bound.keyGen, gen, reason: 'the enrolled key was not replaced');
+      expect(await bound.open(previous), isNotNull);
+
+      // A re-enrolment that completes replaces it, and the old blob no
+      // longer opens.
+      expect(await lock.enrolBiometricUnlock(vault, pass), isTrue);
+      expect(store.map[AppLock.passKeyStorageKey], isNot(before));
+      expect(bound.keyGen, isNot(gen));
+      await expectLater(
+        bound.open(previous),
+        throwsA(
+          isA<BoundKeyException>().having((e) => e.code, 'code', 'invalidated'),
+        ),
+      );
+      expect(await lock.passKeyAfterPrompt(), await vault.passKeyFor(pass));
       await vault.db.close();
     },
   );

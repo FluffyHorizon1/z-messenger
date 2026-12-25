@@ -2766,9 +2766,9 @@ void main() {
       reason: 'nor stored',
     );
 
-    // Half a witness held already — as a configuration reads back from the
-    // vault, written before the rule or restored from an archive — is no
-    // witness: the lookup goes on and its address is never asked.
+    // Half a witness held already — written into the vault before the
+    // rule — is no witness: the lookup goes on and its address is never
+    // asked. A restore no longer writes one back (HandleBackup._witnessCheck).
     for (final (name, half) in [
       ('Rae', {'url': url, 'pub': pub, 'wurl': w.url}),
       ('Ros', {'url': url, 'pub': pub, 'wpub': b64(w.pub)}),

@@ -74,8 +74,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final focus = widget.focusMid;
     if (focus != null) {
       svc.loadMessagesAround(widget.rid, focus).then((found) async {
+        if (!mounted) return;
         if (!found) await svc.loadMessages(widget.rid);
-        svc.markChatOpened(widget.rid);
+        if (!mounted) return;
+        await svc.markChatOpened(widget.rid);
+        if (!mounted) return;
         if (found) {
           _jumpToStart();
           _flashHighlight(focus);
@@ -84,8 +87,10 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       });
     } else {
-      svc.loadMessages(widget.rid).then((_) {
-        svc.markChatOpened(widget.rid);
+      svc.loadMessages(widget.rid).then((_) async {
+        if (!mounted) return;
+        await svc.markChatOpened(widget.rid);
+        if (!mounted) return;
         _jumpToEnd();
       });
     }
