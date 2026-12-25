@@ -14,7 +14,10 @@
 //                      out: any entry in the one encoding and signed by the
 //                      owner its record names is accepted, whoever held the
 //                      label before and at whatever version (1..2^53 − 1, the
-//                      wire's bounds). The log a mirror exists to catch.
+//                      wire's bounds). The log a mirror exists to catch;
+//   BUCKET_BYTES=n     what one bucket answer may come to, as an operator
+//                      sets it with KT_MAX_BUCKET_BYTES: a bound under the
+//                      default is one a small log outgrows.
 //
 // Env: KT_SEED (64 hex), KT_PORT. Prints "READY <port> <size> <labels>"
 // once it serves. The publish gates are open: they are not what is tested.
@@ -59,6 +62,7 @@ const { httpServer } = createServer({
   publishPerAccountPerDay: 1e9,
   newAccountsPerMinute: 1e9,
   newAccountsPerAddressPerMinute: 1e9,
+  ...(process.env.BUCKET_BYTES ? { maxHandleBucketBytes: Number(process.env.BUCKET_BYTES) } : {}),
 });
 httpServer.listen(Number(process.env.KT_PORT || 0), '127.0.0.1', () => {
   console.log(`READY ${httpServer.address().port} ${log.size} ${log.map.size}`);
