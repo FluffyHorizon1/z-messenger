@@ -1584,6 +1584,36 @@ function androidAssetLinks(raw) {
  *
  * Returns null when there is nothing to say.
  */
+/**
+ * Apple App Site Association for iOS Universal Links (https://<host>/i#<code>).
+ *
+ * Served at /.well-known/apple-app-site-association when APPLE_TEAM_ID is set
+ * to the 10-character Apple Developer Team ID; returns null (404) when unset
+ * or malformed so an unconfigured self-hosted relay makes no invalid claim.
+ */
+function appleAppSiteAssociation(rawTeamId) {
+  const teamId = String(rawTeamId || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{10}$/.test(teamId)) return null;
+  const appId = `${teamId}.com.zmessenger.www`;
+  return `${JSON.stringify(
+    {
+      applinks: {
+        apps: [],
+        details: [
+          {
+            appID: appId,
+            appIDs: [appId],
+            paths: ['/i'],
+            components: [{ '/': '/i' }],
+          },
+        ],
+      },
+    },
+    null,
+    2
+  )}\n`;
+}
+
 function latestJson(raw) {
   const v = String(raw || '').trim();
   if (!/^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(v)) return null;
@@ -1754,6 +1784,6 @@ ${['/', ...PAGES.map(([path]) => path), '/i', '/c']
 module.exports = {
   LANDING_HTML, PRIVACY_HTML, SECURITY_TXT,
   FAVICON_SVG, FAVICON_ICO, OG_PNG, APPLE_TOUCH_PNG,
-  ROUTES, PAGES, STYLE, androidAssetLinks, latestJson,
+  ROUTES, PAGES, STYLE, androidAssetLinks, appleAppSiteAssociation, latestJson,
   ROBOTS_TXT, SITEMAP_XML, ORIGIN,
 };
