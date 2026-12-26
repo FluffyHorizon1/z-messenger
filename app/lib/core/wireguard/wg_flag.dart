@@ -88,4 +88,5 @@ bool wgPrototypeEnabled({
 bool wgPlatformSupported(String operatingSystem) => true;
 
 /// Platforms where a release build may run the managed tunnel.
-bool wgManagedPlatform(String operatingSystem) => operatingSystem == 'android';
+bool wgManagedPlatform(String operatingSystem) =>
+    operatingSystem == 'android' || operatingSystem == 'ios';
