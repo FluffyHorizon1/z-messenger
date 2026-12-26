@@ -1,7 +1,7 @@
 name: zapp
 description: "Z — zero-trust end-to-end encrypted messenger. Messages live only on your devices."
 publish_to: 'none'
-version: 5.1.3+259
+version: 5.1.3+260
 
 environment:
   sdk: ^3.5.0

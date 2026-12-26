@@ -25,6 +25,8 @@ final class ScreenGuard: NSObject {
   private var field: UITextField?
   private var shieldedWindow: UIWindow?
   private var hostLayer: CALayer?
+  private var shieldedCanvas: CALayer?
+  private var frameKeeper: CADisplayLink?
   private var cover: UIView?
 
   func attach(messenger: FlutterBinaryMessenger) {
@@ -82,10 +84,15 @@ final class ScreenGuard: NSObject {
     let secure = UITextField()
     secure.isSecureTextEntry = true
     secure.isUserInteractionEnabled = false
-    secure.translatesAutoresizingMaskIntoConstraints = false
+    // The field must cover the whole window. With only centre constraints an
+    // empty field keeps its small intrinsic size in the middle of the
+    // screen, and the window's layer, hosted in the field's canvas, is then
+    // drawn from the canvas's origin: shifted down and to the right, with
+    // the rest of the screen blank.
+    secure.translatesAutoresizingMaskIntoConstraints = true
+    secure.frame = window.bounds
+    secure.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     window.addSubview(secure)
-    secure.centerXAnchor.constraint(equalTo: window.centerXAnchor).isActive = true
-    secure.centerYAnchor.constraint(equalTo: window.centerYAnchor).isActive = true
     secure.layoutIfNeeded()
     // iOS 17 added a sublayer to the field; the canvas is the last one there
     // and the first before.
@@ -100,15 +107,42 @@ final class ScreenGuard: NSObject {
       return false
     }
     host.addSublayer(secure.layer)
+    secure.layer.frame = host.bounds
+    canvas.frame = secure.layer.bounds
     canvas.addSublayer(window.layer)
+    window.layer.frame = canvas.bounds
+    shieldedCanvas = canvas
+    startKeepingFrame()
     field = secure
     shieldedWindow = window
     hostLayer = host
     return true
   }
 
+  /// Keeps the secure field, its canvas and the window's layer the size of
+  /// the window after rotation or a size change.
+  private func startKeepingFrame() {
+    frameKeeper?.invalidate()
+    let link = CADisplayLink(target: self, selector: #selector(keepFrame))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 1, maximum: 10, preferred: 5)
+    link.add(to: .main, forMode: .common)
+    frameKeeper = link
+  }
+
+  @objc private func keepFrame() {
+    guard let window = shieldedWindow, let host = hostLayer, let secure = field,
+      let canvas = shieldedCanvas
+    else { return }
+    if secure.frame != window.bounds { secure.frame = window.bounds }
+    if secure.layer.frame != host.bounds { secure.layer.frame = host.bounds }
+    if canvas.frame != secure.layer.bounds { canvas.frame = secure.layer.bounds }
+    if window.layer.frame != canvas.bounds { window.layer.frame = canvas.bounds }
+  }
+
   private func unshield() {
     guard let secure = field else { return }
+    frameKeeper?.invalidate()
+    frameKeeper = nil
     if let window = shieldedWindow, let host = hostLayer {
       host.addSublayer(window.layer)
     }
@@ -117,6 +151,7 @@ final class ScreenGuard: NSObject {
     field = nil
     shieldedWindow = nil
     hostLayer = nil
+    shieldedCanvas = nil
   }
 
   @objc private func appWillResignActive() {
