@@ -192,9 +192,10 @@ void main() {
       expect(kWgGateMarker, isNotEmpty);
     });
 
-    test('managed runs on Android only', () {
+    test('managed runs on Android and iOS only', () {
       expect(wgManagedPlatform('android'), isTrue);
-      for (final os in ['ios', 'linux', 'macos', 'windows']) {
+      expect(wgManagedPlatform('ios'), isTrue);
+      for (final os in ['linux', 'macos', 'windows']) {
         expect(wgManagedPlatform(os), isFalse, reason: os);
       }
     });
