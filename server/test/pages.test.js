@@ -210,11 +210,11 @@ test('the download page routes Android to the live Play listing', async () => {
     'Play trademark attribution missing'
   );
   assert.ok(
-    !/in preparation|coming soon/i.test(r.body),
+    !/in preparation|Play listing coming soon/i.test(r.body),
     'the page still says the listing is pending'
   );
   // The APK stays reachable: Play is a route to the app, not the only one.
-  assert.ok(r.body.includes('releases/latest'), 'direct download removed');
+  assert.ok(r.body.includes('releases/tag/v5.2.0'), 'direct download removed');
 });
 
 test('no page claims the Play listing is still pending', async () => {
@@ -352,9 +352,9 @@ test('copy matches what this version of the app actually does', async () => {
   const all = pages.map((p) => p.body).join('\n');
 
   const features = pages.find((p) => p.path === '/features').body.replace(/\s+/g, ' ');
-  assert.ok(/plays inline on Android and macOS/.test(features), 'inline video platforms');
+  assert.ok(/plays inline on Android, iOS and macOS/.test(features), 'inline video platforms');
   assert.ok(/Windows and Linux it stays a file card with Save/.test(features), 'desktop video');
-  assert.ok(/is Android only/.test(features), 'camera and gallery');
+  assert.ok(/gallery, works on Android and iOS/.test(features), 'camera and gallery');
   assert.ok(!/Video plays inline on Android;/.test(features), 'old Android-only video sentence');
   assert.ok(/largest file Z sends is 24 MiB/.test(features), 'file cap on features');
 
@@ -371,7 +371,7 @@ test('copy matches what this version of the app actually does', async () => {
 
   const home = pages.find((p) => p.path === '/').body;
   assert.ok(home.includes('Reproducible Android builds'), 'home does not scope reproducible builds');
-  assert.ok(home.includes('there is no iOS build'), 'home omits the missing iOS build');
+  assert.ok(home.includes('iOS (iPhone and iPad)') && home.includes('coming soon to the App Store'), 'home omits that iOS is coming soon to the App Store');
   assert.ok(home.includes('is optional: from version 4.11.0 you can choose to claim one'), 'home says handles are optional');
   assert.ok(!home.includes('does not offer handles'), 'home still says handles are not offered');
   // What the service keeps: the relay holds a message's ciphertext in memory,
@@ -411,8 +411,8 @@ test('copy matches what this version of the app actually does', async () => {
 
   const download = pages.find((p) => p.path === '/download').body;
   assert.ok(download.includes('reproducible Android builds'), 'download scopes the rebuild');
-  assert.ok(download.includes('desktop builds have not been measured'), 'desktop measured');
-  assert.ok(download.includes('There is no iOS build'), 'download iOS');
+  assert.ok(download.includes('desktop and iOS builds have not been measured'), 'desktop measured');
+  assert.ok(download.includes('iOS is coming') && download.includes('soon to the App Store'), 'download iOS');
   assert.ok(download.includes('Windows, macOS and Linux builds are unsigned'), 'desktop signing');
   assert.ok(download.includes('blob/main/SECURITY.md'), 'fingerprints point at main');
   assert.ok(download.includes('SHA256SUMS.txt'), 'checksums stay');
@@ -554,7 +554,7 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
 test('the privacy policy says what Android push and the 5.1.0 in-app tunnel send', async () => {
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
   assert.ok(/Push is on by default on Android/.test(privacy), 'push defaults on, on Android');
-  assert.ok(/There is no iOS build, and desktop builds do not register for push/.test(privacy),
+  assert.ok(/The iOS app is coming soon to the App Store, and desktop builds do not register for push/.test(privacy),
     'push is not described as an iOS or desktop feature');
   assert.ok(/z-wake/.test(privacy), 'the wake Google receives is named');
   assert.ok(/no message text and no sender/.test(privacy), 'the wake carries no message');
