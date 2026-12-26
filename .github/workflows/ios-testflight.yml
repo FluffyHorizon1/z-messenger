@@ -180,7 +180,12 @@ jobs:
           # manual signing against the imported distribution certificate and
           # profile, and export with the manual App Store options below.
           flutter pub get
-          flutter build ios --release --config-only
+          # --no-codesign: even with --config-only, Flutter checks for a
+          # development signing identity before it returns, and fails with
+          # "No valid code signing certificates were found" when the keychain
+          # only holds the Apple Distribution certificate. The archive below
+          # signs with manual settings.
+          flutter build ios --release --config-only --no-codesign
           xcodebuild \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
