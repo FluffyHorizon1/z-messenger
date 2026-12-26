@@ -28,13 +28,15 @@ import 'package:zapp/ui/theme.dart';
 import 'package:zapp/ui/video_widgets.dart';
 
 void main() {
-  test('1. inline video is an Android and macOS policy', () {
+  test('1. inline video is an Android, iOS and macOS policy', () {
     expect(inlineVideoFor('android'), isTrue);
+    expect(inlineVideoFor('ios'), isTrue);
     expect(inlineVideoFor('macos'), isTrue);
-    for (final os in ['ios', 'linux', 'windows', 'fuchsia', '']) {
+    for (final os in ['linux', 'windows', 'fuchsia', '']) {
       expect(inlineVideoFor(os), isFalse, reason: os);
     }
     expect(inlineVideoFor('android', isWeb: true), isFalse);
+    expect(inlineVideoFor('ios', isWeb: true), isFalse);
     expect(inlineVideoFor('macos', isWeb: true), isFalse);
   });
 

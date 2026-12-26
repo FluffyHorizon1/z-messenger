@@ -58,7 +58,7 @@ class _AddContactScreenState extends State<AddContactScreen>
 
   String get _os => widget.operatingSystem ?? Platform.operatingSystem;
 
-  bool get _canScan => _os == 'android';
+  bool get _canScan => _os == 'android' || _os == 'ios';
 
   /// 24.3: "Open a QR image" only where there is a decoder to read it with
   /// (qr_image.dart) — on Linux and Windows every image would come back as

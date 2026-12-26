@@ -16,4 +16,7 @@
 /// the iOS track's call; Linux and Windows have no `video_player`
 /// implementation.
 bool inlineVideoFor(String operatingSystem, {bool isWeb = false}) =>
-    !isWeb && (operatingSystem == 'android' || operatingSystem == 'macos');
+    !isWeb &&
+    (operatingSystem == 'android' ||
+        operatingSystem == 'ios' ||
+        operatingSystem == 'macos');
