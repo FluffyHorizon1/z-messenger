@@ -186,17 +186,28 @@ jobs:
           # only holds the Apple Distribution certificate. The archive below
           # signs with manual settings.
           flutter build ios --release --config-only --no-codesign
+          # Build settings on the xcodebuild command line apply to every
+          # target, including the Swift package targets (Firebase,
+          # GoogleUtilities, nanopb, ...), which fail with "does not support
+          # provisioning profiles ... has been manually specified".
+          # Flutter/Release.xcconfig is the base configuration of the Runner
+          # target only, so the manual signing settings go there.
+          {
+            echo ''
+            echo '// Added by ios-testflight.yml: manual App Store signing for Runner only.'
+            echo 'CODE_SIGN_STYLE = Manual'
+            echo 'CODE_SIGN_IDENTITY = Apple Distribution'
+            echo 'CODE_SIGN_IDENTITY[sdk=iphoneos*] = Apple Distribution'
+            echo "DEVELOPMENT_TEAM = $APPLE_TEAM_ID"
+            echo "PROVISIONING_PROFILE_SPECIFIER = $PROFILE_NAME"
+          } >> ios/Flutter/Release.xcconfig
           xcodebuild \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
-            archive \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
+            archive
           python3 - "$RUNNER_TEMP/ExportOptions.plist" <<'PY'
           import os, plistlib, sys
           plistlib.dump({
