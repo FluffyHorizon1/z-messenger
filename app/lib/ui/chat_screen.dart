@@ -480,13 +480,13 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// The attach button. Android has a camera and a photo library worth
-  /// reaching directly, so it offers Camera / Gallery / File (continuous-b);
+  /// The attach button. Android and iOS have a camera and a photo library worth
+  /// reaching directly, so they offer Camera / Gallery / File (continuous-b);
   /// every other platform goes straight to the file browser — where
   /// image_picker would land anyway, and whose camera/gallery need per-platform
-  /// config (iOS usage strings, macOS entitlements) the file picker does not.
+  /// config (macOS entitlements) the file picker does not.
   Future<void> _attach() async {
-    if (!Platform.isAndroid) {
+    if (!Platform.isAndroid && !Platform.isIOS) {
       await _attachFile();
       return;
     }
