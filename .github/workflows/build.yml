@@ -652,10 +652,12 @@ jobs:
   # after the ~90-minute test job.
   ios:
     name: iOS app (unsigned IPA)
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select the newest stable Xcode 27 (iOS 27 SDK)
+        run: bash tool/select_xcode27.sh
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
@@ -680,6 +682,15 @@ jobs:
         run: |
           flutter pub get
           flutter build ios --release --no-codesign
+      - name: Runner was built with the iOS 27 SDK
+        working-directory: app/build/ios/iphoneos
+        run: |
+          set -euo pipefail
+          sdk=$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' Runner.app/Info.plist)
+          echo "DTSDKName: $sdk"
+          echo "DTXcode: $(/usr/libexec/PlistBuddy -c 'Print :DTXcode' Runner.app/Info.plist)"
+          echo "MinimumOSVersion: $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' Runner.app/Info.plist)"
+          case "$sdk" in iphoneos27*) ;; *) echo "expected iphoneos27.x, got $sdk" >&2; exit 1 ;; esac
       - name: Runner links the WireGuard engine's C API
         working-directory: app/build/ios/iphoneos
         run: |
