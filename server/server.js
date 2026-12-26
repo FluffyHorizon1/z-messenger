@@ -32,6 +32,7 @@ const { ApnsSender, PushRouter } = require('./apns.js');
 const {
   ROUTES,
   androidAssetLinks,
+  appleAppSiteAssociation,
   latestJson,
   SECURITY_TXT,
   FAVICON_SVG,
@@ -3949,6 +3950,22 @@ function createServer(opts = {}) {
     // empty claim.
     if (req.url === '/.well-known/assetlinks.json') {
       const body = androidAssetLinks(process.env.ANDROID_CERT_SHA256);
+      if (body) {
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'public, max-age=3600',
+        });
+        res.end(body);
+        return;
+      }
+    }
+    // iOS Universal Links (apple-app-site-association). Read at request time
+    // like assetlinks.json: 404 when APPLE_TEAM_ID is unset.
+    if (
+      req.url === '/.well-known/apple-app-site-association' ||
+      req.url === '/apple-app-site-association'
+    ) {
+      const body = appleAppSiteAssociation(process.env.APPLE_TEAM_ID);
       if (body) {
         res.writeHead(200, {
           'content-type': 'application/json; charset=utf-8',

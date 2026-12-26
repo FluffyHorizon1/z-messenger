@@ -666,6 +666,42 @@ test('assetlinks: with a fingerprint it is the file Android expects',
     }
   });
 
+const { appleAppSiteAssociation } = require('../pages.js');
+
+test('apple-app-site-association: 404 until APPLE_TEAM_ID is configured',
+  async () => {
+    delete process.env.APPLE_TEAM_ID;
+    const r = await get('/.well-known/apple-app-site-association');
+    assert.strictEqual(r.status, 404);
+    assert.strictEqual(appleAppSiteAssociation(undefined), null);
+    assert.strictEqual(appleAppSiteAssociation(''), null);
+    for (const junk of ['SHORT', 'TOO-LONG-ID', 'INVALID_ID']) {
+      assert.strictEqual(appleAppSiteAssociation(junk), null, junk);
+    }
+  });
+
+test('apple-app-site-association: serves valid AASA for /i when APPLE_TEAM_ID is set',
+  async () => {
+    process.env.APPLE_TEAM_ID = 'y2d8djwnu9';
+    try {
+      for (const route of [
+        '/.well-known/apple-app-site-association',
+        '/apple-app-site-association',
+      ]) {
+        const r = await get(route);
+        assert.strictEqual(r.status, 200, route);
+        assert.ok(r.type.includes('application/json'), `served as ${r.type}`);
+        const j = JSON.parse(r.body);
+        assert.strictEqual(j.applinks.details[0].appID, 'Y2D8DJWNU9.com.zmessenger.www');
+        assert.deepStrictEqual(j.applinks.details[0].appIDs, ['Y2D8DJWNU9.com.zmessenger.www']);
+        assert.deepStrictEqual(j.applinks.details[0].paths, ['/i']);
+        assert.deepStrictEqual(j.applinks.details[0].components, [{ '/': '/i' }]);
+      }
+    } finally {
+      delete process.env.APPLE_TEAM_ID;
+    }
+  });
+
 const { latestJson } = require('../pages.js');
 
 test('/latest.json is not served until a version is configured (24.4)',
