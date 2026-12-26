@@ -7,6 +7,7 @@ import UIKit
   private let deepLinks = DeepLinkBridge()
   private let bioKey = BioKey()
   private let push = PushBridge()
+  private let shareText = ShareTextBridge()
 
   override func application(
     _ application: UIApplication,
@@ -26,6 +27,7 @@ import UIKit
       bioKey.attach(messenger: registrar.messenger())
       registrar.addSceneDelegate(deepLinks)
       push.attach(messenger: registrar.messenger())
+      shareText.attach(messenger: registrar.messenger())
     }
   }
 

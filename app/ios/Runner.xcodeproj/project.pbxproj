@@ -19,6 +19,7 @@
 		7A0000012F0000010000A003 /* DeepLinkBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000A004 /* DeepLinkBridge.swift */; };
 		7A0000012F0000010000B001 /* BioKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000B002 /* BioKey.swift */; };
 		7A0000012F0000010000A006 /* PushBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000A007 /* PushBridge.swift */; };
+		7A0000012F0000010000D001 /* ShareTextBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000D002 /* ShareTextBridge.swift */; };
 		7A0000012F0000010000C001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7A0000012F0000010000C002 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +55,7 @@
 		7A0000012F0000010000A004 /* DeepLinkBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkBridge.swift; sourceTree = "<group>"; };
 		7A0000012F0000010000B002 /* BioKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BioKey.swift; sourceTree = "<group>"; };
 		7A0000012F0000010000A007 /* PushBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushBridge.swift; sourceTree = "<group>"; };
+		7A0000012F0000010000D002 /* ShareTextBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareTextBridge.swift; sourceTree = "<group>"; };
 		7A0000012F0000010000C002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7A0000012F0000010000A005 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
@@ -134,6 +136,7 @@
 				7A0000012F0000010000A004 /* DeepLinkBridge.swift */,
 				7A0000012F0000010000B002 /* BioKey.swift */,
 				7A0000012F0000010000A007 /* PushBridge.swift */,
+				7A0000012F0000010000D002 /* ShareTextBridge.swift */,
 				7A0000012F0000010000A005 /* Runner.entitlements */,
 				7A0000012F0000010000C002 /* PrivacyInfo.xcprivacy */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -297,6 +300,7 @@
 				7A0000012F0000010000A003 /* DeepLinkBridge.swift in Sources */,
 				7A0000012F0000010000B001 /* BioKey.swift in Sources */,
 				7A0000012F0000010000A006 /* PushBridge.swift in Sources */,
+				7A0000012F0000010000D001 /* ShareTextBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
