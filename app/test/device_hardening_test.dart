@@ -904,6 +904,8 @@ void main() {
       reason: 'the camera writes .jpg, and .mp4 for video',
     );
     expect(isPickerCopy('scaled_IMG_1.jpg', directory: false), isTrue);
+    expect(isPickerCopy('image_picker_1234.jpg', directory: false), isTrue);
+    expect(isPickerCopy('image_picker_1234.mov', directory: false), isTrue);
     expect(
       isPickerCopy(_uuid.toUpperCase(), directory: true),
       isFalse,
@@ -916,7 +918,6 @@ void main() {
       TargetPlatform.linux,
       TargetPlatform.windows,
       TargetPlatform.macOS,
-      TargetPlatform.iOS,
       TargetPlatform.fuchsia,
     ]) {
       debugDefaultTargetPlatformOverride = platform;

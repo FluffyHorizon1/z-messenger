@@ -63,7 +63,9 @@ final _cameraFile = RegExp('^$_uuid-?[0-9]+\\.(jpg|mp4)\$');
 /// the pickers' copies ([directory]: whether the entry is a directory).
 bool isPickerCopy(String name, {required bool directory}) => directory
     ? name == 'file_picker' || _galleryDir.hasMatch(name)
-    : _cameraFile.hasMatch(name) || name.startsWith('scaled_');
+    : _cameraFile.hasMatch(name) ||
+        name.startsWith('scaled_') ||
+        name.startsWith('image_picker_');
 
 /// Where the pickers' copies are, or null where this app must not sweep.
 ///
@@ -74,7 +76,11 @@ bool isPickerCopy(String name, {required bool directory}) => directory
 /// pickers make no copies there: the file picker hands over the file
 /// itself, and the camera/gallery picker is offered on Android only.
 Future<Directory?> pickerCacheDir() async {
-  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+  if (kIsWeb ||
+      (defaultTargetPlatform != TargetPlatform.android &&
+          defaultTargetPlatform != TargetPlatform.iOS)) {
+    return null;
+  }
   try {
     return await getTemporaryDirectory();
   } catch (_) {
@@ -118,10 +124,12 @@ Future<void> sweepPickersAtStart() async {
   try {
     final cache = await pickerCacheDir();
     if (cache == null) return;
-    try {
-      await ImagePicker().retrieveLostData();
-    } catch (_) {
-      // No activity yet, or nothing kept: the sweep below is what matters.
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await ImagePicker().retrieveLostData();
+      } catch (_) {
+        // No activity yet, or nothing kept: the sweep below is what matters.
+      }
     }
     await sweepPickerCopies(cache);
   } catch (_) {

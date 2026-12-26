@@ -70,6 +70,8 @@ void startApp({String? operatingSystem, MediaKitLoader? loadAudio}) {
     // The bar icons' brightness follows the theme: see the AnnotatedRegion
     // in _shell.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
     // Sweep the file picker's cache once at start, for copies an earlier
     // build left behind: the picker hands over a plaintext copy of every
     // chosen file in the app's cache directory, and until 2.8.4 nothing ever
