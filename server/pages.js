@@ -174,6 +174,8 @@ const STYLE = `
 `;
 
 const RELEASES = 'https://github.com/FluffyHorizon1/z-messenger/releases/latest';
+// The v5.2.0 release page: the download buttons for the desktop builds and the APK point here.
+const RELEASE_520 = 'https://github.com/FluffyHorizon1/z-messenger/releases/tag/v5.2.0';
 const PLAY = 'https://play.google.com/store/apps/details?id=com.zmessenger.www';
 const REPO = 'https://github.com/FluffyHorizon1/z-messenger';
 
@@ -720,8 +722,11 @@ const LANDING_HTML = page(
     <a class="btn" href="/download">Get Z</a>
     <a class="btn alt" href="/how-it-works">See how it works</a>
   </div>
-  <p class="muted">On <a href="${PLAY}">Google Play</a>, and as a direct
-  download for Android, Windows, macOS and Linux. Every release ships SHA-256
+  <p class="muted">The current release is Z 5.2.0. It is on
+  <a href="${PLAY}">Google Play</a> for Android, and the macOS, Windows and
+  Linux desktop builds are on the
+  <a href="${RELEASE_520}">v5.2.0 release on GitHub</a>. iOS (iPhone and iPad)
+  is coming soon to the App Store. Every release ships SHA-256
   checksums so you can verify what you downloaded.</p>
 
   <h2>What makes Z different</h2>
@@ -737,7 +742,7 @@ const LANDING_HTML = page(
     independent implementations re-derive on every change. That is the
     vectors, not the installers. Reproducible Android builds — rebuilding
     the universal release APK byte for byte — are the only ones measured.
-    The desktop builds have not been, and there is no iOS build.</p></div>
+    The desktop and iOS builds have not been.</p></div>
 
     <div class="card"><h3>Post-quantum after the first round trip</h3>
     <p>From a conversation's first round trip, every message key mixes in an
@@ -865,9 +870,9 @@ const FEATURES_HTML = page(
     <div class="card"><h3>Files, photos and video</h3>
     <p>Attachments are encrypted under a per-file key and streamed in uniform
     chunks, in direct chats and in groups. A received video plays inline on
-    Android and macOS. On Windows and Linux it stays a file card with Save.
+    Android, iOS and macOS. On Windows and Linux it stays a file card with Save.
     Taking a photo or a video with the camera, or picking one from the
-    gallery, is Android only. A file to one person is not limited this way.
+    gallery, works on Android and iOS. A file to one person is not limited this way.
     The largest file Z sends is 24 MiB.</p></div>
 
     <div class="card"><h3>Groups</h3>
@@ -915,18 +920,20 @@ const FEATURES_HTML = page(
 const DOWNLOAD_HTML = page(
   '/download',
   'Download Z — free, no account needed',
-  'Free, no account needed. Android, Windows, macOS and Linux, with SHA-256 checksums for every build.',
+  'Free, no account needed. Z 5.2.0 for Android, macOS, Windows and Linux, with SHA-256 checksums for every build. iOS is coming soon to the App Store.',
   `
   <h1>Download</h1>
   <p class="lead">Free, and there is no account to create. Install it, and you
   are ready to message in seconds.</p>
+  <p>The current release is <b>Z 5.2.0</b>, published on 26 December 2026.</p>
 
   <div class="btns">
     <a class="btn" href="${PLAY}">Android — Google Play</a>
-    <a class="btn alt" href="${RELEASES}">Android (APK)</a>
-    <a class="btn alt" href="${RELEASES}">Windows</a>
-    <a class="btn alt" href="${RELEASES}">macOS</a>
-    <a class="btn alt" href="${RELEASES}">Linux</a>
+    <a class="btn alt" href="${RELEASE_520}">Android (APK)</a>
+    <a class="btn alt" href="${RELEASE_520}">Windows</a>
+    <a class="btn alt" href="${RELEASE_520}">macOS</a>
+    <a class="btn alt" href="${RELEASE_520}">Linux</a>
+    <span class="btn alt" aria-disabled="true">iOS &mdash; Coming soon to the App Store</span>
   </div>
   <p class="muted">Android 7.0 or newer. Play keeps you updated automatically;
   the APK is there if you would rather not use Play. It is built from the same
@@ -934,7 +941,22 @@ const DOWNLOAD_HTML = page(
   installs over the other — to switch, make a backup, uninstall, install the
   other and restore. Play can also be several versions behind the APK.
   Windows, macOS and Linux builds are unsigned, so your system may warn on
-  first run. There is no iOS build.</p>
+  first run. The macOS, Windows and Linux builds, and the Android APK, are on
+  the <a href="${RELEASE_520}">v5.2.0 release on GitHub</a>. iOS is coming
+  soon to the App Store.</p>
+
+  <h2>What is new in 5.2.0</h2>
+  <ul>
+    <li>On iPhone and iPad, Z now has a built-in encrypted tunnel, a live QR
+    scanner, camera and gallery attach, inline video and the share sheet,
+    matching Android.</li>
+    <li>Developer-mode handle log and witness addresses must use
+    <code>https</code>.</li>
+    <li>Biometric re-enrolment keeps the old key until the new one is
+    saved.</li>
+    <li>Vault unlock no longer blocks the screen while the key is
+    derived.</li>
+  </ul>
 
   <h2>Verify what you downloaded</h2>
   <p>Every release publishes <code>SHA256SUMS.txt</code> alongside the files.
@@ -957,7 +979,7 @@ const DOWNLOAD_HTML = page(
   published checksums. The universal Android release APK can be rebuilt from
   the source and compared. That measurement is
   <a href="${REPO}/blob/main/docs/REPRODUCIBLE_BUILDS.md">reproducible Android builds</a>
-  only. The desktop builds have not been measured, and there is no iOS build.</p>
+  only. The desktop and iOS builds have not been measured.</p>
   <p class="muted">Google Play and the Google Play logo are trademarks of
   Google LLC.</p>
 
@@ -1054,7 +1076,7 @@ const SECURITY_HTML = page(
   reference implementations of the post-quantum primitives. If any of them
   disagrees, the build fails. That check is the vectors. Reproducible Android
   builds, measured byte for byte, are the universal release APK only. The
-  desktop builds have not been measured, and there is no iOS build.</p>
+  desktop and iOS builds have not been measured.</p>
 
   <h2>Independent audit</h2>
   <p>Z has <b>not yet</b> had an external security audit. The scope brief and
@@ -1424,7 +1446,7 @@ const PRIVACY_HTML = page(
 
   <h2>Push notifications (Android)</h2>
   <p>Push is on by default on Android, and used only if you allow Z
-  notifications. There is no iOS build, and desktop builds do not register
+  notifications. The iOS app is coming soon to the App Store, and desktop builds do not register
   for push. When push is on and notifications are allowed, the app registers
   an opaque Firebase Cloud Messaging token, and the platform name android,
   with the relay. The relay can then ask Google to wake the device when a
