@@ -1,4 +1,4 @@
-- Fixed: a timed-out connection's late close could knock the next connection offline.
-- Handles: a refused claim is now shown as refused, with other digits offered.
-- WireGuard tunnel: client MTU now defaults to 1280 to match the exit, and the relay connection stays in the tunnel when Settings says Protected.
-- Updated app dependencies.
+- New on iPhone and iPad: the built-in WireGuard tunnel, live QR scanner, camera and gallery attach, inline video and the share sheet, matching Android.
+- Security: developer-mode handle log and witness addresses must use https, including when a backup is restored.
+- Biometric unlock: re-enrolling keeps the previous key until the new one is saved, so a cancelled prompt cannot lock the vault.
+- Vault unlock no longer holds up the screen while the key is derived.

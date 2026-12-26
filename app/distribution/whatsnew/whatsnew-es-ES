@@ -1,4 +1,4 @@
-- Corregido: el cierre tardío de una conexión agotada podía interrumpir el siguiente intento.
-- Identificadores: un registro rechazado ahora se muestra como tal, con otros dígitos sugeridos.
-- Túnel WireGuard: la MTU del cliente ahora es 1280 por defecto para coincidir con la salida, y la conexión al relé permanece en el túnel cuando Ajustes muestra Protegido.
-- Dependencias de la app actualizadas.
+- Nuevo en iPhone y iPad: túnel WireGuard integrado, escáner QR, adjuntar desde cámara y galería, vídeo integrado y hoja para compartir, como en Android.
+- Seguridad: las direcciones del registro y del testigo de identificadores en modo desarrollador deben usar https, también al restaurar una copia.
+- Desbloqueo biométrico: al registrarlo de nuevo se conserva la clave anterior hasta guardar la nueva.
+- El desbloqueo del almacén ya no detiene la pantalla mientras se deriva la clave.
