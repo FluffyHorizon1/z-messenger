@@ -171,6 +171,9 @@ jobs:
         working-directory: app
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ZWG_ENDPOINT: ${{ secrets.ZWG_ENDPOINT }}
+          ZWG_SERVER_PUBKEY: ${{ secrets.ZWG_SERVER_PUBKEY }}
+          ZWG_PROVISION_URL: ${{ secrets.ZWG_PROVISION_URL }}
         run: |
           set -euo pipefail
           # flutter build ipa archives with the project's signing settings,
@@ -180,12 +183,32 @@ jobs:
           # manual signing against the imported distribution certificate and
           # profile, and export with the manual App Store options below.
           flutter pub get
+          # The managed WireGuard exit reaches the app only here, from the
+          # repository secrets ZWG_ENDPOINT, ZWG_SERVER_PUBKEY and
+          # ZWG_PROVISION_URL (the same ones play-release.yml uses), passed
+          # through env and never printed. Without the key and the URL an iOS
+          # release would only ever be Direct.
+          if [ -z "$ZWG_SERVER_PUBKEY" ] || [ -z "$ZWG_PROVISION_URL" ]; then
+            echo "ZWG_SERVER_PUBKEY and ZWG_PROVISION_URL secrets are required for a TestFlight build." >&2
+            exit 1
+          fi
+          # Build 260 (5.1.3) is in App Store review, so every TestFlight
+          # upload is numbered above it: the pubspec build number, or 261
+          # when the pubspec is still at 260 or lower.
+          base=$(sed -n 's/^version: *[0-9][0-9.]*+\([0-9][0-9]*\).*$/\1/p' pubspec.yaml)
+          if [ -z "$base" ]; then echo "cannot read the build number from pubspec.yaml" >&2; exit 1; fi
+          if [ "$base" -le 260 ]; then IOS_BUILD_NUMBER=261; else IOS_BUILD_NUMBER=$base; fi
+          echo "iOS build number: $IOS_BUILD_NUMBER (pubspec $base)"
           # --no-codesign: even with --config-only, Flutter checks for a
           # development signing identity before it returns, and fails with
           # "No valid code signing certificates were found" when the keychain
           # only holds the Apple Distribution certificate. The archive below
           # signs with manual settings.
-          flutter build ios --release --config-only --no-codesign
+          flutter build ios --release --config-only --no-codesign \
+            --build-number="$IOS_BUILD_NUMBER" \
+            --dart-define=ZWG_ENDPOINT="$ZWG_ENDPOINT" \
+            --dart-define=ZWG_SERVER_PUBKEY="$ZWG_SERVER_PUBKEY" \
+            --dart-define=ZWG_PROVISION_URL="$ZWG_PROVISION_URL"
           # Build settings on the xcodebuild command line apply to every
           # target, including the Swift package targets (Firebase,
           # GoogleUtilities, nanopb, ...), which fail with "does not support
