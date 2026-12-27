@@ -83,10 +83,12 @@ jobs:
   signed:
     name: Signed iOS build (skips without Apple secrets)
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select the newest stable Xcode 27 (iOS 27 SDK)
+        run: bash tool/select_xcode27.sh
       - name: Are the Apple secrets present?
         id: gate
         env:
@@ -248,6 +250,20 @@ jobs:
             -exportPath build/ios/ipa \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
           ls -l build/ios/ipa/
+      - name: Check the signed IPA was built with the iOS 27 SDK
+        if: steps.gate.outputs.sign == 'true'
+        working-directory: app/build/ios/ipa
+        run: |
+          set -euo pipefail
+          ipa=$(ls ./*.ipa | head -n1)
+          rm -rf sdkcheck && mkdir sdkcheck
+          unzip -q "$ipa" -d sdkcheck
+          sdk=$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' sdkcheck/Payload/Runner.app/Info.plist)
+          echo "DTSDKName: $sdk"
+          echo "DTXcode: $(/usr/libexec/PlistBuddy -c 'Print :DTXcode' sdkcheck/Payload/Runner.app/Info.plist)"
+          echo "MinimumOSVersion: $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' sdkcheck/Payload/Runner.app/Info.plist)"
+          rm -rf sdkcheck
+          case "$sdk" in iphoneos27*) ;; *) echo "expected iphoneos27.x, got $sdk" >&2; exit 1 ;; esac
       - name: Check the signed IPA
         if: steps.gate.outputs.sign == 'true'
         working-directory: app/build/ios/ipa
