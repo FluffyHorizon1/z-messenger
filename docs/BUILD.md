@@ -92,12 +92,49 @@ npm start            # ws://0.0.0.0:8080
 docker compose up --build
 ```
 
+## Checks
+
+From the repository root, after the Flutter SDK in the table above is on
+`PATH`:
+
+```bash
+python3 tool/dev_check.py
+```
+
+That script resolves `app/` and `protocol/`, then runs the same format check
+CI runs (`dart format --output=none --set-exit-if-changed .`) and the
+repository checks that need no secret, no live host, and no built artifact.
+It prints each command and stops at the first failure. Those checks are
+`check_version_parity.py`, `check_ios_readiness.py`, `check_osv_ignores.py`,
+`check_crypto_pins.py`, `check_audit_scope.py`, `check_workflow.py`,
+`check_windows_notices.py`, `check_blueprints.py`,
+`check_android_data_safety.py`, `check_a11y.py`, `check_test_criteria.py`,
+`check_l10n.py`, `check_relay_url.py`, `check_ga.py`,
+`check_ios_privacy_manifest.py`, and `check_appstore_metadata.py`, plus the
+`test_check_*.py` scripts that cover them. `check_workflow.py` and
+`check_crypto_pins.py` need PyYAML (`python3 -m pip install PyYAML`).
+
+Static analysis is a separate command, the same one CI runs:
+
+```bash
+cd app && flutter analyze --no-fatal-infos
+```
+
+CI also runs `npm audit`, `osv-scanner`, `tool/dry_run_release.py`, and
+`tool/test_release_verify.py`. Those are not part of the fast script.
+
 ## Tests
 
 ```bash
 cd server   && npm test    # relay: auth, RAM queueing, no-disk-writes, spoofing
 cd protocol && dart test   # crypto + a REAL conversation through the Node relay
+cd kt       && npm test    # the transparency log
+cd app      && flutter test --concurrency=1
 ```
+
+CI runs the app suite serially (`--concurrency=1`): several files start a
+relay and several clients, and running them together is what made unrelated
+tests time out on a loaded machine.
 
 CI also attaches line-coverage reports for those suites, the app, and the
 transparency log. See [`COVERAGE.md`](COVERAGE.md) for how to read them and
