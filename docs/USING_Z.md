@@ -132,8 +132,8 @@ add you. They need a handle service, and from version 4.11.0 Z has one set up,
 so Settings › Your handle and the Handle tab under Add contact work. (On a device
 where the handle service has been cleared in developer mode, they say handles
 are not available. Developer mode can also point the handle log and its witness
-at other addresses, and those addresses are not required to be https: whoever
-is on that path can read the requests.) The handle service keeps every handle's
+at other addresses. A remote address has to be https; loopback http is
+allowed for a service on this machine. A remote http address is refused.) The handle service keeps every handle's
 public record for good, and sees the network address a claim or a lookup comes
 from — and, on
 the phone that holds a handle, the address Z reads the handle's record from:
