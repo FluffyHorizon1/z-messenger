@@ -111,7 +111,7 @@ server/     The relay: a zero-knowledge, RAM-only WebSocket server (Node.js),
             with a read-only-filesystem Dockerfile.
 kt/         The key transparency log: an append-only Merkle log with signed
             heads, a mirror and witness tool, and the vectors generator.
-app/        The Flutter application: Android, Windows, Linux, macOS.
+app/        The Flutter application: Android, iOS, Windows, Linux, macOS.
 docs/       Specification, threat model, whitepaper, guides, decision records.
 tool/       Checks that keep the documents honest about the code; they run in CI.
 ```
