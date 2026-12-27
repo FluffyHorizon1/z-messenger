@@ -10,7 +10,7 @@ account is in the repository; the rest is listed below with who does it.
 - `app/ios/`: bundle ID `com.zmessenger.www`, display name **Z**, minimum
   iOS 15.0, Swift Package Manager (no Podfile). The version comes from
   `app/pubspec.yaml`, and `tool/check_version_parity.py` keeps it equal to
-  Android's. Main is 5.1.2 (258).
+  Android's. Main is 5.2.0 (262).
 - CI job **"iOS app (unsigned IPA)"** in `.github/workflows/build.yml` builds
   `flutter build ios --release --no-codesign`, checks that Runner exports the
   four `wg_*` entry points of the WireGuard engine, and uploads
