@@ -1375,13 +1375,12 @@ void main() {
           alice.deviceAssuranceWith(ben.myRid) == DeviceAssurance.hybrid,
       what: 'the signature kept for the list taken once the list installs',
     );
-    // Ben signs his list again each time he sends it, and ML-DSA-65 signing
-    // is hedged, so the broadcast above (or any later re-send) makes new
-    // bytes over the same list at the same version, and one of those can be
-    // the one Alice ends up holding. So what is checked is that the one held
-    // is Ben's own, over the list held: not a byte match with the copy taken
-    // before the broadcast, which failed about half the time locally and in
-    // three CI runs on 3 Dec 2026 (47174376690, 47155722977, 47154870191).
+    // A re-share of the list already signed keeps that signature, so the
+    // bytes held are the ones Ben stored. What is checked here is still
+    // that the one held is Ben's own, over the list held: a byte match
+    // with the copy taken before the broadcast failed about half the time
+    // locally and in three CI runs on 3 Dec 2026 (47174376690, 47155722977,
+    // 47154870191), when every re-send minted a new hedged signature.
     final held = HybridDeviceListSignature.fromJson(
       (jsonDecode((await alice.debugHeldPqListSignature(ben.myRid))!) as Map)
           .cast<String, Object?>(),
@@ -1515,5 +1514,60 @@ void main() {
         reason: 'and asking is limited to a few times a run');
     expect(alice.debugNextPqListVersion(ben.myRid), isNull);
     expect(alice.pqListAlerts[ben.myRid], isNull);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test(
+      're-sharing an unchanged list keeps the signature already made, and '
+      'one that does not verify is re-made at the next start', () async {
+    final (alice, ben, v, held) = await settled('rs1', 'rs2');
+    final signed = (await ben.vault.kvGet('own_list_mlsig'))!;
+    expect(held, signed,
+        reason: 'the premise: the contact holds the signature Ben stored');
+
+    await ben.broadcastMyDeviceList();
+    await readPast(alice, ben, 'after the re-share');
+    expect(await ben.vault.kvGet('own_list_mlsig'), signed,
+        reason: 're-sharing the same list does not mint another signature');
+    expect(await alice.debugHeldPqListSignature(ben.myRid), signed);
+    expect(await heldPqVersion(alice, ben.myRid), v);
+
+    // The repair at start re-makes a signature that does not verify, and
+    // offers that one again. A signature that still verifies is left alone.
+    final list = SignedDeviceList.fromJson(
+      (jsonDecode((await ben.vault.kvGet('own_list_json'))!) as Map)
+          .cast<String, Object?>(),
+    );
+    final stray = await HybridKeyPair.fromSeeds(
+      edSeed: ben.identity.edSeed,
+      mlSeed: randomBytes(32),
+    );
+    final bad = await HybridDeviceListSignature.sign(
+      accountKey: stray,
+      list: list,
+    );
+    final badRaw = jsonEncode(bad.toJson());
+    await ben.vault.kvPut('own_list_mlsig', badRaw, sensitive: false);
+    final ml = (await ben.pqAccountPublic())!;
+    final restarted = await restart(ben);
+    await waitUntil(
+      () => restarted.transport.isConnected,
+      what: 'Ben back online',
+    );
+    await waitFor(() async {
+      final now = await restarted.vault.kvGet('own_list_mlsig');
+      if (now == null || now == badRaw) return false;
+      return HybridDeviceListSignature.fromJson(
+        (jsonDecode(now) as Map).cast<String, Object?>(),
+      ).verifies(list, ml);
+    }, what: "Ben's own list signature verifies under his key again");
+    final repaired = (await restarted.vault.kvGet('own_list_mlsig'))!;
+    expect(repaired, isNot(badRaw));
+    await waitFor(() async {
+      final now = await alice.debugHeldPqListSignature(restarted.myRid);
+      if (now == null) return false;
+      return HybridDeviceListSignature.fromJson(
+        (jsonDecode(now) as Map).cast<String, Object?>(),
+      ).verifies(list, ml);
+    }, what: 'Alice was handed the signature that verifies');
   }, timeout: const Timeout(Duration(minutes: 3)));
 }
