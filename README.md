@@ -119,6 +119,7 @@ tool/       Checks that keep the documents honest about the code; they run in CI
 ## Building and testing
 
 ```bash
+python3 tool/dev_check.py                 # format and the repository checks
 cd server && npm install && npm test      # the relay
 cd protocol && dart pub get && dart test  # the protocol, incl. a real conversation through the relay
 cd kt && npm test                         # the transparency log
@@ -128,7 +129,7 @@ cd app && flutter pub get && flutter test # the app
 `flutter run -d linux` (or `windows`, `macos`, or an attached Android device)
 starts the app from source; on first launch it asks for a display name and a
 relay address. [`docs/BUILD.md`](docs/BUILD.md) has the toolchain versions
-CI uses.
+CI uses, the analyze command, and the checks `tool/dev_check.py` runs.
 
 ## Running your own relay
 
