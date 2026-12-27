@@ -126,10 +126,12 @@ cd kt && npm test                         # the transparency log
 cd app && flutter pub get && flutter test # the app
 ```
 
-`flutter run -d linux` (or `windows`, `macos`, or an attached Android device)
-starts the app from source; on first launch it asks for a display name and a
-relay address. [`docs/BUILD.md`](docs/BUILD.md) has the toolchain versions
-CI uses, the analyze command, and the checks `tool/dev_check.py` runs.
+`flutter run -d linux` (or `windows`, `macos`, an attached Android device,
+or an iOS simulator or device on a Mac) starts the app from source; on first
+launch it asks for a display name and a relay address. An iOS run needs
+`app/native/wgnet/build_ios.sh` first. [`docs/BUILD.md`](docs/BUILD.md) has
+the toolchain versions CI uses, the analyze command, and the checks
+`tool/dev_check.py` runs.
 
 ## Running your own relay
 

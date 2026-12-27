@@ -1,9 +1,11 @@
 # Building Z from source
 
 Z is one Flutter app plus a Node relay and a pure‑Dart crypto library. CI in
-`.github/workflows/build.yml` builds installable artifacts for all four client
-platforms on every push and attaches them to tagged releases; the steps below
-are the same thing by hand.
+`.github/workflows/build.yml` builds installable artifacts for Android,
+Windows, Linux, and macOS on every push and attaches them to tagged releases.
+It also builds an unsigned iOS IPA on every push; that IPA is not a release
+asset, because nothing is signed for TestFlight or the App Store yet. The
+steps below are the same thing by hand.
 
 ## Toolchain
 
@@ -15,6 +17,7 @@ are the same thing by hand.
 | Linux | clang, cmake, ninja, `libgtk-3-dev`, `libsecret-1-dev`, `liblzma-dev` |
 | Windows | Visual Studio 2022 with “Desktop development with C++” |
 | macOS | Xcode 15+ |
+| iOS | a Mac, Xcode, and Go. CI builds with Xcode 27 and the iOS 27 SDK (`tool/select_xcode27.sh`) |
 
 > Note on the Android Gradle toolchain: the repo ships the Flutter‑generated
 > default (AGP 9.0.1 / Gradle 9.1.0). If you build on a machine that cannot
@@ -34,10 +37,19 @@ flutter build apk --release --split-per-abi   # smaller per-ABI APKs
 flutter build linux   --release        # → build/linux/x64/release/bundle/
 flutter build windows --release        # → build/windows/x64/runner/Release/
 flutter build macos   --release        # → build/macos/Build/Products/Release/
+
+# iOS, on a Mac. The engine has to be built first: without
+# app/native/wgnet/build_ios.sh the wg_* symbols are absent and the app
+# dials the relay directly. The result is unsigned.
+(cd native/wgnet && go mod download)
+native/wgnet/build_ios.sh
+flutter build ios --release --no-codesign   # → build/ios/iphoneos/Runner.app
 ```
 
 Run locally during development with `flutter run -d linux`
-(or `windows`, `macos`, or an attached Android device).
+(or `windows`, `macos`, an attached Android device, or an iOS simulator
+or device on a Mac). The iOS run needs the same `build_ios.sh` step first.
+Signing, TestFlight, and the App Store are in [`IOS_RELEASE.md`](IOS_RELEASE.md).
 
 `flutter build linux` downloads mimalloc's source from GitHub during the build
 (a step of `media_kit_libs_linux`); it is compiled but nothing in Z links it.
