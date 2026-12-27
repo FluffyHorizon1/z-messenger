@@ -2075,7 +2075,35 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
   /// nothing on screen, and so tells no listener. The handle service keeps
   /// its own record of the ones that came through the handle (§21.8), which
   /// a backup carries; it is marked too.
-  Future<void> markRequestsSeen() async {
+  Future<void>? _requestsSeenWrite;
+
+  /// The write [markRequestsSeen] last started and that has not finished.
+  /// A later call returns once those requests are already in the seen set,
+  /// before the first write has stored `requests_meta`, so a test waits on
+  /// this future rather than calling [markRequestsSeen] again.
+  @visibleForTesting
+  Future<void> get requestsSeenWrite =>
+      _requestsSeenWrite ?? Future<void>.value();
+
+  Future<void> markRequestsSeen() {
+    final write = _markRequestsSeen();
+    // Keep the unfinished write. A second call finds nothing unseen and
+    // returns before the first has stored it.
+    if (_requestsSeenWrite == null) {
+      _requestsSeenWrite = write;
+      // whenComplete would surface the same error on a second future that
+      // nobody awaits. Clear the slot on either outcome and leave the error
+      // on [write], which the caller already has.
+      write.then((_) {
+        if (identical(_requestsSeenWrite, write)) _requestsSeenWrite = null;
+      }, onError: (_) {
+        if (identical(_requestsSeenWrite, write)) _requestsSeenWrite = null;
+      });
+    }
+    return write;
+  }
+
+  Future<void> _markRequestsSeen() async {
     // The Requests screen schedules this from a post-frame callback and does
     // not await it. The vault can close first — the screen is taken down, a
     // lock does the same — and the write then fails with SQLite's "database

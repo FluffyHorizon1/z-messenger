@@ -501,10 +501,11 @@ void main() {
         // markRequestsSeen() again would not wait for that write either: the
         // first call has already added the request to the seen set, so a
         // second call finds nothing unseen and returns before the first has
-        // stored it. Wait for the stored requests_meta itself, so tearDown
-        // does not close the vault under the write.
+        // stored it. Wait for that write, then for the stored requests_meta
+        // itself, so tearDown does not close the vault under the write.
         await tester.pumpWidget(const SizedBox());
         await tester.pump();
+        await svc.requestsSeenWrite;
         await untilAsync(tester, () async {
           final stored = await svc.vault.kvGet('requests_meta');
           if (stored == null) return false;

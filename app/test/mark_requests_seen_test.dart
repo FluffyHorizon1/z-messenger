@@ -4,7 +4,9 @@
 // does not await it, so tear-down can close the database under the write.
 //
 //   1. a closed vault returns normally;
-//   2. any other database error still throws.
+//   2. any other database error still throws;
+//   3. a second call returns before the first write has stored the mark,
+//      and requestsSeenWrite is the future that waits for that store.
 import 'dart:convert';
 import 'dart:io';
 
@@ -112,4 +114,21 @@ void main() {
     // Opening a vault and a service does real key work; under a loaded
     // runner that can outlast the default 30 s.
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      '3. requestsSeenWrite finishes the store a second call does not wait for',
+      () async {
+    final svc = await open();
+    await oneRequest(svc);
+    final first = svc.markRequestsSeen();
+    // The first call has already put the request in the seen set, so this
+    // returns before requests_meta is stored.
+    await svc.markRequestsSeen();
+    await svc.requestsSeenWrite;
+    await first;
+    final stored = await svc.vault.kvGet('requests_meta');
+    expect(stored, isNotNull);
+    final seen = (jsonDecode(stored!) as Map)['seen'] as List?;
+    expect(seen, isNotEmpty);
+  });
 }
