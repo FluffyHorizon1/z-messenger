@@ -258,11 +258,11 @@ provisioning, a system VPN consent prompt, and App Store review as a VPN app
 (Guideline 5.4), all for a capability Z does not want. The in-process engine
 needs none of that and builds with `--no-codesign`.
 
-Release builds keep the prototype off on iOS too (`kWgIsRelease`), and the
-managed release tunnel is Android-only for now. Not yet
-done: a run on a real device and a measurement of the engine's memory and
-battery cost in the iOS app lifecycle (the engine stops when iOS suspends the
-app, and the tunnel comes back on resume, as on Android).
+Release builds keep the prototype off on iOS too (`kWgIsRelease`). The
+managed release tunnel is on for Android and iOS (`wgManagedPlatform`).
+Not yet done: a run on a real device and a measurement of the engine's
+memory and battery cost in the iOS app lifecycle (the engine stops when
+iOS suspends the app, and the tunnel comes back on resume, as on Android).
 
 ## Gaps and risks
 
