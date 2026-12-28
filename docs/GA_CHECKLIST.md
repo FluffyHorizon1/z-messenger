@@ -181,10 +181,11 @@ opaque cover hides it in the app switcher; `ScreenGuard.swift`), and the
 client side of universal links for invites (`DeepLinkBridge.swift` answers
 `z/deeplink`, and `Runner.entitlements` names the Associated Domains of the
 two hosts Android's App Link filter names). CI compiles all of it; none has
-yet run on a device, and universal links also need the
-`apple-app-site-association` file on each host, which needs the Apple Team
-ID. APNs push is built and switched off until a key is supplied: the app
-registers with Apple through `z/push` (`PushBridge.swift`; no Firebase on
+yet run on a device. The `apple-app-site-association` file is already served
+on zmessengers.com and www.zmessengers.com and names
+`Y2D8DJWNU9.com.zmessenger.www`. APNs push is built and switched off until a
+key is supplied: the app registers with Apple through `z/push`
+(`PushBridge.swift`; no Firebase on
 iOS, so it still links Firebase but never starts it and needs no
 `GoogleService-Info.plist`) and hands the relay its token as
 `apns-production` or `apns-sandbox`; the relay sends one fixed, content-free
@@ -193,9 +194,9 @@ iOS, so it still links Firebase but never starts it and needs no
 `APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` are set
 (`docs/dev/apns.md`). Still open before 1.0 "on iOS": a real-iPhone run of
 Keychain, push and the WireGuard engine (6.1), confirmation that a signed
-build is in TestFlight (6.2), the APNs key on the relay, universal-link
-AASA files, screenshots, and App Store review. Signing itself is no longer
-the missing piece: the gated workflow has already produced a signed IPA.
+build is in TestFlight (6.2), the APNs key on the relay, screenshots, and
+App Store review. Signing itself is no longer the missing piece: the gated
+workflow has already produced a signed IPA.
 That engine is now built for iOS: `build_ios.sh` in
 `app/native/wgnet` packages it as `wgnet.xcframework` (a static archive,
 git-ignored), Runner links it in, and `dart:ffi` finds the `wg_*` symbols with
