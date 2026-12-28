@@ -88,7 +88,7 @@ seen on that device. Simulator runs and unsigned CI do not close 6.1.
 |---|---|---|---|
 | 6.2.1 | Unsigned CI stays green, and does not need signing secrets | Done | The "iOS app (unsigned IPA)" job on `main` |
 | 6.2.2 | TestFlight workflow is ready to sign once the Apple secrets exist | Done | `.github/workflows/ios-testflight.yml` on `xcode-27`; `tool/ios_testflight_gate.sh`; a signed `z-ios-signed` IPA built with `iphoneos27.2` |
-| 6.2.3 | Hand-started upload to App Store Connect | Upload of 5.2.0 (262) accepted on 26 Dec 2026; processing and tester install still need a person in App Store Connect | Workflow log "UPLOAD SUCCEEDED"; the build appearing in TestFlight |
+| 6.2.3 | Hand-started upload to App Store Connect | Upload of 5.2.0 (262) accepted on 26 Dec 2026 (`UPLOAD SUCCEEDED`, delivery UUID `597ed776-e920-4c24-976b-7c782ddfb105`). That IPA was built with the iOS 26.5 SDK; Apple warned that from April 2027 uploads must use the iOS 27 SDK. Processing and tester install still need a person in App Store Connect | Workflow log "UPLOAD SUCCEEDED"; the build appearing in TestFlight |
 | 6.2.4 | Internal testers can install from TestFlight | Open until a person confirms the processed build | The build listed for testers in App Store Connect |
 
 6.2 is done when 6.2.4 is true. This repository change does not upload
@@ -99,13 +99,13 @@ another build and does not change testers, tracks or store listing.
 | # | Step | Who |
 |---|------|-----|
 | 1 | Enrol SCS in the **Apple Developer Program as an organisation**. Done: Secured Cyber Solutions Limited. | Finnian / Mort |
-| 2 | Note the **Team ID** (Membership details). Needed for AASA and APNs. | Whoever holds the account |
+| 2 | Note the **Team ID** (Membership details). The public AASA file names `Y2D8DJWNU9.com.zmessenger.www`. | Whoever holds the account |
 | 3 | Register the App ID `com.zmessenger.www` with **Push Notifications** and **Associated Domains**. The App Store profile used on 26 Dec 2026 is named for push. | Account holder |
 | 4 | Apple Distribution certificate and App Store profile in GitHub secrets. Present: a signed IPA has already been produced. | Account holder |
 | 5 | App Store Connect app record for `com.zmessenger.www`. An upload was accepted, so the record exists. | Account holder |
 | 6 | Confirm the 26 Dec 2026 upload finished processing and is installable from TestFlight. | Someone with App Store Connect |
 | 7 | Real-iPhone run: Keychain / Secure Enclave, APNs wake, invite links, WireGuard engine. This is the 6.1 DoD. | Someone with an iPhone |
-| 8 | APNs key for the relay (`docs/dev/apns.md`), and `apple-app-site-association` on zmessengers.com and www.zmessengers.com naming `TEAMID.com.zmessenger.www`. | Account holder; website file after the Team ID is known |
+| 8 | APNs key for the relay (`docs/dev/apns.md`). The `apple-app-site-association` file is already on zmessengers.com and www.zmessengers.com and names `Y2D8DJWNU9.com.zmessenger.www`. | Account holder for the APNs key |
 | 9 | App Store listing: text, URLs and App Privacy draft are in `app/distribution/appstore/`. Age rating: 17+. Still needed: screenshots for the required iPhone and iPad sizes, taken from an iOS build. | Owner approves the draft; screenshots need a Mac/Simulator or the signed build |
 | 10 | **Review notes**: drafted in `app/distribution/appstore/metadata/review_information/notes.txt`. The review contact is Finnian Bond; the phone number is set in App Store Connect and is not kept in the repository. | Owner approves |
 | 11 | **Export compliance.** Decided by the owner on 25 Dec 2026: standard encryption only (exempt). `Info.plist` sets `ITSAppUsesNonExemptEncryption` to false. | Done in the repo |
