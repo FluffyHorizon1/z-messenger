@@ -4,8 +4,8 @@ Z is one Flutter app plus a Node relay and a pure‑Dart crypto library. CI in
 `.github/workflows/build.yml` builds installable artifacts for Android,
 Windows, Linux, and macOS on every push and attaches them to tagged releases.
 It also builds an unsigned iOS IPA on every push; that IPA is not a release
-asset, because nothing is signed for TestFlight or the App Store yet. The
-steps below are the same thing by hand.
+asset. Signing and TestFlight are a separate hand-started workflow
+(`docs/IOS_RELEASE.md`). The steps below are the same unsigned build by hand.
 
 ## Toolchain
 
