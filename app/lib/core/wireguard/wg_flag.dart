@@ -82,7 +82,7 @@ bool wgPrototypeEnabled({
 /// wgnet.xcframework (app/native/wgnet/build_ios.sh) and found with
 /// DynamicLibrary.process(); no NetworkExtension is involved. A build
 /// without it simply has no symbols, and the app dials the relay directly.
-/// The managed (release) tunnel is Android-only for now: see
+/// The managed (release) tunnel ships on Android and iOS: see
 /// [wgManagedPlatform].
 /// [operatingSystem] is Platform.operatingSystem.
 bool wgPlatformSupported(String operatingSystem) => true;

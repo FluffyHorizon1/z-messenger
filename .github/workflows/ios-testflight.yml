@@ -2,11 +2,11 @@ name: ios-testflight
 
 # Signed iOS build for TestFlight / the App Store, gated on Apple secrets.
 #
-# If any signing secret is missing, the run ends green after saying which
+# If any signing secret is missing, every run ends green after saying which
 # secret NAMES are missing (tool/ios_testflight_gate.sh). Nothing here runs
-# on a tag or a push, and nothing is uploaded unless a person starts the
-# run by hand and ticks "upload". The unsigned build check stays in
-# build.yml ("iOS app (unsigned IPA)") and must stay green.
+# on a tag or a push, and nothing is uploaded unless a person starts the run
+# by hand and ticks "upload". The unsigned build check stays in build.yml
+# ("iOS app (unsigned IPA)") and does not read these secrets.
 #
 # Secrets (repository or environment):
 #   IOS_DIST_CERT_P12_BASE64            Apple Distribution certificate + key, .p12, base64
@@ -16,6 +16,9 @@ name: ios-testflight
 #   APP_STORE_CONNECT_API_KEY_P8_BASE64 App Store Connect API key (.p8), base64
 #   APP_STORE_CONNECT_KEY_ID            its Key ID
 #   APP_STORE_CONNECT_ISSUER_ID         the issuer ID
+#   ZWG_SERVER_PUBKEY, ZWG_PROVISION_URL, ZWG_ENDPOINT
+#                                       managed WireGuard exit; the first two
+#                                       are required once signing starts
 # See docs/IOS_RELEASE.md.
 
 on:
@@ -29,7 +32,9 @@ on:
     paths:
       - '.github/workflows/ios-testflight.yml'
       - 'tool/ios_testflight_gate.sh'
+      - 'tool/test_ios_testflight_gate.sh'
       - 'tool/check_ios_privacy_manifest.py'
+      - 'tool/select_xcode27.sh'
       - 'app/ios/**'
       - 'docs/IOS_RELEASE.md'
 
@@ -56,28 +61,7 @@ jobs:
       - name: Privacy manifest is present, bundled and consistent
         run: python3 tool/check_ios_privacy_manifest.py
       - name: Gate skips cleanly with no secrets, and never uploads unasked
-        run: |
-          set -euo pipefail
-          out=$(mktemp)
-          GITHUB_OUTPUT=$out bash tool/ios_testflight_gate.sh
-          grep -qx 'sign=false' $out && grep -qx 'upload=false' $out
-          : > "$out"
-          GITHUB_OUTPUT=$out IOS_DIST_CERT_P12_BASE64=x IOS_DIST_CERT_PASSWORD=x \
-            IOS_PROVISION_PROFILE_BASE64=x APPLE_TEAM_ID=x UPLOAD_REQUESTED=false \
-            APP_STORE_CONNECT_API_KEY_P8_BASE64=x APP_STORE_CONNECT_KEY_ID=x \
-            APP_STORE_CONNECT_ISSUER_ID=x bash tool/ios_testflight_gate.sh
-          grep -qx 'sign=true' $out && grep -qx 'upload=false' $out
-          : > "$out"
-          GITHUB_OUTPUT=$out IOS_DIST_CERT_P12_BASE64=x IOS_DIST_CERT_PASSWORD=x \
-            IOS_PROVISION_PROFILE_BASE64=x APPLE_TEAM_ID=x UPLOAD_REQUESTED=true \
-            bash tool/ios_testflight_gate.sh
-          grep -qx 'sign=true' $out && grep -qx 'upload=false' $out
-          : > "$out"
-          GITHUB_OUTPUT=$out IOS_DIST_CERT_P12_BASE64=x IOS_DIST_CERT_PASSWORD=x \
-            IOS_PROVISION_PROFILE_BASE64=x APPLE_TEAM_ID=x UPLOAD_REQUESTED=true \
-            APP_STORE_CONNECT_API_KEY_P8_BASE64=x APP_STORE_CONNECT_KEY_ID=x \
-            APP_STORE_CONNECT_ISSUER_ID=x bash tool/ios_testflight_gate.sh
-          grep -qx 'sign=true' $out && grep -qx 'upload=true' $out
+        run: bash tool/test_ios_testflight_gate.sh
 
   signed:
     name: Signed iOS build (skips without Apple secrets)
@@ -193,9 +177,8 @@ jobs:
             echo "ZWG_SERVER_PUBKEY and ZWG_PROVISION_URL secrets are required for a TestFlight build." >&2
             exit 1
           fi
-          # Build 260 (5.1.3) is in App Store review, so every TestFlight
-          # upload is numbered above it: the pubspec build number, or 261
-          # when the pubspec is still at 260 or lower.
+          # Keep every TestFlight upload above build 260: the pubspec build
+          # number, or 261 when the pubspec is still at 260 or lower.
           base=$(sed -n 's/^version: *[0-9][0-9.]*+\([0-9][0-9]*\).*$/\1/p' pubspec.yaml)
           if [ -z "$base" ]; then echo "cannot read the build number from pubspec.yaml" >&2; exit 1; fi
           if [ "$base" -le 260 ]; then IOS_BUILD_NUMBER=261; else IOS_BUILD_NUMBER=$base; fi
