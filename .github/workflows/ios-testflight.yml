@@ -2,14 +2,13 @@ name: ios-testflight
 
 # Signed iOS build for TestFlight / the App Store, gated on Apple secrets.
 #
-# Until the Apple Developer account exists none of the secrets below are set,
-# and every run ends green after saying which secret NAMES are missing
-# (tool/ios_testflight_gate.sh). Nothing here runs on a tag or a push, and
-# nothing is uploaded unless a person starts the run by hand and ticks
-# "upload". The unsigned build check stays in build.yml ("iOS app (unsigned
-# IPA)").
+# If any signing secret is missing, the run ends green after saying which
+# secret NAMES are missing (tool/ios_testflight_gate.sh). Nothing here runs
+# on a tag or a push, and nothing is uploaded unless a person starts the
+# run by hand and ticks "upload". The unsigned build check stays in
+# build.yml ("iOS app (unsigned IPA)") and must stay green.
 #
-# Secrets (repository or environment), none of which exist yet:
+# Secrets (repository or environment):
 #   IOS_DIST_CERT_P12_BASE64            Apple Distribution certificate + key, .p12, base64
 #   IOS_DIST_CERT_PASSWORD              its password
 #   IOS_PROVISION_PROFILE_BASE64        App Store provisioning profile for com.zmessenger.www, base64

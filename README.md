@@ -95,6 +95,7 @@ normative one is [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 | [`docs/adr/`](docs/adr/) | the decisions that shaped the security model, with their reasoning |
 | [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | running your own relay, and your own transparency log |
 | [`docs/BUILD.md`](docs/BUILD.md) · [`docs/WINDOWS.md`](docs/WINDOWS.md) | building from source |
+| [`docs/IOS_MILESTONES.md`](docs/IOS_MILESTONES.md) · [`docs/IOS_RELEASE.md`](docs/IOS_RELEASE.md) | iOS 6.1 / 6.2 milestones, TestFlight, and the App Store checklist |
 | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | libmpv and FFmpeg in the Windows build, and the source offer |
 | [`docs/REPRODUCIBLE_BUILDS.md`](docs/REPRODUCIBLE_BUILDS.md) · [`docs/PROVENANCE.md`](docs/PROVENANCE.md) | checking that a release is what the source says |
 | [`docs/GA_CHECKLIST.md`](docs/GA_CHECKLIST.md) | what 1.0 requires and where each condition stands |

@@ -23,7 +23,7 @@ Each milestone below has a **DoD** (definition of done) that names the proof.
 | 3 Store distribution | **3.1 ✅ live on Google Play** · 3.4 ✅ · 3.2 dropped · 3.3 ⏳ · **3.5 Play Console recommendations ✅** (16 KB pages, edge-to-edge; bitmap/PiP items assessed) | the Play listing, `app/tool/check_16k.sh` in CI, `zmessengers.com` landing + privacy page |
 | 4 Scale & observability | 4.2/4.3/4.4 ✅ · 4.1 dropped (no telemetry by design) · queue caps refuse rather than evict, in RAM and Redis mode alike (R22, `docs/ROADMAP_8_15.md` revision 38) | `/metrics`, windowed paging, two-relay HA test in CI, `server/test/queue_caps.test.js` |
 | 5 Independent audit | **5.1 ✅ done** · 5.2 scope ✅ (engagement ⛔ external) · 5.3 ⏳ | `docs/PROTOCOL.md` (frozen v1 + v2), `docs/vectors/`, three verifiers in CI, `docs/AUDIT_SCOPE.md` |
-| 6 iOS | scaffolded, not shipped (G7) | `app/ios/` is in the tree; CI builds an unsigned IPA. Signing, TestFlight, and the App Store still need an Apple developer account |
+| 6 iOS | signed upload done; not shipped (G7) | Unsigned CI is green. App Store Connect accepted a signed upload on 26 Dec 2026. Device TestFlight, APNs on a phone, and the App Store are still open. Milestones: `docs/IOS_MILESTONES.md` |
 | 8 Message interactions | **✅ complete** — 8.1a replies · 8.1b reactions · 8.1c edit / delete-for-everyone / forward | `replies_test.dart` (13 cases incl. the group authorship abuse test), `docs/vectors/v1/inner_messages.json`, PROTOCOL §6.4–6.6 |
 | 9–15 | see `docs/ROADMAP_8_15.md` — **9, 10, 11, 13, 14, 15 done** except the externally gated items; 11's log is **deployed at `kt.zmessengers.com` and pinned by the shipped app** (`adr/0006` says what "live" means) — its witness runs under another person's account and is pinned since 2026‑10‑17 (G3); 12 (calls) waits on ADR 0005 | `docs/GA_CHECKLIST.md` is the live GA answer |
 | 16 | **✅ complete** — 16.1 sealed sender now holds against the relay process, not only its stored data (`adr/0007`, R21) · 16.2 pattern study: jitter and cover traffic measured against a relay that clusters by timing, and rejected with the numbers (`THREAT_MODEL.md` R18/R19) · 16.3 federation decided as client-to-many-relays and deferred (`adr/0008`) | `anonymous_sender_test.dart`, `server/test/sealed.test.js`, `server/bench/patterns.js` |
@@ -32,7 +32,7 @@ Each milestone below has a **DoD** (definition of done) that names the proof.
 | 18 Device lists sign ratchet keys | 18.5–18.7 done (4.2.0); 18.4 done (4.2.1) — the dormant hybrid certificate retired (`adr/0031`); 18.7's proofs reaching the transparency log done (4.3.1); 18.6's claim withheld per device landed, not released | `adr/0017`/`adr/0022`/`adr/0029`/`adr/0031`, PROTOCOL §3.7, `devlist_capability_test.dart`, `device_cert_pop_test.dart`; closes P1-2, P1-3, P1-4's first-come half (R42) |
 | 19 Transparency witness | pinned (G3) | mirror/witness built (34); run under another person's account and pinned by the app since 2026‑10‑17 (`kt_witness_test.dart` 10); Settings says when it last agreed with the log, or that it has gone quiet (`kt_witness_test.dart` 11–13) |
 | 20 Calls | designed | `adr/0005`; media path undecided |
-| 21 iOS | scaffolded, not shipped (G7) | `app/ios/` is committed and CI builds it unsigned; signing and the App Store still need an Apple account |
+| 21 iOS | signed upload done; not shipped (G7) | Unsigned CI green; App Store Connect accepted a signed upload on 26 Dec 2026. Device TestFlight and the App Store are still open (`docs/IOS_MILESTONES.md`) |
 | 22 GA | not ready | `docs/GA_CHECKLIST.md`: G1, G3, G7 open |
 | 23 Groups | ✅ done (23.4–23.5 in 4.2.0) | `adr/0019`/`adr/0020`/`adr/0030`, `group_roles_test.dart`, `group_invite_link_test.dart`, `group_timers_test.dart`; closes P1-11, the group P2s |
 | 24 Desktop | ✅ done (24.1, 24.3, 24.4); 24.2/24.5 gated | `adr/0013`/`adr/0014`/`adr/0018`, `desktop_startup_test.dart`, `update_check_test.dart`; closes P1-18 |
@@ -211,8 +211,11 @@ The codebase is Flutter, so iOS is "mostly config + platform testing," but it's
 real work: Keychain integration, APNs push, App Store review, sandbox quirks.
 
 - **6.1 iOS target + Keychain vault + APNs.** **DoD:** running on a real iPhone,
-  push working.
-- **6.2 App Store submission.** **DoD:** in TestFlight.
+  push working. Milestone list: `docs/IOS_MILESTONES.md`. Unsigned CI (6.1.1)
+  is done; the device run is not.
+- **6.2 TestFlight.** **DoD:** in TestFlight. Milestone list:
+  `docs/IOS_MILESTONES.md`. A signed IPA was uploaded on 26 Dec 2026; a
+  TestFlight install on a real iPhone is still the proof.
 
 ## Phase 7 — Feature depth · ongoing, post-launch
 
@@ -429,7 +432,7 @@ fix.
 
 **GA gates** (`docs/GA_CHECKLIST.md`, the live answer): G1 external audit ❌,
 G2 outside rebuild ⚠️, G3 witnessed transparency ❌, G4 backup ✅, G5
-multi-device ✅, G6 threat model ✅, G7 every platform ❌ (iOS is scaffolded, not shipped), G8
+multi-device ✅, G6 threat model ✅, G7 every platform ❌ (iOS is not shipped), G8
 accessibility ✅, G9 localisation ✅. Phases that move a gate say so.
 
 ### Phases 18–27 — the existing plan
@@ -442,7 +445,7 @@ people or a decision from you.
 | 18 Device lists sign ratchet keys | 18.5–18.7 done (4.2.0), 18.4 (4.2.1) and the 18.7 log fix (4.3.1); the 18.6 per-device claim landed, not released | `sig2` over ratchet keys (3.6.1), ML-DSA over membership (3.7.8), the v2-only reader (3.9.9); 18.5–18.6 move each account to v2-only signing once every reader has said it can read one (`adr/0029`, PROTOCOL §3.7), and — landed after 4.2.0 — withhold its claim from each device that has not, not only from a contact none of whose devices has; 18.7 proof of possession in device certificates (`adr/0022`), and — landed after 4.2.0 — in the copy of a list the transparency log takes, so a contact that reads the list from the log cannot lose a proven device to a first-come claim; 18.4 the dormant hybrid certificate retired, the list signature being how v3 binds devices (`adr/0031`) | — | P1-2, P1-3, P1-4's first-come half (R42) |
 | 19 Transparency witness | Pinned (2026‑10‑17) | Mirror and witness code; the "witness ahead" false fork fixed (phase 34); a witness run under another person's account, pinned in the app and carried by every release since 4.4.2; Settings saying when it last agreed, or has gone quiet | G3's last condition | G3 |
 | 20 Calls | Designed | `adr/0005` | Your decision on the media path | — |
-| 21 iOS | Scaffolded, not shipped | `app/ios/` is committed; CI builds an unsigned IPA | Signing, TestFlight, and the App Store (Apple account) | G7 |
+| 21 iOS | Signed upload done; not shipped | Unsigned CI green; App Store Connect accepted a signed upload on 26 Dec 2026 | Device TestFlight, APNs on a phone, App Store (`docs/IOS_MILESTONES.md`) | G7 |
 | 22 GA | Not ready | G4–G6, G8, G9 met | G1 audit, G2 outside rebuild, G3's last condition, G7 iOS | — |
 | 23 Groups | Done (23.4–23.5 in 4.2.0) | 23.1 rename, 23.1b roles, 23.2 durable files, 23.3 invite links; 23.4 disappearing messages and 23.5 a leaver who stays gone (`adr/0030`) | — | P1-11, the group P2s |
 | 24 Desktop | Mostly done | 24.1 Linux starts without system libmpv, 24.3 QR images, 24.4 update-notice links (`adr/0013`, `adr/0018`, `adr/0014`) | 24.2 user-presence binding (needs a Mac), 24.5 signed Windows/macOS builds | P1-18, the desktop P2s |

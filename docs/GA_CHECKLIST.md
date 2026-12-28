@@ -25,7 +25,7 @@ nobody outside the project.
 | G4 | Encrypted backup and restore | ✅ |
 | G5 | Multi-device | ✅ |
 | G6 | Published threat model | ✅ |
-| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS is scaffolded, not shipped** |
+| G7 | Platform completion (Android, iOS, Windows, macOS, Linux) | ❌ **iOS is not shipped** |
 | G8 | Accessibility | ✅ for the checks that exist; see the caveat |
 | G9 | Localization | ✅ English and Spanish; see the caveat |
 
@@ -167,20 +167,21 @@ for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 
 ### G7 — Platform completion ❌
 
-Android, Windows, macOS and Linux build and ship. **iOS is scaffolded, not
-shipped.** `app/ios/` exists (bundle ID `com.zmessenger.www`, iOS 15+) and CI
-builds an unsigned IPA (`z-ios-unsigned`, never a release asset), but nothing
-is signed, on TestFlight or in the App Store. The iOS app now carries a
-1024 px App Store icon (opaque, drawn from vector geometry by
-`tool/ios_icon/render_ios_icon.py`), the `z/screen` channel (the window is
-hosted in a secure canvas so screenshots and recordings leave it out, and an
-opaque cover hides it in the app switcher; `ScreenGuard.swift`), and the
-client side of universal links for invites (`DeepLinkBridge.swift` answers
-`z/deeplink`, and `Runner.entitlements` names the Associated Domains of the
-two hosts Android's App Link filter names). CI compiles all of it; none has
-yet run on a device, and universal links also need the
-`apple-app-site-association` file on each host, which waits for the Apple Team
-ID. APNs push is built and switched off until a key is supplied: the app
+Android, Windows, macOS and Linux build and ship. **iOS is not shipped.**
+`app/ios/` exists (bundle ID `com.zmessenger.www`, iOS 15+) and CI builds an
+unsigned IPA (`z-ios-unsigned`, never a release asset). App Store Connect
+accepted a signed upload on 26 Dec 2026; that is not a device TestFlight
+install and not an App Store release. Milestones: `docs/IOS_MILESTONES.md`.
+The iOS app now carries a 1024 px App Store icon (opaque, drawn from vector
+geometry by `tool/ios_icon/render_ios_icon.py`), the `z/screen` channel (the
+window is hosted in a secure canvas so screenshots and recordings leave it
+out, and an opaque cover hides it in the app switcher; `ScreenGuard.swift`),
+and the client side of universal links for invites (`DeepLinkBridge.swift`
+answers `z/deeplink`, and `Runner.entitlements` names the Associated Domains
+of the two hosts Android's App Link filter names). CI compiles all of it;
+none has yet run on a device. The `apple-app-site-association` file is
+already on www.zmessengers.com and names `Y2D8DJWNU9.com.zmessenger.www`.
+APNs push is built and switched off until a key is supplied: the app
 registers with Apple through `z/push` (`PushBridge.swift`; no Firebase on
 iOS, so it still links Firebase but never starts it and needs no
 `GoogleService-Info.plist`) and hands the relay its token as
@@ -188,10 +189,10 @@ iOS, so it still links Firebase but never starts it and needs no
 "New message" alert over HTTP/2 with an ES256 provider token
 (`server/apns.js`, no new dependency) and stays off until `APNS_KEY_P8` or
 `APNS_KEY_PATH`, `APNS_KEY_ID` and `APNS_TEAM_ID` are set
-(`docs/dev/apns.md`). Still open before 1.0 "on iOS": signing and App Store
-Connect (the maintainer's), the APNs key and a provisioning profile with the
-Push Notifications capability, a device run of push, and a device run of
-the WireGuard engine. That engine is now built for iOS: `build_ios.sh` in
+(`docs/dev/apns.md`). Still open before 1.0 "on iOS": a TestFlight install
+on a real iPhone, a device run of push, a device run of the WireGuard
+engine, and the App Store release. Signing and one App Store Connect upload
+already succeeded on 26 Dec 2026. That engine is now built for iOS: `build_ios.sh` in
 `app/native/wgnet` packages it as `wgnet.xcframework` (a static archive,
 git-ignored), Runner links it in, and `dart:ffi` finds the `wg_*` symbols with
 `DynamicLibrary.process()`. CI builds it on every iOS run and checks that the
