@@ -153,25 +153,7 @@ relay.
 | **The handle log's operator** (phase 38, `adr/0015`) — only if you claim a handle or look one up: the handle log runs at `handles.zmessengers.com`, and builds from 4.11.0 pin it; earlier builds had none set and contacted none | At a claim and at every change to it (pause, resume, a new inbox, the work per request, giving it up, a recovery): the handle's record — its owner key, its introduction mailbox's two keys (none while paused), the work a request costs, the recovery commitment, and on a recovery the recovery key and its signature — signed by the owner key, under a 32‑byte label derived from the handle by Argon2id. The handle itself is never sent, but anyone who guesses it can compute the label. The log serves every record to anyone, with the hour it was accepted, keeps them for good, and stores nothing it does not serve; its signed heads change as it grows, so anyone polling the log learns when each record arrived, to how often they poll. At every lookup — finding someone, checking a name is free, and checking your own handle when its screen opens, before every change and, on the device that holds it, before each read of its inbox — up to four buckets of labels, the one asked about in one of them and the others decoys the app derives from it with a key of its own (so the same handle asks the same buckets again), each holding 32 to 64 labels by the app's own count rather than the log's say‑so — or, while the app counts fewer than 64 labels, one bucket holding every label in it — not which (`PROTOCOL.md` §21.8); and, at the first lookup or when the log refuses a bucket as too large, a few buckets drawn at random, to count. With a witness configured, the proof between a lookup's head and the witness's; and since 2026‑10‑20, while the head of a lookup you sent a request on is kept, the proofs from it, or from a later head shown to extend it, to the head each later lookup ends with and to the witness's record — at most 20 at one lookup, normally none or one — whose first size is one this device holds and a lookup's own check does not ask: the kept head's own size tells the operator that a request was sent on the lookup that showed that head, roughly when, and that this is the device it was shown to; the size of a later head standing in for it, the head of an earlier lookup that may have sent nothing, links that lookup to this one while a head is kept, and says nothing of a request sent on it; and while the operator withholds one, the device asks again for the size the operator chose, at most every ten minutes for up to 30 days, from whatever address it has then, which links those addresses to one another (`THREAT_MODEL.md` R49). The same proofs, and a request for the log's head, come at a kept head's two checks of its own — at a moment drawn 20 to 30 minutes after the request was sent and again about 30 days after it, each 3 to 30 seconds after the app is next in front then, and, while a check gets no answers, again at most every ten minutes in front for a day of such moments: their `first=` tells the operator that a request was sent about that long before, and links the device's address at the lookup to its address at each check (R49). Each of these from your IP address. Your account's key and your own mailbox are in none of it | A handle has to resolve to something a stranger can address, and the owner rule needs a log anyone can check (`adr/0015`) | Yes — handles are opt‑in, and nothing goes to the handle log until you claim one or look one up. Settings › Developer mode, then Handle service, points the app at a self‑hosted one. A remote developer-mode address, and the witness address beside it, have to be https; loopback http is allowed for a service on this machine |
 | **The handle log's witness** (2026‑10‑19) — a witness runs at `handle-witness.zmessengers.com`, and builds from 4.11.0 pin it (earlier builds contacted none); one can also be set in Settings | At a lookup, a request for the witness's one record, from your IP address: at most one a lookup, and none for ten minutes after one that verified (the app holds it in memory only, so the first lookup after a restart asks again), so its host learns the address and the moment of the first lookup in each ten minutes, and of the first after each restart — finding someone, checking a name is free, recovering a handle, and, on the device that holds your handle, the reads of your own record when its screen opens, before every change and before each read of its inbox, which comes a few seconds after the app comes to the front and then every 15 minutes or so while it stays there: so the witness's host learns roughly when that device is in front, as the handle log's operator does. Nothing about which handle: the record is the same for every client. And while the head of a lookup you sent a request on is kept and undecided, the record twice more at most, each time fetched afresh, once for every such head: 3 to 30 seconds after the app is in front at a moment drawn 20 to 30 minutes after the request, and again about 30 days after it — and, while a check gets no answers, again at most every ten minutes in front, for a day of such moments — so the witness's host learns that an address fetched the record about 20 to 30 minutes, or 30 days, after a handle request was sent. Nothing on a timer of its own while no such head is kept | The witness is how a handle log showing one reader a history the witness did not see is caught: a head its record contradicts, or one the log will not prove consistent with it. A history that departs after the witness's latest co‑signed head passes the first lookup it is shown at, and is caught after the fact once a request was sent on it — by a later head the log shows that device, which is held to that lookup's head, or by the first record that covers it, at a lookup or at the head's two checks of its own; one nothing decides within 30 days is said as never confirmed (`THREAT_MODEL.md` R50) | Yes — handles are opt‑in, and a device that looks no handle up asks the witness nothing. Settings › Developer mode, then Handle service, sets another witness or none |
 | **Cloudflare** (in front of the public relay, the public log, and the handle log and its witness) | TLS ends at Cloudflare, so it sees what the relay and the logs see at the network level, beside each client's IP address: the routing id a device authenticates as, the `to` of every sealed envelope and its padded size, push tokens as they are registered, and every request the transparency log, the handle log and the handle log's witness answer. Not content or senders — envelopes are end-to-end encrypted and sealed inside the TLS it terminates (`THREAT_MODEL.md` R44) | The public deployment's DNS, TLS and proxy | Yes — a self-hosted relay and logs need nothing in front of them; whether the public deployment keeps it is undecided |
-| **The optional SCS SIEM agent**, when it is configured in a relay, log, or witness container | Whatever SeaHorseClient sends to the configured SIEM endpoint. This repository turns on file-integrity, process, connection, session, software-inventory, and auth-log collectors, plus HMAC heartbeats (`docs/SIEM_AGENT.md`). The client binary is not in this repository, so the fields it actually sends — including whether those collectors include client IP addresses or connection and session metadata — cannot be confirmed here. On `main`, only the two witness Blueprints set the agent | Whoever operates the configured SIEM endpoint, over mTLS | Until that operator deletes it. Local files under `/run/scs-siem` last for the life of the container |
-
-## On the servers, when the optional SIEM agent runs
-
-The app has no telemetry endpoint. The relay, transparency-log, handle-log,
-and witness images can start SeaHorseClient beside the Node service
-(`docs/SIEM_AGENT.md`). The agent is off unless the image was built with the
-client and the container is given the `SIEM_*` variables. On `main`, the
-witness Blueprints are the ones that set it; the other `render*.yaml` files
-do not.
-
-What this repository can say: the agent runs as `scs-siem`, talks to the
-configured SIEM host over mTLS, and is configured with connection and
-session collectors enabled. What it cannot say: the exact records the
-client binary, which is not in this repository, collects or sends. Local
-state lives under `/run/scs-siem` for the life of the container (certs,
-`client.conf`, the client log path, auth-log state, and capped stderr).
-That is host telemetry about the container, not a second copy of message
-contents, and it is still a data path the inventory has to name.
+| **The optional SCS SIEM operator**, when SeaHorseClient is configured in a relay, log, or witness container | Whatever the client sends to the configured SIEM endpoint, over mTLS. This repository turns on file-integrity, process, connection, session, software-inventory, and auth-log collectors, plus HMAC heartbeats (`docs/SIEM_AGENT.md`). The client binary is not in this repository, so the fields it actually sends — including whether those collectors include client IP addresses or connection and session metadata — cannot be confirmed here. Local files under `/run/scs-siem` last for the life of the container; what the SIEM operator keeps is that operator's retention | Host monitoring of the container: the agent is configured for file, process, connection, session, inventory, and auth-log collectors. The payload itself is unconfirmed | Yes — leave the agent unconfigured. On `main`, only the two witness Blueprints set `SIEM_*`; a Blueprint that omits those variables does not prove the live service is not running the agent, because they can be set on the host |
 
 The app makes no other network calls. It contacts the relay you configure,
 the transparency log — `kt.zmessengers.com` unless you change it (HTTPS: the
@@ -211,6 +193,25 @@ transparency log, the handle log and its witness are all reached through
 Cloudflare, above. There are no fonts fetched at
 runtime, no analytics SDK, no advertising identifier, and — since 14.1 — no
 dependency-metadata blob in the APK either.
+
+## On the servers, when the optional SIEM agent runs
+
+The app has no telemetry endpoint. The relay, transparency-log, handle-log,
+and witness images can start SeaHorseClient beside the Node service
+(`docs/SIEM_AGENT.md`). The agent is off unless the image was built with the
+client and the container is given the `SIEM_*` variables. On `main`, the
+witness Blueprints are the ones that set those variables in the repository;
+the other `render*.yaml` files do not. That does not prove a live service is
+not running the agent: the same variables can be set on the host.
+
+What this repository can say: the agent runs as `scs-siem`, talks to the
+configured SIEM host over mTLS, and is configured for host monitoring
+(file, process, connection, session, inventory, and auth-log collectors).
+What it cannot say: the exact records the client binary, which is not in
+this repository, collects or sends. Local state lives under `/run/scs-siem`
+for the life of the container (certs, `client.conf`, the client log path,
+auth-log state, and capped stderr). The payload is unconfirmed, and it is
+still a data path the inventory has to name.
 
 ## What leaves your device, and in what shape
 
@@ -265,6 +266,6 @@ Named here so this document does not silently go stale as the roadmap moves:
 
 *Generated by hand and checked against the schema in `app/lib/core/vault.dart`
 (schema 13), the relay in `server/server.js`, and the optional SIEM agent
-scripts under `server/siem` and `kt/siem`. If a column is added to either
-without a row appearing here, this document is wrong — which is the sort of
-thing an audit should catch.*
+scripts under `server/siem` and `kt/siem`. If a column is added to any of
+them without a row appearing here, this document is wrong — which is the
+sort of thing an audit should catch.*

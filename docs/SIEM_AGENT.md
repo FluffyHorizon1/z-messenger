@@ -147,8 +147,10 @@ On `main`, only the two witness Blueprints set the agent:
 `SIEM_HOST`, `SIEM_PORT`, and the two build args. Certificate material
 and `SIEM_DEVICE_ID` are not in those files. `render.yaml`,
 `render.ha.yaml`, `render.kt.yaml`, and `render.handles.yaml` do not set
-`SIEM_*`. A self-hosted relay or log starts the agent only when the
-operator builds the client in and supplies the runtime variables.
+`SIEM_*`. A Blueprint that omits those variables does not prove the live
+service is not running the agent: they can be set on the host. A
+self-hosted relay or log starts the agent only when the operator builds
+the client in and supplies the runtime variables.
 
 The relay image and the KT image share the same entrypoint and the same
 `siem-agent-run` writer. Handles and both witnesses use the KT image.
