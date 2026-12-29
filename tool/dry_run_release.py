@@ -13,7 +13,7 @@ anything), and `tool/check_workflow.py` exists because of it.
 This runs the same shell. It reads the step bodies OUT OF THE WORKFLOW rather
 than restating them, so there is one copy and a drift between the two is not
 possible; it stages a workspace shaped like the one a tagged run produces; and
-it checks what comes out. Six passes:
+it checks what comes out. Seven passes:
 
   1. a normal release — every artefact present, the reproducibility slot
      matching;
@@ -30,7 +30,9 @@ it checks what comes out. Six passes:
   6. the bundle — signed as a JAR is, so its signature is entries named after
      the key — has the content digest of the slot's debug-signed bundle, and
      a different build's has another. The release job does not publish a
-     bundle digest yet; this is the tool it would use, on what it would see.
+     bundle digest yet; this is the tool it would use, on what it would see;
+  7. the signed iOS IPA is missing — the collect step must refuse rather than
+     publish a tagged release with no iOS file.
 
 The staged release is shaped as the android job's uploads are: the
 universal APK, one APK per ABI (`--split-per-abi`) and the bundle.
@@ -185,7 +187,8 @@ def stage(tmp: Path, *, with_apk=True, uris=(BUILD_URI,), slot_matches=True,
         (ws / "dist" / "z-android" / f"unsigned-{abi}.apk").unlink()
     for name, asset in (("z-linux-x64", "z-linux-x64.tar.gz"),
                         ("z-windows-x64", "z-windows-x64.zip"),
-                        ("z-macos", "z-macos.zip")):
+                        ("z-macos", "z-macos.zip"),
+                        ("z-ios", "z-ios.ipa")):
         (ws / "dist" / name).mkdir()
         (ws / "dist" / name / asset).write_bytes(name.encode() * 64)
     if collide:
@@ -251,8 +254,10 @@ def main() -> int:
             for asset in ("app-release.apk", "app-release.aab",
                           *(f"app-{abi}-release.apk" for abi in ABIS),
                           "z-linux-x64.tar.gz", "z-windows-x64.zip",
-                          "z-macos.zip"):
+                          "z-macos.zip", "z-ios.ipa"):
                 check(results, f"SHA256SUMS lists {asset}", asset in sums)
+            check(results, "SHA256SUMS says the iOS IPA is not directly installable",
+                  "not" in sums and "installable" in sums, sums)
             check(results, "a content digest is published",
                   "# Content digest of app-release.apk: " in sums)
             check(results, "the recipe names the path the bytes were built at",
@@ -349,6 +354,18 @@ def main() -> int:
         check(results, "a slot that built something else has another digest",
               ours.stdout.strip() != theirs.stdout.strip(),
               f"{ours.stdout.strip()} vs {theirs.stdout.strip()}")
+
+        # 7. The signed IPA is a required release asset.
+        print("\n7. the signed iOS IPA is missing")
+        ws = stage(tmp)
+        (ws / "dist" / "z-ios" / "z-ios.ipa").unlink()
+        out_file.write_text("")
+        first = run(ws, *bodies[0], out_file)
+        check(results, "the collect step refuses", first.returncode != 0,
+              first.stdout + first.stderr)
+        check(results, "and says the signed IPA is missing",
+              "z-ios.ipa is missing" in (first.stdout + first.stderr),
+              first.stdout + first.stderr)
 
     bad = [r for r in results if not r[1]]
     print(f"\n{len(results) - len(bad)}/{len(results)} checks passed")

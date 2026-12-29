@@ -7,13 +7,16 @@ name: build
 # ANDROID_KEYSTORE_*, WINDOWS_CERT_* and APPLE_CERT_* (and the signing
 # secrets that travel with them: the Android key alias and passwords, the
 # Apple signing identity, Apple ID, team id and app password) are read only
-# by sign-android, sign-windows and sign-macos. Each of those jobs is gated
-# on both `github.event_name != 'pull_request'` and
-# `startsWith(github.ref, 'refs/tags/v')`, and each names the
+# by sign-android, sign-windows and sign-macos. iOS distribution secrets
+# (IOS_DIST_*, the App Store provisioning profile) are read only by the
+# reusable signer in ios-testflight.yml, and only when sign-ios calls it.
+# Each of those jobs is gated on both `github.event_name != 'pull_request'`
+# and `startsWith(github.ref, 'refs/tags/v')`, and each names the
 # `release-signing` environment — the same kind of protected environment as
 # `play-production` in play-release.yml. No other job references those
 # secrets, so a pull request or a branch build cannot see them. Those builds
-# are unchanged: Android falls back to the debug key, desktop ships unsigned.
+# are unchanged: Android falls back to the debug key, desktop ships unsigned,
+# and iOS stays the unsigned IPA that is never a release asset.
 #
 # A v* tag still will not publish a debug-signed APK. sign-android fails
 # when the keystore is missing, and the release job waits for it. Desktop
@@ -248,6 +251,8 @@ jobs:
         run: python3 tool/check_ios_readiness.py
       - name: iOS privacy manifest is present and bundled
         run: python3 tool/check_ios_privacy_manifest.py
+      - name: Tagged iOS signing stays behind release-signing
+        run: python3 tool/check_ios_release_signing.py
       - name: App Store metadata draft is within Apple's limits
         run: python3 tool/check_appstore_metadata.py
       - name: App tests (incl. concurrency regression through the real relay)
@@ -639,7 +644,8 @@ jobs:
           dart run tool/wg_e2e.dart --dir /tmp/zwg --lib /tmp/zwg/lib/libwgnet.so
 
   # iOS: an UNSIGNED IPA only — a build check and a sideload/inspection
-  # artifact, never a release asset (the release jobs do not download it).
+  # artifact, never a release asset (the release jobs download the signed
+  # IPA from sign-ios, not this one).
   # No Apple certificate, provisioning profile or GoogleService-Info.plist is
   # read: iOS push is APNs through z/push (PushBridge.swift), so iOS links
   # Firebase but never starts it; an unsigned build applies no entitlements.
@@ -1132,7 +1138,7 @@ jobs:
         working-directory: server
         run: docker build -t z-relay:${{ github.sha }} .
 
-  # Signing secrets live only in the three jobs below. Each is skipped
+  # Signing secrets live only in the jobs below. Each is skipped
   # unless this run is not a pull request and the ref is a v* tag, and each
   # is bound to the release-signing environment — named like play-production
   # in play-release.yml, which is the protected environment this repository
@@ -1146,13 +1152,16 @@ jobs:
   # Pull requests never select these jobs, so they never receive the
   # secrets. The android, windows and macos jobs still upload the same
   # artifacts they upload when no secret is set: a debug-signed APK and
-  # AAB, and unsigned desktop zips.
+  # AAB, and unsigned desktop zips. The unsigned iOS job still uploads
+  # z-ios-unsigned, which the release does not download.
   #
-  # The release job waits on these three and then downloads z-android,
-  # z-windows-x64 and z-macos by those names. `overwrite` replaces the
-  # unsigned upload. Desktop with no certificate re-uploads that unsigned
-  # zip, which is what a tag shipped before. Android with no keystore
-  # fails here, so a v* tag cannot attach a debug-signed APK.
+  # The release job waits on these jobs and then downloads z-android,
+  # z-windows-x64, z-macos and z-ios-signed by those names. `overwrite`
+  # replaces the unsigned upload. Desktop with no certificate re-uploads
+  # that unsigned zip, which is what a tag shipped before. Android with no
+  # keystore fails here, so a v* tag cannot attach a debug-signed APK.
+  # iOS with no distribution secrets fails in the called signer, so a v*
+  # tag cannot attach an unsigned IPA.
   sign-android:
     name: Sign Android release
     if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
@@ -1442,12 +1451,28 @@ jobs:
           if-no-files-found: error
           path: signed/z-macos.zip
 
+  # Same gate as the other sign-* jobs. The caller cannot set `environment`
+  # on a reusable-workflow job, so release-signing is passed into
+  # ios-testflight.yml and applied on the signed job there. upload stays
+  # false: a tag must not push the same build number to App Store Connect
+  # that a hand-started TestFlight run might also send.
+  sign-ios:
+    name: Sign iOS release
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')
+    needs: ios
+    uses: ./.github/workflows/ios-testflight.yml
+    with:
+      upload: false
+      require_signing: true
+      signing_environment: release-signing
+    secrets: inherit
+
   release:
     name: Attach artifacts + checksums to release
     if: startsWith(github.ref, 'refs/tags/v')
     # sign-* replace the unsigned uploads. The release must not start until
     # that replacement has finished, or it would publish the debug-signed APK.
-    needs: [android, linux, windows, macos, sign-android, sign-windows, sign-macos, reproducible-compare]
+    needs: [android, linux, windows, macos, sign-android, sign-windows, sign-macos, sign-ios, reproducible-compare]
     # contents: write   — create the Release and upload its assets (the repo
     #                     default token is read-only and 403s the publish).
     # id-token: write   — 14.2: mint the short-lived OIDC token Sigstore uses
@@ -1515,6 +1540,8 @@ jobs:
         with: { name: z-windows-x64, path: dist/z-windows-x64 }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: z-macos, path: dist/z-macos }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: z-ios-signed, path: dist/z-ios }
       # The reproducibility slot built at the same path, debug-signed. Kept
       # OUTSIDE dist/ so it can never become a release asset; it is here to
       # be compared against, nothing else.
@@ -1550,9 +1577,22 @@ jobs:
               cp "$f" release/
             fi
           done
+          if [ ! -f release/z-ios.ipa ]; then
+            echo "release/z-ios.ipa is missing; refusing to publish" >&2
+            echo "A v* tag attaches the App Store signed IPA from sign-ios." >&2
+            exit 1
+          fi
           cd release
           ls -l
           sha256sum -- * | tee SHA256SUMS.txt
+          {
+            echo "#"
+            echo "# z-ios.ipa is signed for App Store distribution. It is not"
+            echo "# directly installable on an iPhone from this download."
+            echo "# Install Z for iOS from the App Store, or from TestFlight"
+            echo "# when a build is offered there. The SHA-256 above still"
+            echo "# checks that this file is the one the release published."
+          } >> SHA256SUMS.txt
       # A hash of the signed APK is the one number a verifier CANNOT check:
       # reproducing it needs the release key, which is the whole point of not
       # publishing the release key. So publish the number they can check — a
@@ -1789,6 +1829,25 @@ jobs:
           files: |
             release/app-release.apk
             release/app-release.aab
+      - name: Publish release — signed iOS IPA (draft)
+        id: publish_ios
+        continue-on-error: true
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          draft: true
+          fail_on_unmatched_files: true
+          preserve_order: true
+          files: |
+            release/z-ios.ipa
+      - name: Publish release — signed iOS IPA, second attempt (draft)
+        if: steps.publish_ios.outcome == 'failure'
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          draft: true
+          fail_on_unmatched_files: true
+          preserve_order: true
+          files: |
+            release/z-ios.ipa
 
 
   # Nothing above published anything. The release job assembles a DRAFT; this
@@ -1876,9 +1935,9 @@ jobs:
           # that grew is a release that gained an artefact nobody updated
           # this number for. Either direction is a stop.
           listed=$(wc -l < manifest.txt)
-          if [ "$listed" -ne 10 ]; then
-            echo "SHA256SUMS.txt lists $listed files; a release carries 10 besides" >&2
-            echo "the manifest itself (five Android, three desktop, two SBOMs)." >&2
+          if [ "$listed" -ne 11 ]; then
+            echo "SHA256SUMS.txt lists $listed files; a release carries 11 besides" >&2
+            echo "the manifest itself (five Android, three desktop, one iOS, two SBOMs)." >&2
             echo "If that has genuinely changed, change this number with it; if" >&2
             echo "it has not, the manifest is truncated or its format has moved." >&2
             exit 1

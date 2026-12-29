@@ -51,12 +51,21 @@ signs when the Apple secrets are present.
 - App Store metadata draft: `app/distribution/appstore/` (English UK and Spanish).
 - Privacy manifest: `app/ios/Runner/PrivacyInfo.xcprivacy`, copied into
   Runner.app; `tool/check_ios_privacy_manifest.py` checks it.
-- Signed build and upload: `.github/workflows/ios-testflight.yml`, started by
-  hand only. With no Apple secrets it skips cleanly and stays green. With
-  them it signs an App Store IPA (`z-ios-signed`) with the iOS 27 SDK, and
-  uploads it to App Store Connect only if the run ticks **upload** and the
-  App Store Connect API key secrets are set. Pull requests run the gate
-  and privacy-manifest checks on Linux and never see a secret.
+- Signed build: `.github/workflows/ios-testflight.yml` is the one signer.
+  A hand-started run with no Apple secrets skips cleanly and stays green.
+  With them it signs an App Store IPA (`z-ios.ipa` in the `z-ios-signed`
+  artifact) with the iOS 27 SDK, and uploads it to App Store Connect only
+  if the run ticks **upload** and the App Store Connect API key secrets
+  are set. Pull requests run the gate and privacy-manifest checks on Linux
+  and never see a secret.
+- Tagged GitHub releases: on a `v*` tag, `build.yml` job `sign-ios` calls
+  that same workflow with **upload** left false, signing required, and the
+  `release-signing` environment. The signed IPA is attached to the GitHub
+  Release as `z-ios.ipa` and listed in `SHA256SUMS.txt`. That App Store
+  signed IPA is **not directly installable** on an iPhone; install from
+  the App Store (app id 6852403633). A tag does not upload to App Store
+  Connect and does not submit the app for review, so it cannot collide
+  with a hand-started TestFlight upload of the same build number.
 
 ## Milestones and definition of done
 
@@ -145,7 +154,10 @@ with `base64 -w0 file` (Linux) and paste the result.
 | `ZWG_ENDPOINT` | optional `host:port` of the exit | same repository secret Play release uses |
 
 The signed job fails if `ZWG_SERVER_PUBKEY` or `ZWG_PROVISION_URL` is
-missing, because an iOS release build is otherwise Direct.
+missing, because an iOS release build is otherwise Direct. A `v*` tag also
+fails if any Apple signing secret is missing, so the GitHub Release cannot
+publish without `z-ios.ipa`. No new secret names are required beyond the
+ones already used by TestFlight and the Android release.
 
 The certificate can be made without a Mac: `openssl` on Linux can create the
 private key and a CSR, Apple issues the certificate, and `openssl pkcs12
@@ -157,3 +169,13 @@ unticked (produces the `z-ios-signed` artifact), then with it ticked to send
 the build to TestFlight. With any signing secret missing the run says which
 names are missing and ends green. The unsigned CI job is independent of
 this workflow and stays the pull-request check that iOS still builds.
+
+A later `v*` tag signs iOS in `build.yml` after the `release-signing`
+approval, attaches `z-ios.ipa` to the GitHub Release, and does not upload
+to App Store Connect. To sign an already-tagged version such as v5.2.0
+after this change is on `main`, without moving the tag: Actions →
+**ios-testflight** → Run workflow, choose branch `main`, set **source_ref**
+to `v5.2.0`, leave **upload** unticked, then attach the downloaded
+`z-ios.ipa` to the existing release and add its SHA-256 to that release's
+`SHA256SUMS.txt`. Do not tick **upload** for 5.2.0 (262): that build
+number is already in App Store Connect.

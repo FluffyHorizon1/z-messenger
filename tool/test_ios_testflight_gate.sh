@@ -55,4 +55,16 @@ run_gate IOS_DIST_CERT_P12_BASE64=x IOS_DIST_CERT_PASSWORD=x \
   APP_STORE_CONNECT_ISSUER_ID=x
 expect false false
 
-echo "iOS TestFlight gate: skip without secrets, sign when they are present, upload only when asked."
+# A tagged release requires signing: missing secrets fail, they do not skip.
+if env GITHUB_OUTPUT="$out" REQUIRE_SIGNING=true bash "$GATE" >/dev/null 2>&1; then
+  echo "REQUIRE_SIGNING=true with no secrets must fail" >&2
+  exit 1
+fi
+: > "$out"
+env GITHUB_OUTPUT="$out" REQUIRE_SIGNING=true \
+  IOS_DIST_CERT_P12_BASE64=x IOS_DIST_CERT_PASSWORD=x \
+  IOS_PROVISION_PROFILE_BASE64=x APPLE_TEAM_ID=x UPLOAD_REQUESTED=false \
+  bash "$GATE" >/dev/null
+expect true false
+
+echo "iOS TestFlight gate: skip without secrets, sign when they are present, upload only when asked, fail a required release sign."
