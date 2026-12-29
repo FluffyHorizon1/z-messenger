@@ -220,9 +220,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.dns_outlined),
               title: Text(l.stHdlLogAddress),
               subtitle: Text(
-                svc.handles.config.logUrl.isEmpty
-                    ? l.stKtNone
-                    : svc.handles.config.logUrl,
+                [
+                  svc.handles.config.logUrl.isEmpty
+                      ? l.stKtNone
+                      : svc.handles.config.logUrl,
+                  if (svc.handles.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
               onTap: () => _editHandles(
@@ -267,13 +270,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.verified_outlined),
               title: Text(l.stHdlWitnessPin),
               subtitle: Text(
-                svc.handles.config.witnessUrl.isEmpty &&
-                        svc.handles.config.witnessPubB64.isEmpty
-                    ? l.stKtNone
-                    : [
-                        svc.handles.config.witnessUrl,
-                        svc.handles.config.witnessPubB64,
-                      ].join('\n'),
+                [
+                  if (svc.handles.config.witnessUrl.isEmpty &&
+                      svc.handles.config.witnessPubB64.isEmpty)
+                    l.stKtNone
+                  else ...[
+                    svc.handles.config.witnessUrl,
+                    svc.handles.config.witnessPubB64,
+                  ],
+                  if (svc.handles.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
               onTap: () => _editHandleWitness(context, svc),
@@ -604,9 +610,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.dns_outlined),
               title: Text(l.stKtLogAddress),
               subtitle: Text(
-                svc.kt.config.logUrl.isEmpty
-                    ? l.stKtNone
-                    : svc.kt.config.logUrl,
+                [
+                  svc.kt.config.logUrl.isEmpty
+                      ? l.stKtNone
+                      : svc.kt.config.logUrl,
+                  if (svc.kt.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
               onTap: () => _editKt(
@@ -652,13 +661,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.verified_outlined),
               title: Text(l.stKtWitness),
               subtitle: Text(
-                svc.kt.config.witnessUrl.isEmpty &&
-                        svc.kt.config.witnessPubB64.isEmpty
-                    ? l.stKtNone
-                    : [
-                        svc.kt.config.witnessUrl,
-                        svc.kt.config.witnessPubB64,
-                      ].join('\n'),
+                [
+                  if (svc.kt.config.witnessUrl.isEmpty &&
+                      svc.kt.config.witnessPubB64.isEmpty)
+                    l.stKtNone
+                  else ...[
+                    svc.kt.config.witnessUrl,
+                    svc.kt.config.witnessPubB64,
+                  ],
+                  if (svc.kt.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
               onTap: () => _editWitness(context, svc),

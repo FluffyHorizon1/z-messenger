@@ -601,6 +601,11 @@ class KeyTransparency {
 
   KtConfig config;
 
+  /// True when [load] refused a stored address that fails
+  /// [KtConfig.urlProblem]. Settings shows that refusal. A later [setConfig]
+  /// that saves clears it.
+  bool storedUrlRejected = false;
+
   /// ADR 0006's numbers, settable for tests. [checkEvery] is the window a
   /// refresh runs once in, at a random moment (phase 35).
   Duration grace = const Duration(hours: 24);
@@ -869,12 +874,24 @@ class KeyTransparency {
   bool sendsHeld(String rid) => contacts[rid]?.sendsHeld ?? false;
 
   Future<void> load() async {
+    storedUrlRejected = false;
     final stored = await vault.kvGet('kt_config');
     if (stored != null) {
       try {
-        config = KtConfig.fromJson(
+        // The same door as restore ([_isKtConfig]): a stored remote http
+        // log or witness from before that check is not contacted. The
+        // whole configuration is refused, as restore refuses it, rather
+        // than leaving the log active with witness checking dropped, and
+        // rather than replacing a self-hosted choice with the defaults.
+        final loaded = KtConfig.fromJson(
           (jsonDecode(stored) as Map).cast<String, Object?>(),
         );
+        if (loaded.urlProblem != null) {
+          config = KtConfig.off;
+          storedUrlRejected = true;
+        } else {
+          config = loaded;
+        }
       } catch (_) {}
     }
     final h = await vault.kvGet('kt_head');
@@ -1152,6 +1169,7 @@ class KeyTransparency {
     if (problem != null) throw KtConfigInvalid(problem);
     final witnessBefore = _witnessOf(config);
     config = c;
+    storedUrlRejected = false;
     await vault.kvPut('kt_config', jsonEncode(c.toJson()), sensitive: false);
     // One witness's answer is not another's: a new address or key, a
     // witness removed, or a new log under the same witness starts again

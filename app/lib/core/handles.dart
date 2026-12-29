@@ -1890,6 +1890,11 @@ class HandleService extends ChangeNotifier {
 
   HandleConfig config;
 
+  /// True when [load] refused a stored address that fails
+  /// [HandleConfig.urlProblem]. Settings shows that refusal. A later
+  /// [setConfig] that saves clears it.
+  bool storedUrlRejected = false;
+
   // ---- the timings, settable for tests (§21.8 has the defaults' reasons) ----
   Duration claimDelayMin = handleClaimDelayMin;
   Duration claimDelayMax = handleClaimDelayMax;
@@ -2184,12 +2189,30 @@ class HandleService extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> load() async {
+    storedUrlRejected = false;
     final c = await vault.kvGet('handle_config');
     if (c != null) {
       try {
-        config = HandleConfig.fromJson(
+        // The same address rule restore already applies: a stored remote
+        // http log from before that check is not contacted, and is not
+        // replaced with the build's defaults. A witness address that
+        // fails is dropped and the log kept, as restore does, so a
+        // self-hosted log the user chose stays theirs.
+        final loaded = HandleConfig.fromJson(
           (jsonDecode(c) as Map).cast<String, Object?>(),
         );
+        if (loaded.logUrlProblem != null) {
+          config = HandleConfig.off;
+          storedUrlRejected = true;
+        } else if (loaded.witnessUrlProblem != null) {
+          config = HandleConfig(
+            logUrl: loaded.logUrl,
+            logPubB64: loaded.logPubB64,
+          );
+          storedUrlRejected = true;
+        } else {
+          config = loaded;
+        }
       } catch (_) {}
     }
     await _loadWitness();
@@ -2403,6 +2426,7 @@ class HandleService extends ChangeNotifier {
     if (problem != null) throw HandleConfigInvalid(problem);
     final before = _witnessOf(config);
     config = c;
+    storedUrlRejected = false;
     await vault.kvPut('handle_config', jsonEncode(c.toJson()));
     // One witness's answer is not another's: a new address or key, the
     // witness removed, or another log under the same witness starts again.
