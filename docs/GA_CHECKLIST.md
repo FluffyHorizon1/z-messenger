@@ -169,8 +169,11 @@ for the inventory beneath it, `WHITEPAPER.md` for the argument, and
 
 Android, Windows, macOS and Linux build and ship. **iOS is scaffolded, not
 shipped.** `app/ios/` exists (bundle ID `com.zmessenger.www`, iOS 15+) and CI
-builds an unsigned IPA (`z-ios-unsigned`, never a release asset). The
-TestFlight workflow can sign an App Store IPA when it is started by hand.
+builds an unsigned IPA (`z-ios-unsigned`, never a release asset). A `v*`
+tag signs an App Store IPA through the same signer as TestFlight, behind
+`release-signing`, and attaches `z-ios.ipa` to the GitHub Release; that
+file is not directly installable on an iPhone. The TestFlight workflow can
+also sign when it is started by hand.
 A 26 Dec 2026 upload of 5.2.0 (262) was accepted by App Store Connect;
 whether that build is installable from TestFlight still needs a person to
 confirm, and iOS has not been run on a real iPhone. The iOS app now carries a

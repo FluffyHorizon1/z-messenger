@@ -4,8 +4,13 @@ Z is one Flutter app plus a Node relay and a pure‑Dart crypto library. CI in
 `.github/workflows/build.yml` builds installable artifacts for Android,
 Windows, Linux, and macOS on every push and attaches them to tagged releases.
 It also builds an unsigned iOS IPA on every push; that IPA is not a release
-asset. Signing and TestFlight are a separate hand-started workflow
-(`docs/IOS_RELEASE.md`). The steps below are the same unsigned build by hand.
+asset. On a `v*` tag, `sign-ios` calls the signer in
+`.github/workflows/ios-testflight.yml` behind the same `release-signing`
+approval as the other platforms, and the GitHub Release attaches `z-ios.ipa`.
+That App Store signed IPA is not directly installable on an iPhone. A
+TestFlight upload stays a separate hand-started run of **ios-testflight**
+with **upload** ticked (`docs/IOS_RELEASE.md`). The steps below are the same
+unsigned build by hand.
 
 ## Toolchain
 
@@ -119,6 +124,7 @@ repository checks that need no secret, no live host, and no built artifact.
 It prints each command and stops at the first failure. Those checks are
 `check_version_parity.py`, `check_ios_readiness.py`, `check_osv_ignores.py`,
 `check_crypto_pins.py`, `check_audit_scope.py`, `check_workflow.py`,
+`check_ios_release_signing.py`,
 `check_windows_notices.py`, `check_blueprints.py`,
 `check_android_data_safety.py`, `check_a11y.py`, `check_test_criteria.py`,
 `check_l10n.py`, `check_relay_url.py`, `check_ga.py`,

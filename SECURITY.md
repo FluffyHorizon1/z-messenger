@@ -66,6 +66,10 @@ Platform code-signatures, when a release is signed (see `docs/SIGNING.md`):
   `spctl -a -vv Z.app` (Gatekeeper) should both pass on a notarized build.
 - **Windows** — right-click `zapp.exe` → Properties → Digital Signatures, or
   `Get-AuthenticodeSignature zapp.exe`.
+- **iOS** — a tagged release attaches `z-ios.ipa`, signed for App Store
+  distribution. That IPA is **not directly installable** on an iPhone from
+  the releases page. Install Z for iOS from the App Store. The SHA-256 in
+  `SHA256SUMS.txt` still checks the downloaded file.
 
 An unsigned build still works; it just triggers the OS "unknown developer"
 warnings. The checksum is your integrity check either way.

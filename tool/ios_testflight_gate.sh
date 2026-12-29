@@ -13,8 +13,10 @@
 #   upload=true|false   sign=true, every App Store Connect secret is present,
 #                       and the run asked to upload (UPLOAD_REQUESTED=true)
 #
-# Missing secrets are not an error: the workflow then skips cleanly, so the
-# repository stays green until the Apple Developer account exists.
+# Missing secrets are not an error on a hand-started TestFlight run: the
+# workflow then skips cleanly. A tagged GitHub release sets
+# REQUIRE_SIGNING=true, and missing secrets fail that run so the release
+# cannot publish without a signed IPA.
 set -euo pipefail
 
 missing_sign=()
@@ -33,6 +35,10 @@ if [ "${#missing_sign[@]}" -eq 0 ]; then
   sign=true
 else
   echo "iOS signing secrets not set: ${missing_sign[*]}"
+  if [ "${REQUIRE_SIGNING:-false}" = true ]; then
+    echo "A v* release cannot publish without a signed iOS IPA." >&2
+    exit 1
+  fi
   echo "Skipping the signed build. See docs/IOS_RELEASE.md."
 fi
 

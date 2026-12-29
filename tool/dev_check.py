@@ -37,6 +37,7 @@ COMMANDS: list[tuple[str | None, list[str]]] = [
     (None, ["python3", "tool/check_audit_scope.py"]),
     (None, ["python3", "tool/test_verify_reproducible.py"]),
     (None, ["python3", "tool/check_workflow.py"]),
+    (None, ["python3", "tool/check_ios_release_signing.py"]),
     (None, ["python3", "tool/check_windows_notices.py"]),
     (None, ["python3", "tool/check_blueprints.py"]),
     (None, ["python3", "tool/check_android_data_safety.py"]),

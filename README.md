@@ -12,10 +12,13 @@ of a key you generate; nobody is registered anywhere.
 </p>
 
 **Android:** [Z on Google Play](https://play.google.com/store/apps/details?id=com.zmessenger.www).
+**iOS:** [Z on the App Store](https://apps.apple.com/app/id6852403633).
 **Windows, Linux, macOS:** the [latest release](https://github.com/FluffyHorizon1/z-messenger/releases/latest)
 carries a build for each, with a `SHA256SUMS.txt` listing every file's digest.
-Only the universal Android APK has been measured to rebuild byte for byte
-([`docs/REPRODUCIBLE_BUILDS.md`](docs/REPRODUCIBLE_BUILDS.md)); the desktop
+A tagged release also attaches `z-ios.ipa`, an App Store signed IPA. That
+file is **not directly installable** on an iPhone; install iOS from the App
+Store. Only the universal Android APK has been measured to rebuild byte for
+byte ([`docs/REPRODUCIBLE_BUILDS.md`](docs/REPRODUCIBLE_BUILDS.md)); the desktop
 builds have not.
 
 ![Two Z clients holding an encrypted conversation](docs/screenshot_conversation.png)

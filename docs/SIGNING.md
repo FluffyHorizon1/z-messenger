@@ -2,11 +2,15 @@
 
 Roadmap Phase 2. Signing is **opt-in via repository secrets**, and in
 `build.yml` those secrets are read only on a `v*` tag. The jobs that sign
-(`sign-android`, `sign-windows`, `sign-macos`) run only when the workflow
-was not triggered by a pull request and the ref is a `v*` tag, and each is
-bound to the `release-signing` environment. Pull requests, branch pushes and
-forks never receive the secrets: Android falls back to the debug key and
-desktop ships unsigned, so those builds are never blocked.
+(`sign-android`, `sign-windows`, `sign-macos`, `sign-ios`) run only when the
+workflow was not triggered by a pull request and the ref is a `v*` tag, and
+each is bound to the `release-signing` environment. `sign-ios` calls the
+reusable signer in `.github/workflows/ios-testflight.yml`; GitHub does not
+allow `environment` on the caller job, so that environment is applied on the
+signed job inside the called workflow. Pull requests, branch pushes and
+forks never receive the secrets: Android falls back to the debug key,
+desktop ships unsigned, and iOS stays the unsigned IPA that is not a
+release asset, so those builds are never blocked.
 
 `release-signing` is not created by the workflow. The owner adds it under
 **Settings → Environments** and protects it (required reviewers, and a
@@ -141,6 +145,28 @@ On a `v*` tag, `sign-macos` imports the cert into a throwaway keychain,
 `codesign`s with the hardened runtime, submits to `notarytool --wait`, and
 staples the ticket. With no certificate the unsigned zip from the `macos`
 job is what ships. Verify with `spctl -a -vv Z.app`.
+
+## iOS (wired, uses the TestFlight signer)
+
+On a `v*` tag, `sign-ios` calls `.github/workflows/ios-testflight.yml` with
+`upload: false`, `require_signing: true`, and
+`signing_environment: release-signing`. The same Apple secrets as a
+hand-started TestFlight build are required; a missing one fails the tag
+instead of publishing without iOS. The signed file is `z-ios.ipa` on the
+GitHub Release and in `SHA256SUMS.txt`. It is an **App Store signed IPA
+and is not directly installable** on an iPhone. Install from the App Store
+(app id 6852403633) or from TestFlight when a build is offered there.
+
+A tagged release does **not** upload that IPA to App Store Connect, so it
+cannot collide with a hand-started **ios-testflight** upload of the same
+build number, and it does not submit the app for review. Secret names and
+the hand-started upload path are in [`IOS_RELEASE.md`](IOS_RELEASE.md).
+
+The existing repository secrets are enough: `APPLE_TEAM_ID`,
+`IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD`,
+`IOS_PROVISION_PROFILE_BASE64`, `ZWG_SERVER_PUBKEY`, `ZWG_PROVISION_URL`,
+and optionally `ZWG_ENDPOINT`. App Store Connect API key secrets are only
+needed for a hand-started upload.
 
 ### Known hazard — resolve before the first signed macOS build
 
