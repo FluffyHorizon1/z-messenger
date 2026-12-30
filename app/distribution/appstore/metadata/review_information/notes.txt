@@ -8,7 +8,7 @@ To test messaging, the reviewer needs two devices (or one device and a desktop b
 
 Account deletion: there is no server account. Settings > Wipe deletes the identity, messages and keys from the device.
 
-Encryption: Z uses standard end-to-end encryption (X25519, XChaCha20-Poly1305, ML-KEM-768). Export compliance: standard encryption only (exempt); ITSAppUsesNonExemptEncryption is false.
+Encryption: Z uses standard end-to-end encryption (X25519, XChaCha20-Poly1305). After a conversation's first round trip, later messages also use ML-KEM-768. The opening exchange, contact and handle requests, the sealed outer layer of each envelope, and some linked-device channels stay classical. Export compliance: standard encryption only (exempt); ITSAppUsesNonExemptEncryption is false.
 
 Push notifications are optional and carry no message content or sender.
 
