@@ -2144,6 +2144,18 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esa dirección tiene que ser https. Solo una dirección en este dispositivo puede ser http.';
 
   @override
+  String get stHdlLogRejected =>
+      'La dirección guardada del registro de identificadores se rechazó porque no es https. Los identificadores siguen desactivados hasta que esa dirección se sustituya o se quite en el modo de desarrollador.';
+
+  @override
+  String get stHdlWitnessRejected =>
+      'La dirección guardada del testigo de identificadores se rechazó porque no es https. Las búsquedas no se contrastan con un testigo hasta que esa dirección se sustituya o se quite en el modo de desarrollador.';
+
+  @override
+  String get stKtConfigRejected =>
+      'Una dirección guardada del registro de transparencia o de su testigo se rechazó porque no es https. El registro sigue desactivado hasta que esa configuración se sustituya o se quite en el modo de desarrollador.';
+
+  @override
   String get stKtWitnessKeyTitle => 'Clave pública del testigo (base64)';
 
   @override

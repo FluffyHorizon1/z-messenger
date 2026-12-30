@@ -1890,6 +1890,23 @@ class HandleService extends ChangeNotifier {
 
   HandleConfig config;
 
+  /// True when [load] refused a stored address that fails
+  /// [HandleConfig.urlProblem]. Settings shows that refusal. It stays until
+  /// the user replaces or deliberately removes the refused value.
+  bool storedUrlRejected = false;
+
+  /// The configuration as stored when [load] refused an address, including
+  /// the refused values. Null when nothing stored was refused. Editors read
+  /// this so an unrelated save can keep those values.
+  HandleConfig? storedRejected;
+
+  /// True when the stored log address itself was refused.
+  bool get storedLogUrlRejected => storedRejected?.logUrlProblem != null;
+
+  /// True when the stored witness address was refused.
+  bool get storedWitnessUrlRejected =>
+      storedRejected?.witnessUrlProblem != null;
+
   // ---- the timings, settable for tests (§21.8 has the defaults' reasons) ----
   Duration claimDelayMin = handleClaimDelayMin;
   Duration claimDelayMax = handleClaimDelayMax;
@@ -2184,12 +2201,20 @@ class HandleService extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> load() async {
+    storedUrlRejected = false;
+    storedRejected = null;
     final c = await vault.kvGet('handle_config');
     if (c != null) {
       try {
-        config = HandleConfig.fromJson(
+        // The same address rule restore already applies: a stored remote
+        // http log from before that check is not contacted, and is not
+        // replaced with the build's defaults. A witness address that
+        // fails is dropped and the log kept, as restore does, so a
+        // self-hosted log the user chose stays theirs.
+        final loaded = HandleConfig.fromJson(
           (jsonDecode(c) as Map).cast<String, Object?>(),
         );
+        _applyStored(loaded);
       } catch (_) {}
     }
     await _loadWitness();
@@ -2396,19 +2421,74 @@ class HandleService extends ChangeNotifier {
   /// configuration that looks like protection and is not. A remote address
   /// that is not https is refused the same way: developer mode may point at
   /// another log, not at a cleartext one.
-  Future<void> setConfig(HandleConfig c) async {
-    final urls = c.urlProblem;
-    if (urls != null) throw HandleConfigInvalid(urls);
-    final problem = c.witnessProblem;
-    if (problem != null) throw HandleConfigInvalid(problem);
+  Future<void> setConfig(
+    HandleConfig c, {
+    bool replaceLog = true,
+    bool replaceWitness = true,
+  }) async {
+    final stored = storedRejected;
+    var merged = c;
+    if (stored != null) {
+      merged = HandleConfig(
+        logUrl: replaceLog ? c.logUrl : stored.logUrl,
+        logPubB64: replaceLog ? c.logPubB64 : stored.logPubB64,
+        witnessUrl: replaceWitness ? c.witnessUrl : stored.witnessUrl,
+        witnessPubB64: replaceWitness ? c.witnessPubB64 : stored.witnessPubB64,
+      );
+      if (replaceLog) {
+        final urls = c.logUrlProblem;
+        // Keeping the same refused address is not a new save of it: an
+        // unrelated field may change, and the refused value stays until
+        // the user replaces or removes it.
+        if (urls != null && c.logUrl.trim() != stored.logUrl.trim()) {
+          throw HandleConfigInvalid(urls);
+        }
+      }
+      if (replaceWitness) {
+        final urls = c.witnessUrlProblem;
+        if (urls != null && c.witnessUrl.trim() != stored.witnessUrl.trim()) {
+          throw HandleConfigInvalid(urls);
+        }
+        if (c.witnessUrlProblem == null) {
+          final problem = c.witnessProblem;
+          if (problem != null) throw HandleConfigInvalid(problem);
+        }
+      }
+    } else {
+      final urls = c.urlProblem;
+      if (urls != null) throw HandleConfigInvalid(urls);
+      final problem = c.witnessProblem;
+      if (problem != null) throw HandleConfigInvalid(problem);
+    }
     final before = _witnessOf(config);
-    config = c;
-    await vault.kvPut('handle_config', jsonEncode(c.toJson()));
+    _applyStored(merged);
+    await vault.kvPut('handle_config', jsonEncode(merged.toJson()));
     // One witness's answer is not another's: a new address or key, the
     // witness removed, or another log under the same witness starts again.
-    if (_witnessOf(c) != before) await _forgetWitness();
+    if (_witnessOf(config) != before) await _forgetWitness();
     notifyListeners();
     _scheduleDrain(first: true);
+  }
+
+  /// Use [loaded] when its addresses pass, otherwise keep the refused
+  /// values in [storedRejected] and run only what is still acceptable.
+  void _applyStored(HandleConfig loaded) {
+    if (loaded.urlProblem != null) {
+      storedRejected = loaded;
+      storedUrlRejected = true;
+      if (loaded.logUrlProblem != null) {
+        config = HandleConfig.off;
+      } else {
+        config = HandleConfig(
+          logUrl: loaded.logUrl,
+          logPubB64: loaded.logPubB64,
+        );
+      }
+    } else {
+      storedRejected = null;
+      storedUrlRejected = false;
+      config = loaded;
+    }
   }
 
   // ---------------------------------------------------------------------------

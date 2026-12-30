@@ -2671,6 +2671,18 @@
   "@stKtUrlNotHttps": {
     "description": "Refusal shown when a developer-mode log or witness address is not https. Loopback http is the one exception, for a log running on this device."
   },
+  "stHdlLogRejected": "The stored handle log address was refused because it is not https. Handles stay off until that address is replaced or removed in developer mode.",
+  "@stHdlLogRejected": {
+    "description": "Shown on Settings › Your handle, including with developer mode off, when a stored handle-log address failed the https rule at load. Handles are off. Load-bearing: the service is off, and the stored address stays until the user replaces or removes it."
+  },
+  "stHdlWitnessRejected": "The stored handle witness address was refused because it is not https. Lookups are not checked against a witness until that address is replaced or removed in developer mode.",
+  "@stHdlWitnessRejected": {
+    "description": "Shown on the handle witness row, including with developer mode off, when a stored handle-witness address failed the https rule at load. The log may still be used. Load-bearing: lookups are not checked against a witness, so fork detection is off until the user replaces or removes the address."
+  },
+  "stKtConfigRejected": "A stored transparency log or witness address was refused because it is not https. The log stays off until that configuration is replaced or removed in developer mode.",
+  "@stKtConfigRejected": {
+    "description": "Shown on Settings › Transparency status, including with developer mode off, when a stored transparency-log or witness address failed the https rule at load. The log is off. Load-bearing: the service is off, and the stored configuration stays until the user replaces or removes it."
+  },
   "stKtWitnessKeyTitle": "Witness public key (base64)",
   "@stKtWitnessKeyTitle": {
     "description": "Dialog title for editing the witness key."

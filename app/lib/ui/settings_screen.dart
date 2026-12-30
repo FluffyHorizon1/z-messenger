@@ -184,7 +184,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             leading: const Icon(Icons.alternate_email),
             title: Text(l.hdlYourHandle),
             subtitle: Text(
-              handleRowText(l, svc.handles),
+              [
+                handleRowText(l, svc.handles),
+                if (svc.handles.storedLogUrlRejected) l.stHdlLogRejected,
+              ].join('\n'),
               style: const TextStyle(fontSize: 12),
             ),
             onTap: () => Navigator.of(
@@ -198,17 +201,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // danger tone — or, found after the fact, until the warning on the
           // request or contact is cleared. Everyone's row once a
           // witness is configured, as the transparency log's witness row is;
-          // in developer mode, where the pair is set, "off" too.
+          // in developer mode, where the pair is set, "off" too. A stored
+          // witness address refused at load is said here even with developer
+          // mode off: dropping it removes fork detection.
           if (svc.devMode ||
-              svc.handles.witnessState != HandleWitnessState.none)
+              svc.handles.witnessState != HandleWitnessState.none ||
+              svc.handles.storedWitnessUrlRejected)
             ListTile(
               leading: Icon(
                 _hdlWitnessIcon(svc.handles.witnessState),
-                color: _hdlWitnessTone(context, svc.handles.witnessState),
+                color: svc.handles.storedWitnessUrlRejected
+                    ? context.z.warn
+                    : _hdlWitnessTone(context, svc.handles.witnessState),
               ),
               title: Text(l.stHdlWitness),
               subtitle: Text(
-                _hdlWitnessText(context, l, svc.handles),
+                [
+                  if (svc.handles.witnessState != HandleWitnessState.none ||
+                      svc.devMode)
+                    _hdlWitnessText(context, l, svc.handles),
+                  if (svc.handles.storedWitnessUrlRejected)
+                    l.stHdlWitnessRejected,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
             ),
@@ -220,23 +234,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.dns_outlined),
               title: Text(l.stHdlLogAddress),
               subtitle: Text(
-                svc.handles.config.logUrl.isEmpty
-                    ? l.stKtNone
-                    : svc.handles.config.logUrl,
+                [
+                  svc.handles.config.logUrl.isEmpty
+                      ? l.stKtNone
+                      : svc.handles.config.logUrl,
+                  if (svc.handles.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
-              onTap: () => _editHandles(
-                context,
-                svc,
-                l.stHdlLogUrlTitle,
-                svc.handles.config.logUrl,
-                (v) => HandleConfig(
-                  logUrl: v,
-                  logPubB64: svc.handles.config.logPubB64,
-                  witnessUrl: svc.handles.config.witnessUrl,
-                  witnessPubB64: svc.handles.config.witnessPubB64,
-                ),
-              ),
+              onTap: () {
+                final base = svc.handles.storedRejected ?? svc.handles.config;
+                _editHandles(
+                  context,
+                  svc,
+                  l.stHdlLogUrlTitle,
+                  base.logUrl,
+                  (v) => HandleConfig(
+                    logUrl: v,
+                    logPubB64: base.logPubB64,
+                    witnessUrl: base.witnessUrl,
+                    witnessPubB64: base.witnessPubB64,
+                  ),
+                  replaceWitness: svc.handles.storedRejected == null,
+                );
+              },
             ),
             ListTile(
               leading: const Icon(Icons.key_outlined),
@@ -247,18 +268,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : svc.handles.config.logPubB64,
                 style: const TextStyle(fontSize: 12),
               ),
-              onTap: () => _editHandles(
-                context,
-                svc,
-                l.stHdlLogKeyTitle,
-                svc.handles.config.logPubB64,
-                (v) => HandleConfig(
-                  logUrl: svc.handles.config.logUrl,
-                  logPubB64: v,
-                  witnessUrl: svc.handles.config.witnessUrl,
-                  witnessPubB64: svc.handles.config.witnessPubB64,
-                ),
-              ),
+              onTap: () {
+                final base = svc.handles.storedRejected ?? svc.handles.config;
+                _editHandles(
+                  context,
+                  svc,
+                  l.stHdlLogKeyTitle,
+                  base.logPubB64,
+                  (v) => HandleConfig(
+                    logUrl: base.logUrl,
+                    logPubB64: v,
+                    witnessUrl: base.witnessUrl,
+                    witnessPubB64: base.witnessPubB64,
+                  ),
+                  replaceWitness: svc.handles.storedRejected == null,
+                );
+              },
             ),
             // One row for the witness's pair, as for the transparency log's:
             // two rows cannot express that an address with no key is not a
@@ -267,13 +292,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.verified_outlined),
               title: Text(l.stHdlWitnessPin),
               subtitle: Text(
-                svc.handles.config.witnessUrl.isEmpty &&
-                        svc.handles.config.witnessPubB64.isEmpty
-                    ? l.stKtNone
-                    : [
-                        svc.handles.config.witnessUrl,
-                        svc.handles.config.witnessPubB64,
-                      ].join('\n'),
+                [
+                  if (svc.handles.config.witnessUrl.isEmpty &&
+                      svc.handles.config.witnessPubB64.isEmpty)
+                    l.stKtNone
+                  else ...[
+                    svc.handles.config.witnessUrl,
+                    svc.handles.config.witnessPubB64,
+                  ],
+                  if (svc.handles.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
               onTap: () => _editHandleWitness(context, svc),
@@ -555,7 +583,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             title: Text(l.stKtStatus),
             subtitle: Text(
-              _ktHealthText(context, l, svc.kt),
+              [
+                _ktHealthText(context, l, svc.kt),
+                if (svc.kt.storedUrlRejected) l.stKtConfigRejected,
+              ].join('\n'),
               style: const TextStyle(fontSize: 12),
             ),
           ),
@@ -604,23 +635,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.dns_outlined),
               title: Text(l.stKtLogAddress),
               subtitle: Text(
-                svc.kt.config.logUrl.isEmpty
-                    ? l.stKtNone
-                    : svc.kt.config.logUrl,
+                [
+                  svc.kt.config.logUrl.isEmpty
+                      ? l.stKtNone
+                      : svc.kt.config.logUrl,
+                  if (svc.kt.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
-              onTap: () => _editKt(
-                context,
-                svc,
-                l.stKtLogUrlTitle,
-                svc.kt.config.logUrl,
-                (v) => KtConfig(
-                  logUrl: v,
-                  logPubB64: svc.kt.config.logPubB64,
-                  witnessUrl: svc.kt.config.witnessUrl,
-                  witnessPubB64: svc.kt.config.witnessPubB64,
-                ),
-              ),
+              onTap: () {
+                final base = svc.kt.storedRejected ?? svc.kt.config;
+                _editKt(
+                  context,
+                  svc,
+                  l.stKtLogUrlTitle,
+                  base.logUrl,
+                  (v) => KtConfig(
+                    logUrl: v,
+                    logPubB64: base.logPubB64,
+                    witnessUrl: base.witnessUrl,
+                    witnessPubB64: base.witnessPubB64,
+                  ),
+                  replaceWitness: svc.kt.storedRejected == null,
+                );
+              },
             ),
             ListTile(
               leading: const Icon(Icons.key_outlined),
@@ -631,18 +669,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : svc.kt.config.logPubB64,
                 style: const TextStyle(fontSize: 12),
               ),
-              onTap: () => _editKt(
-                context,
-                svc,
-                l.stKtLogKeyTitle,
-                svc.kt.config.logPubB64,
-                (v) => KtConfig(
-                  logUrl: svc.kt.config.logUrl,
-                  logPubB64: v,
-                  witnessUrl: svc.kt.config.witnessUrl,
-                  witnessPubB64: svc.kt.config.witnessPubB64,
-                ),
-              ),
+              onTap: () {
+                final base = svc.kt.storedRejected ?? svc.kt.config;
+                _editKt(
+                  context,
+                  svc,
+                  l.stKtLogKeyTitle,
+                  base.logPubB64,
+                  (v) => KtConfig(
+                    logUrl: base.logUrl,
+                    logPubB64: v,
+                    witnessUrl: base.witnessUrl,
+                    witnessPubB64: base.witnessPubB64,
+                  ),
+                  replaceWitness: svc.kt.storedRejected == null,
+                );
+              },
             ),
             // One row for the pair. They were two, and two rows cannot express
             // the rule: an address with no key is not a weaker witness but a
@@ -652,13 +694,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.verified_outlined),
               title: Text(l.stKtWitness),
               subtitle: Text(
-                svc.kt.config.witnessUrl.isEmpty &&
-                        svc.kt.config.witnessPubB64.isEmpty
-                    ? l.stKtNone
-                    : [
-                        svc.kt.config.witnessUrl,
-                        svc.kt.config.witnessPubB64,
-                      ].join('\n'),
+                [
+                  if (svc.kt.config.witnessUrl.isEmpty &&
+                      svc.kt.config.witnessPubB64.isEmpty)
+                    l.stKtNone
+                  else ...[
+                    svc.kt.config.witnessUrl,
+                    svc.kt.config.witnessPubB64,
+                  ],
+                  if (svc.kt.storedUrlRejected) l.stKtUrlNotHttps,
+                ].join('\n'),
                 style: const TextStyle(fontSize: 12),
               ),
               onTap: () => _editWitness(context, svc),
@@ -1017,8 +1062,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ChatService svc,
     String title,
     String current,
-    KtConfig Function(String) update,
-  ) async {
+    KtConfig Function(String) update, {
+    bool replaceWitness = true,
+  }) async {
     final l = AppLocalizations.of(context);
     final ctrl = TextEditingController(text: current);
     final v = await showDialog<String>(
@@ -1038,7 +1084,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    if (v != null) await svc.setKtConfig(update(v));
+    if (v != null) {
+      await svc.setKtConfig(update(v), replaceWitness: replaceWitness);
+    }
   }
 
   Future<void> _editHandles(
@@ -1046,8 +1094,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ChatService svc,
     String title,
     String current,
-    HandleConfig Function(String) update,
-  ) async {
+    HandleConfig Function(String) update, {
+    bool replaceWitness = true,
+  }) async {
     final l = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final ctrl = TextEditingController(text: current);
@@ -1070,7 +1119,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (v == null) return;
     try {
-      await svc.handles.setConfig(update(v));
+      await svc.handles.setConfig(
+        update(v),
+        replaceWitness: replaceWitness,
+      );
     } on HandleConfigInvalid catch (e) {
       // A witness pair saved half-set by no screen — an archive's, say —
       // is refused again with the log's address or key: said, not thrown.
@@ -1090,17 +1142,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _editWitnessPair(
         context,
         title: AppLocalizations.of(context).stKtWitnessEdit,
-        url: svc.kt.config.witnessUrl,
-        key: svc.kt.config.witnessPubB64,
+        url: (svc.kt.storedRejected ?? svc.kt.config).witnessUrl,
+        key: (svc.kt.storedRejected ?? svc.kt.config).witnessPubB64,
         save: (url, key) async {
           try {
+            final base = svc.kt.storedRejected ?? svc.kt.config;
             await svc.setKtConfig(
               KtConfig(
-                logUrl: svc.kt.config.logUrl,
-                logPubB64: svc.kt.config.logPubB64,
+                logUrl: base.logUrl,
+                logPubB64: base.logPubB64,
                 witnessUrl: url,
                 witnessPubB64: key,
               ),
+              replaceLog: svc.kt.storedRejected == null,
             );
             return null;
           } on KtConfigInvalid catch (e) {
@@ -1115,17 +1169,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _editWitnessPair(
         context,
         title: AppLocalizations.of(context).stHdlWitnessPin,
-        url: svc.handles.config.witnessUrl,
-        key: svc.handles.config.witnessPubB64,
+        url: (svc.handles.storedRejected ?? svc.handles.config).witnessUrl,
+        key: (svc.handles.storedRejected ?? svc.handles.config).witnessPubB64,
         save: (url, key) async {
           try {
+            final base = svc.handles.storedRejected ?? svc.handles.config;
             await svc.handles.setConfig(
               HandleConfig(
-                logUrl: svc.handles.config.logUrl,
-                logPubB64: svc.handles.config.logPubB64,
+                logUrl: base.logUrl,
+                logPubB64: base.logPubB64,
                 witnessUrl: url,
                 witnessPubB64: key,
               ),
+              replaceLog: svc.handles.storedRejected == null,
             );
             return null;
           } on HandleConfigInvalid catch (e) {

@@ -3,7 +3,9 @@
 // A remote address has to be https. http is only loopback, which is what a
 // test and a local log use. setConfig is the door the settings screen uses,
 // and a restore runs the same check: a half witness is not written back
-// beside a log that is itself acceptable.
+// beside a log that is itself acceptable. Loading a stored configuration
+// runs that address check too, so a vault saved before it does not keep
+// contacting a cleartext remote log.
 
 import 'dart:convert';
 import 'dart:io';
@@ -204,6 +206,335 @@ void main() {
       {'url': 'http://127.0.0.1:9', 'pub': pub},
     );
   });
+
+  test('loading a stored handle config refuses a cleartext remote address',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('z_devurl_hload_');
+    temps.add(dir);
+    final vault = await Vault.open(rootOverride: dir);
+    final id = await ZIdentity.generate();
+    final pub = key();
+    final fetch = _RecordingFetch();
+
+    Future<HandleService> loaded(Map<String, Object?> stored) async {
+      await vault.kvPut('handle_config', jsonEncode(stored));
+      final handles = HandleService(
+        vault: vault,
+        host: _HandleHost(id),
+        fetcher: fetch,
+        config: HandleConfig.defaults,
+      );
+      await handles.load();
+      return handles;
+    }
+
+    // ftp on loopback fails the scheme rule and is not covered by the
+    // test guard that refuses a non-loopback host, so a fetch here would
+    // mean the stored address was still in use.
+    var handles = await loaded({
+      'url': 'ftp://127.0.0.1:9',
+      'pub': pub,
+    });
+    expect(handles.config.enabled, isFalse);
+    expect(handles.config.logUrl, isEmpty);
+    expect(handles.storedUrlRejected, isTrue);
+    expect(handles.config.logUrl, isNot(HandleConfig.defaults.logUrl));
+    await expectLater(
+      handles.find('@halle.91'),
+      throwsA(isA<HandleException>()),
+    );
+    expect(fetch.urls, isEmpty);
+    handles.dispose();
+
+    handles = await loaded({
+      'url': 'http://handles.example',
+      'pub': pub,
+    });
+    expect(handles.config.enabled, isFalse);
+    expect(handles.storedUrlRejected, isTrue);
+    expect(fetch.urls, isEmpty);
+    handles.dispose();
+
+    // Restore keeps an acceptable log and drops a witness address that
+    // is not. Load does the same, and the witness is never asked.
+    fetch.urls.clear();
+    handles = await loaded({
+      'url': 'http://127.0.0.1:9',
+      'pub': pub,
+      'wurl': 'ftp://127.0.0.1:9/sth.json',
+      'wpub': pub,
+    });
+    expect(handles.config.logUrl, 'http://127.0.0.1:9');
+    expect(handles.config.hasWitness, isFalse);
+    expect(handles.config.witnessUrl, isEmpty);
+    expect(handles.storedUrlRejected, isTrue);
+    await expectLater(
+      handles.find('@halle.91'),
+      throwsA(isA<HandleException>()),
+    );
+    expect(
+      fetch.urls.every((u) => u.host == '127.0.0.1' && u.scheme == 'http'),
+      isTrue,
+    );
+    expect(fetch.urls.any((u) => u.scheme == 'ftp'), isFalse);
+    handles.dispose();
+
+    fetch.urls.clear();
+    handles = await loaded({
+      'url': 'https://handles.example',
+      'pub': pub,
+      'wurl': 'https://witness.example/sth.json',
+      'wpub': pub,
+    });
+    expect(handles.config.logUrl, 'https://handles.example');
+    expect(handles.config.hasWitness, isTrue);
+    expect(handles.storedUrlRejected, isFalse);
+    handles.dispose();
+
+    fetch.urls.clear();
+    handles = await loaded({
+      'url': 'http://127.0.0.1:9',
+      'pub': pub,
+    });
+    expect(handles.config.logUrl, 'http://127.0.0.1:9');
+    expect(handles.storedUrlRejected, isFalse);
+    await expectLater(
+      handles.find('@halle.91'),
+      throwsA(isA<HandleException>()),
+    );
+    expect(fetch.urls, isNotEmpty);
+    expect(fetch.urls.every((u) => u.host == '127.0.0.1'), isTrue);
+    handles.dispose();
+
+    handles = await loaded({'url': '', 'pub': ''});
+    expect(handles.config.enabled, isFalse);
+    expect(handles.config.logUrl, isEmpty);
+    expect(handles.storedUrlRejected, isFalse);
+    expect(handles.config.logUrl, isNot(HandleConfig.defaults.logUrl));
+    handles.dispose();
+
+    await vault.db.close();
+  });
+
+  test(
+      'loading a stored transparency config refuses a cleartext remote address',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('z_devurl_ktload_');
+    temps.add(dir);
+    final vault = await Vault.open(rootOverride: dir);
+    final pub = key();
+    final fetch = _RecordingFetch();
+
+    Future<KeyTransparency> loaded(Map<String, Object?> stored) async {
+      await vault.kvPut('kt_config', jsonEncode(stored), sensitive: false);
+      final kt = KeyTransparency(
+        vault: vault,
+        host: _KtHost(),
+        fetcher: fetch,
+        config: KtConfig.defaults,
+      );
+      await kt.load();
+      return kt;
+    }
+
+    var kt = await loaded({
+      'url': 'ftp://127.0.0.1:9',
+      'pub': pub,
+      'wurl': '',
+      'wpub': '',
+    });
+    expect(kt.config.enabled, isFalse);
+    expect(kt.config.logUrl, isEmpty);
+    expect(kt.storedUrlRejected, isTrue);
+    expect(kt.config.logUrl, isNot(KtConfig.defaults.logUrl));
+    await kt.check();
+    expect(fetch.urls, isEmpty);
+    kt.dispose();
+
+    kt = await loaded({
+      'url': 'http://kt.example',
+      'pub': pub,
+      'wurl': '',
+      'wpub': '',
+    });
+    expect(kt.config.enabled, isFalse);
+    expect(kt.storedUrlRejected, isTrue);
+    await kt.check();
+    expect(fetch.urls, isEmpty);
+    kt.dispose();
+
+    // Restore refuses the whole configuration when either address fails,
+    // so load does not leave the log active with the witness dropped.
+    fetch.urls.clear();
+    kt = await loaded({
+      'url': 'http://127.0.0.1:9',
+      'pub': pub,
+      'wurl': 'ftp://127.0.0.1:9/sth.json',
+      'wpub': pub,
+    });
+    expect(kt.config.enabled, isFalse);
+    expect(kt.config.hasWitness, isFalse);
+    expect(kt.storedUrlRejected, isTrue);
+    await kt.check();
+    expect(fetch.urls, isEmpty);
+    kt.dispose();
+
+    kt = await loaded({
+      'url': 'https://kt.example',
+      'pub': pub,
+      'wurl': 'https://witness.example/sth.json',
+      'wpub': pub,
+    });
+    expect(kt.config.logUrl, 'https://kt.example');
+    expect(kt.config.hasWitness, isTrue);
+    expect(kt.storedUrlRejected, isFalse);
+    kt.dispose();
+
+    fetch.urls.clear();
+    kt = await loaded({
+      'url': 'http://127.0.0.1:9',
+      'pub': pub,
+      'wurl': '',
+      'wpub': '',
+    });
+    expect(kt.config.logUrl, 'http://127.0.0.1:9');
+    expect(kt.storedUrlRejected, isFalse);
+    await kt.check();
+    expect(fetch.urls, isNotEmpty);
+    expect(fetch.urls.every((u) => u.host == '127.0.0.1'), isTrue);
+    kt.dispose();
+
+    fetch.urls.clear();
+    kt = await loaded({'url': '', 'pub': '', 'wurl': '', 'wpub': ''});
+    expect(kt.config.enabled, isFalse);
+    expect(kt.config.logUrl, isEmpty);
+    expect(kt.storedUrlRejected, isFalse);
+    expect(kt.config.logUrl, isNot(KtConfig.defaults.logUrl));
+    await kt.check();
+    expect(fetch.urls, isEmpty);
+    kt.dispose();
+
+    await vault.db.close();
+  });
+
+  test('an unrelated save keeps a refused stored witness and the notice',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('z_devurl_keep_');
+    temps.add(dir);
+    final vault = await Vault.open(rootOverride: dir);
+    final id = await ZIdentity.generate();
+    final pub = key();
+    final next = b64(Uint8List(32)..[0] = 1);
+    await vault.kvPut(
+      'handle_config',
+      jsonEncode({
+        'url': 'http://127.0.0.1:9',
+        'pub': pub,
+        'wurl': 'http://witness.example/sth.json',
+        'wpub': pub,
+      }),
+    );
+    final handles = HandleService(
+      vault: vault,
+      host: _HandleHost(id),
+      fetcher: _Fetch(),
+      config: HandleConfig.defaults,
+    );
+    await handles.load();
+    expect(handles.storedWitnessUrlRejected, isTrue);
+    expect(handles.config.hasWitness, isFalse);
+
+    // The log-key editor writes the live config, which no longer holds the
+    // refused witness. That save must not erase it.
+    await handles.setConfig(
+      HandleConfig(
+        logUrl: handles.config.logUrl,
+        logPubB64: next,
+        witnessUrl: handles.config.witnessUrl,
+        witnessPubB64: handles.config.witnessPubB64,
+      ),
+      replaceWitness: false,
+    );
+    final kept = HandleConfig.fromJson(
+      (jsonDecode((await vault.kvGet('handle_config'))!) as Map)
+          .cast<String, Object?>(),
+    );
+    expect(kept.logPubB64, next);
+    expect(kept.witnessUrl, 'http://witness.example/sth.json');
+    expect(kept.witnessPubB64, pub);
+    expect(handles.storedUrlRejected, isTrue);
+    expect(handles.config.hasWitness, isFalse);
+
+    await handles.setConfig(
+      HandleConfig(logUrl: 'http://127.0.0.1:9', logPubB64: next),
+      replaceWitness: true,
+    );
+    expect(handles.storedUrlRejected, isFalse);
+    expect(
+      HandleConfig.fromJson(
+        (jsonDecode((await vault.kvGet('handle_config'))!) as Map)
+            .cast<String, Object?>(),
+      ).witnessUrl,
+      isEmpty,
+    );
+    handles.dispose();
+
+    await vault.kvPut(
+      'kt_config',
+      jsonEncode({
+        'url': 'http://kt.example',
+        'pub': pub,
+        'wurl': 'https://witness.example/sth.json',
+        'wpub': pub,
+      }),
+      sensitive: false,
+    );
+    final kt = KeyTransparency(
+      vault: vault,
+      host: _KtHost(),
+      fetcher: _Fetch(),
+      config: KtConfig.defaults,
+    );
+    await kt.load();
+    expect(kt.storedUrlRejected, isTrue);
+    expect(kt.config.enabled, isFalse);
+    await kt.setConfig(
+      KtConfig(
+        logUrl: kt.storedRejected!.logUrl,
+        logPubB64: next,
+        witnessUrl: kt.storedRejected!.witnessUrl,
+        witnessPubB64: kt.storedRejected!.witnessPubB64,
+      ),
+      replaceWitness: false,
+    );
+    final ktKept = KtConfig.fromJson(
+      (jsonDecode((await vault.kvGet('kt_config'))!) as Map)
+          .cast<String, Object?>(),
+    );
+    expect(ktKept.logUrl, 'http://kt.example');
+    expect(ktKept.logPubB64, next);
+    expect(ktKept.witnessUrl, 'https://witness.example/sth.json');
+    expect(kt.storedUrlRejected, isTrue);
+    expect(kt.config.enabled, isFalse);
+    kt.dispose();
+    await vault.db.close();
+  });
+}
+
+class _RecordingFetch implements KtFetcher {
+  final urls = <Uri>[];
+
+  @override
+  Future<KtResponse> get(Uri url) async {
+    urls.add(url);
+    return KtResponse(500, '{}');
+  }
+
+  @override
+  Future<KtResponse> post(Uri url, String jsonBody) async {
+    urls.add(url);
+    return KtResponse(500, '{}');
+  }
 }
 
 class _Fetch implements KtFetcher {

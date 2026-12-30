@@ -3380,6 +3380,24 @@ abstract class AppLocalizations {
   /// **'That address has to be https. Only an address on this device may be http.'**
   String get stKtUrlNotHttps;
 
+  /// Shown on Settings › Your handle, including with developer mode off, when a stored handle-log address failed the https rule at load. Handles are off. Load-bearing: the service is off, and the stored address stays until the user replaces or removes it.
+  ///
+  /// In en, this message translates to:
+  /// **'The stored handle log address was refused because it is not https. Handles stay off until that address is replaced or removed in developer mode.'**
+  String get stHdlLogRejected;
+
+  /// Shown on the handle witness row, including with developer mode off, when a stored handle-witness address failed the https rule at load. The log may still be used. Load-bearing: lookups are not checked against a witness, so fork detection is off until the user replaces or removes the address.
+  ///
+  /// In en, this message translates to:
+  /// **'The stored handle witness address was refused because it is not https. Lookups are not checked against a witness until that address is replaced or removed in developer mode.'**
+  String get stHdlWitnessRejected;
+
+  /// Shown on Settings › Transparency status, including with developer mode off, when a stored transparency-log or witness address failed the https rule at load. The log is off. Load-bearing: the service is off, and the stored configuration stays until the user replaces or removes it.
+  ///
+  /// In en, this message translates to:
+  /// **'A stored transparency log or witness address was refused because it is not https. The log stays off until that configuration is replaced or removed in developer mode.'**
+  String get stKtConfigRejected;
+
   /// Dialog title for editing the witness key.
   ///
   /// In en, this message translates to:

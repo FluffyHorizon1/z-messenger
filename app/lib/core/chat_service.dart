@@ -3636,7 +3636,12 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
   }
 
   /// Settings: where the log is. Persisted; takes effect at once.
-  Future<void> setKtConfig(KtConfig c) => kt.setConfig(c);
+  Future<void> setKtConfig(
+    KtConfig c, {
+    bool replaceLog = true,
+    bool replaceWitness = true,
+  }) =>
+      kt.setConfig(c, replaceLog: replaceLog, replaceWitness: replaceWitness);
 
   /// v2: true once this device and [rid] share the ML-KEM secret, i.e. every
   /// message from here on is protected against harvest-now-decrypt-later.
