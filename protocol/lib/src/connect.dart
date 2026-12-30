@@ -111,12 +111,10 @@ const String connectRelayCtxV3 = 'z-connect-relay-v3:';
 /// as not a connect code — [ConnectCode.parse] included, which stays the
 /// reader of versions 1 and 2. [ConnectCode.parseV3] reads version 3, and
 /// the release that reads it (44.6) asks both. Minted by
-/// `ConnectCode.generate(version: 3)`, which the app reaches only from a
-/// test, through a seam no production path sets (44.6).
+/// `ConnectCode.generate(version: 3)`.
 /// Minting version 3 is not a matter of [connectInviteVersion]: an invite of
 /// version 3 runs as `ConnectRunV3`, which carries the device's sealing key,
-/// and the release after the readers ship (ADR 0033 decision 2) makes its
-/// invites that way.
+/// and this release (ADR 0033 decision 2) makes its invites that way.
 const String connectV3Marker = '8';
 
 /// The members a version-3 reveal adds (§20.9): `pqk`, the account's
@@ -1171,9 +1169,10 @@ Future<(ConnectIdentity, bool?)> _openReveal(
 // Each reveal also carries the account's ML-DSA key and the device's sealing
 // key, so on a confirmed comparison the contact is post-quantum at once.
 //
-// Nothing in the app ran this before 44.6, which runs it as the acceptor;
-// nothing mints it but a test: [ConnectCode.generate] still mints
-// [connectInviteVersion], 2.
+// Nothing in the app ran this before 44.6, which runs it as the acceptor.
+// This release mints it with [ConnectInviterV3] / `ConnectRunV3`.
+// [ConnectCode.generate] still mints [connectInviteVersion], 2: that
+// constant is the version-2 library default, not the app's mint switch.
 // ---------------------------------------------------------------------------
 
 Uint8List _sha256Sync(List<int> data) =>

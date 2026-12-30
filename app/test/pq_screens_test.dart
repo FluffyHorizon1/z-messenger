@@ -401,6 +401,7 @@ void main() {
       // next read of the tick reaches the same answer.
       final alice = await person('Alice1b');
       final bob = await person('Bob1b');
+      alice.invites.debugMintV2 = true;
       await connected([alice, bob]);
       final invite = await alice.invites.create();
       await bob.invites.open(invite.link);
@@ -444,6 +445,7 @@ void main() {
       'and moves no tick', () async {
     final alice = await person('Alice2');
     final bob = await person('Bob2');
+    alice.invites.debugMintV2 = true;
     await connected([alice, bob]);
     // Bob's side of the ceremony reveals a code committing to a key his app
     // does not hold — what a broken app, or someone in his seat, produces.

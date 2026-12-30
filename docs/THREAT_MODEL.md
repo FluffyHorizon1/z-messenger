@@ -264,10 +264,10 @@ recipient device so the relay does not learn who sent it.
   nowhere else, so the rest are classical by construction, and a recording of
   any of them is open to a future quantum adversary: **contact requests**
   (ADR 0011, sealed with X25519 only); the **connect ceremony** of an invite
-  of version 1 or 2, the versions every release so far makes (§20, §20.8 —
-  its reveals are sealed under a key from X25519 ephemerals, although the
-  eight digits do cover both post‑quantum commitments; one of version 3,
-  §20.9, which this release opens and the next makes, mixes an ML‑KEM‑768
+  of version 1 or 2 (§20, §20.8 — its reveals are sealed under a key from
+  X25519 ephemerals, although the eight digits do cover both post‑quantum
+  commitments; this release still opens one of version 2; one of version 3,
+  §20.9, which this release makes and opens, mixes an ML‑KEM‑768
   secret into that key and into the digits); the
   **sealed‑sender outer layer** (§8 — X25519, so it would tell that adversary
   who sent each envelope, though not what it says); and **session

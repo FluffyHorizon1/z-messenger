@@ -174,6 +174,20 @@ void main() {
     }
   }
 
+  Future<void> waitFor(
+    Future<bool> Function() cond, {
+    Duration timeout = const Duration(seconds: 25),
+    String what = '',
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (!await cond()) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('condition not met: $what');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+  }
+
   /// [y] sends [x] a text every 400 ms until the returned function is
   /// called, or for [limit] at most, so a slow runner has room and a loop
   /// that is never stopped still ends. The returned function waits for the
@@ -875,6 +889,13 @@ void main() {
       () => alice.deviceAssuranceWith(ben.myRid) == DeviceAssurance.hybrid,
       what: 'settles',
     );
+    // hybrid is computed from the stored signature (`cdev_pq_`), which is
+    // written before `cdev_pq_ver_`. An unawaited refresh can observe hybrid
+    // in that gap, so wait for the version rather than reading it once.
+    await waitFor(
+      () async => await heldPqVersion(alice, ben.myRid) > 1,
+      what: 'the signed list version held',
+    );
     final verified = await heldPqVersion(alice, ben.myRid);
     expect(verified, greaterThan(1), reason: 'the premise: a list signed');
 
@@ -971,20 +992,6 @@ void main() {
   // on its way is kept beside it; and only devices on the list held say how
   // far it can have moved.
 
-  Future<void> waitFor(
-    Future<bool> Function() cond, {
-    Duration timeout = const Duration(seconds: 25),
-    String what = '',
-  }) async {
-    final deadline = DateTime.now().add(timeout);
-    while (!await cond()) {
-      if (DateTime.now().isAfter(deadline)) {
-        throw TimeoutException('condition not met: $what');
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    }
-  }
-
   /// [y] sends [x] a text tagged [tag], and [x] reads it: everything [y]
   /// sent before it has been read too.
   Future<void> readPast(ChatService x, ChatService y, String tag) async {
@@ -1033,6 +1040,12 @@ void main() {
     await waitUntil(
       () => alice.deviceAssuranceWith(ben.myRid) == DeviceAssurance.hybrid,
       what: 'settles',
+    );
+    // Same gap as the premise above: hybrid can be true before the version
+    // key is written.
+    await waitFor(
+      () async => await heldPqVersion(alice, ben.myRid) > 1,
+      what: 'the signed list version held',
     );
     final v = await heldPqVersion(alice, ben.myRid);
     expect(v, greaterThan(1), reason: 'the premise: a list signed');

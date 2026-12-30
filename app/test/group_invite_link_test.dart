@@ -835,8 +835,10 @@ void main() {
       }
       // Both renderings are ten random bytes, nothing more: the code decodes
       // to exactly the secret the run holds, and that is all there is.
-      expect(ConnectCode.parse(link.code).secret, link.run.code.secret);
-      expect(ConnectCode.fromLink(link.link)!.secret, link.run.code.secret);
+      expect(
+          ConnectInvites.parseInvite(link.code)!.secret, link.run.code.secret);
+      expect(
+          ConnectInvites.parseInvite(link.link)!.secret, link.run.code.secret);
       expect(link.run.code.secret.length, 10);
       // The run — everything the ceremony knows — holds a bit, not a group.
       final run = jsonEncode(link.run.toJson());

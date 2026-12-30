@@ -409,10 +409,10 @@ class PendingInvite {
 /// notice.
 ///
 /// It opens an invite of any version this build reads — 1, 2 and, from
-/// 44.6, 3 (§20.9) — and makes version 2 only. Version 3 is made a release
-/// after the release that reads it (ADR 0033 decision 2), so nobody on the
-/// release before is handed an invite their app cannot open; until then
-/// only a test makes one ([debugMintV3]).
+/// 44.6, 3 (§20.9) — and makes version 3, with version 3's run and this
+/// device's sealing key (ADR 0033 decision 2). Version 2 stays readable:
+/// [open] still takes one, and a pending version-2 invite already made
+/// still runs as version 2.
 class ConnectInvites extends ChangeNotifier {
   ConnectInvites(this._svc, {Duration pollEvery = defaultPollEvery})
       : _pollEvery = pollEvery;
@@ -464,22 +464,11 @@ class ConnectInvites extends ChangeNotifier {
   @visibleForTesting
   bool debugBeforeBinding = false;
 
-  /// Test seam: make invites of version 3 (§20.9) — version 3's own run,
-  /// with this device's sealing key and the account's ML-DSA key in its
-  /// reveal — so a test can drive a version-3 inviter, through a real relay,
-  /// against this build's acceptor.
-  ///
-  /// This release reads version 3 and makes version 2 only. Production
-  /// minting is the NEXT release's work (ADR 0033 decision 2): an invite is
-  /// minted a release after the release that reads it, so an acceptor on
-  /// the release before is never handed one it cannot open. That release
-  /// makes its invites this way, by version 3's run — not by moving
-  /// [connectInviteVersion], which the version-2 run refuses whatever it
-  /// says. Nothing outside a test sets this: `connect_pq_test.dart` holds
-  /// lib/ to that, and to reaching the version-3 inviter from behind it
-  /// alone.
+  /// Test seam: mint a version-2 invite, as this app did before it minted
+  /// version 3. Version 2 stays readable and runnable ([open]); a few tests
+  /// still need a ceremony whose reveal carries no ML-DSA key.
   @visibleForTesting
-  bool debugMintV3 = false;
+  bool debugMintV2 = false;
 
   /// Test seam: an answer stops right after it has added the contact and
   /// written that down — where an app killed between the add and the rest
@@ -617,20 +606,30 @@ class ConnectInvites extends ChangeNotifier {
     }
     await load();
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    // ADR 0024: a fresh invite is version 2, bound to its secret — never
-    // version 1, which a client before it still mints. Version 3 is the
-    // next release's to mint (ADR 0033 decision 2), and here a test's alone.
-    final InviteRun run = debugMintV3
-        ? await _mintV3ForTests(now, group: gid != null)
-        : InviteRun.classical(
+    // ADR 0033 decision 2: a fresh invite is version 3, made with version
+    // 3's run and this device's sealing key — not by moving
+    // [connectInviteVersion], which the version-2 run refuses. Version 2
+    // stays readable ([open]). [debugBeforeBinding] still mints version 1,
+    // as a client from before ADR 0024 does. [debugMintV2] still mints
+    // version 2, for tests of a ceremony whose reveal carries no key.
+    final InviteRun run = debugBeforeBinding
+        ? InviteRun.classical(
             await ConnectRun.invite(
               me: await _me(),
               nowMs: now,
               group: gid != null,
-              code:
-                  debugBeforeBinding ? ConnectCode.generate(version: 1) : null,
+              code: ConnectCode.generate(version: 1),
             ),
-          );
+          )
+        : debugMintV2
+            ? InviteRun.classical(
+                await ConnectRun.invite(
+                  me: await _me(),
+                  nowMs: now,
+                  group: gid != null,
+                ),
+              )
+            : await _mintV3(now, group: gid != null);
     final invite = PendingInvite(
       id: b64url(randomBytes(9)),
       mine: true,
@@ -643,9 +642,9 @@ class ConnectInvites extends ChangeNotifier {
     return invite;
   }
 
-  /// The version-3 inviter [debugMintV3] stands in for — what the release
-  /// after this one mints — reached from [create] behind that seam alone.
-  Future<InviteRun> _mintV3ForTests(int now, {required bool group}) async {
+  /// A version-3 invite: version 3's run, with this device's sealing key
+  /// and the account's ML-DSA key in its reveal (§20.9).
+  Future<InviteRun> _mintV3(int now, {required bool group}) async {
     final (me, sealKey, pqKey) = await _ownV3Keys();
     return InviteRun.hybrid(
       await ConnectRunV3.invite(

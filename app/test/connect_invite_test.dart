@@ -557,14 +557,16 @@ void main() {
 
       // A link and a printed code, computed from the same ten bytes.
       expect(invite.link, startsWith('https://www.zmessengers.com/i#'));
-      // An invite made now is version 2 (ADR 0024): its marker, then base32.
-      expect(invite.code, matches(RegExp(r'^9[A-Z2-7-]{16,}$')));
-      final fromLink = ConnectCode.fromLink(invite.link);
-      final fromCode = ConnectCode.parse(invite.code);
+      // An invite made now is version 3 (ADR 0033): its marker, then base32.
+      expect(invite.code, matches(RegExp(r'^8[A-Z2-7-]{16,}$')));
+      expect(invite.run.code.version, 3);
+      final fromLink = ConnectInvites.parseInvite(invite.link);
+      final fromCode = ConnectInvites.parseInvite(invite.code);
       expect(fromLink, isNotNull);
       expect(b64(fromLink!.secret), b64(invite.run.code.secret));
+      expect(fromCode, isNotNull);
       expect(
-        b64(fromCode.secret),
+        b64(fromCode!.secret),
         b64(invite.run.code.secret),
         reason: 'the two renderings are one invite, not two',
       );
@@ -620,7 +622,7 @@ void main() {
     // configured for.
     expect(offline.svc.transport.serverUrl, 'ws://127.0.0.1:1');
     expect(
-      invite.link.contains(ConnectCode.parse(invite.code).text),
+      invite.link.contains(ConnectInvites.parseInvite(invite.code)!.text),
       isFalse,
       reason: 'the link carries the raw secret, not the printed rendering',
     );

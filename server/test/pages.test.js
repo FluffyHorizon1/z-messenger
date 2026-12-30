@@ -426,12 +426,16 @@ test('copy matches what this version of the app actually does', async () => {
     'security still calls device linking classical'
   );
   assert.ok(
-    /ceremony of an invite this version makes stay classical/.test(security),
-    'security does not scope the classical invite to the one this version makes'
+    /ceremony of an invite of version 1 or 2 stay classical/.test(security),
+    'security does not scope the classical invite to versions 1 and 2'
   );
   assert.ok(
-    /invite of version 3, which this version opens/.test(security),
-    'security omits that this version opens a version-3 invite'
+    /invite of version 3, which this version makes and opens/.test(security),
+    'security omits that this version makes and opens a version-3 invite'
+  );
+  assert.ok(
+    /version-2 invite stays readable/.test(security),
+    'security omits that a version-2 invite stays readable'
   );
   assert.ok(
     !/linking a device are classical|and linking a device are classical/i.test(security),

@@ -385,8 +385,9 @@ ciphertext addressed to a hash, in memory, deleted on delivery and within
 seventy‑two hours regardless.** A
 recording made today of a conversation's messages after its first round trip
 does not become readable when quantum computers arrive — the opening exchange,
-contact requests, the CONNECT ceremony of an invite this version makes (one
-the next version makes, which this one opens, is post‑quantum) and the sealed
+contact requests, the CONNECT ceremony of an invite of version 1 or 2 (this
+version still opens one of version 2; an invite this version makes is
+version 3 and post‑quantum) and the sealed
 outer layer of each envelope are classical, as linking a device was until
 pairing v3 (44.4), and so, today, are the channels to
 linked devices — yours and your contacts' — if their first key offer is lost

@@ -747,10 +747,11 @@ const LANDING_HTML = page(
     <div class="card"><h3>Post-quantum after the first round trip</h3>
     <p>From a conversation's first round trip, every message key mixes in an
     ML-KEM-768 secret, so the messages after it, captured today, stay closed to
-    a future quantum computer. The opening exchange, and adding a contact,
-    stay classical. Linking a device mixes an ML-KEM-768 secret into that
-    ceremony. The threat model lists the rest. Identities carry an ML-DSA-65
-    key beside the classical one.</p></div>
+    a future quantum computer. The opening exchange, contact requests, and
+    adding a contact by code stay classical. Linking a device mixes an ML-KEM-768 secret
+    into that ceremony, and so does an invite this version makes. The threat
+    model lists the rest. Identities carry an ML-DSA-65 key beside the
+    classical one.</p></div>
 
     <div class="card"><h3>Your devices, one identity</h3>
     <p>Link a laptop to your phone by comparing a short code. Both send and
@@ -1009,9 +1010,10 @@ const SECURITY_HTML = page(
     <li class="yes">Recorded messages decrypted later, including by a quantum
     computer: from a conversation's first round trip, every message key mixes
     in an ML-KEM-768 secret. The opening exchange, contact requests, and the
-    ceremony of an invite this version makes stay classical. Linking a device
+    ceremony of an invite of version 1 or 2 stay classical. Linking a device
     mixes an ML-KEM-768 secret into that ceremony, and so does an invite of
-    version 3, which this version opens. The threat model lists the rest.</li>
+    version 3, which this version makes and opens. A version-2 invite stays
+    readable. The threat model lists the rest.</li>
     <li class="yes">A stolen key: the double ratchet moves keys forward
     constantly, so a compromise reaches neither past nor future messages.</li>
     <li class="yes">A substituted key: safety numbers let two people detect it

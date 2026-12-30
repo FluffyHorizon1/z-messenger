@@ -165,7 +165,8 @@ since phase 44.4: pairing v3 (`PROTOCOL.md` §10.2) mixes an ML-KEM-768
 secret into its channel key and its digits, so a recording of a link made
 since then is no use to a future quantum adversary, and one made before it
 is. A connect invite of version 3 (`PROTOCOL.md` §20.9), which the app opens
-from 44.6 and makes a release later, mixes ML‑KEM‑768 into its ceremony.
+from 44.6 and now makes, mixes ML‑KEM‑768 into its ceremony.
+A version‑2 invite stays readable.
 ML-KEM in pure Dart is best-effort constant-time; a timing leak there reduces
 security to v1, never below it (R43).
 

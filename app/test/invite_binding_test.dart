@@ -619,9 +619,12 @@ void main() {
       final theirs = await bob.invites.open(mine.link);
       await dance(alice, mine, bob, theirs);
 
+      // A version-3 message 1 carries the inviter's ML-KEM key. A rewrite
+      // that drops it stops the acceptor there, so later frames never
+      // travel. The rewrite of message 1 is the evidence the relay acted.
       expect(
         middle.replaced,
-        containsAll(['x1', 'x2', 'x3']),
+        contains('x1'),
         reason: 'the relay did rewrite the frames it carried',
       );
       expect(theirs.sas, isNull, reason: 'the joiner never reached the digits');
@@ -900,9 +903,9 @@ void main() {
       final bob = await person('Bob');
       bob.invites.debugBeforeBinding = true;
       final mine = await alice.invites.create();
-      expect(mine.run.code.version, 2);
-      expect(mine.link, contains('/i#9'));
-      expect(mine.code, startsWith('9'));
+      expect(mine.run.code.version, 3);
+      expect(mine.link, contains('/i#8'));
+      expect(mine.code, startsWith('8'));
       await alice.invites.pump();
 
       for (final handed in [mine.link, mine.code]) {

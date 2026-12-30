@@ -475,6 +475,9 @@ void main() {
   Future<String> ceremonyNotAnswered(Person a, Person b) async {
     await connected([a, b]);
     final ai = ConnectInvites(a.svc), bi = ConnectInvites(b.svc);
+    // Version 2: the reveal carries no ML-DSA key, so the tick keeps what
+    // the digits covered until that key lands (`vpqc_`).
+    ai.debugMintV2 = true;
     try {
       final invite = await ai.create();
       await bi.open(invite.link);
