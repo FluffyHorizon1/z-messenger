@@ -1,13 +1,12 @@
-// 44.6 — CONNECT version 3, read here and run here as the acceptor
-// (ADR 0033 §4 and decision 2; PROTOCOL §20.9).
+// CONNECT version 3, read here and minted here (ADR 0033 §4 and decision 2;
+// PROTOCOL §20.9).
 //
-// This build OPENS an invite of version 3 and runs its ceremony as the
-// acceptor; it still MAKES version 2 only. Version 3 is minted a release
-// after the release that reads it, so an acceptor on the release before is
-// never handed an invite its app cannot open (Finnian's decision of
-// 2026-10-17). The inviter in these tests is the seam that stands in for
-// that next release (`ConnectInvites.debugMintV3`), which nothing in lib/
-// sets (9).
+// This build OPENS an invite of version 3 and MAKES version 3, with version
+// 3's run and this device's sealing key. Version 2 stays readable: a
+// version-2 invite is still opened and run as version 2. Version 3 was
+// minted a release after the release that reads it, so an acceptor on the
+// release before was never handed an invite its app cannot open (Finnian's
+// decision of 2026-10-17).
 //
 // REAL ChatService instances run REAL ceremonies through the REAL Node relay
 // behind a recording tap, which can also rewrite a frame on its way in — as
@@ -19,7 +18,7 @@
 // copies of Release 4.3.2's and of every build's before ADR 0024.
 //
 // Criteria, each a test below:
-//   1. an invite of version 3, made by the seam and pasted as its code, is
+//   1. an invite of version 3, made here and pasted as its code, is
 //      run by this build's acceptor through a real relay on version 3's own
 //      mailboxes, the inviter's KEM key in message 1 and the acceptor's
 //      ciphertext in message 2: both screens show the same digits; both
@@ -60,10 +59,10 @@
 //      without dashes, in lower case, with spaces — are read by the CONNECT
 //      tab's reader; one on any other page is not; and the same invite
 //      twice is one;
-//   9. production mints nothing new: `connectInviteVersion` is 2, invites
-//      made without the seam — plain, and from the CONNECT tab's button —
-//      are version 2, and in lib/ the seam is never set and the version-3
-//      inviter is reached from behind it alone;
+//   9. production mints version 3: `connectInviteVersion` stays 2, invites
+//      made here — plain, and from the CONNECT tab's button — are version 3,
+//      a version-2 invite is still read and opened, and in lib/ the
+//      version-3 inviter is `ConnectRunV3.invite`;
 //  10. a version-3 invite pending on the acceptor survives the app being
 //      killed — in the middle of the round that posts its message 2, once
 //      the relay has taken it; after posting its message 2; opened and not
@@ -344,12 +343,8 @@ void main() {
     return openApp(dir, await ZIdentity.generate(), name, relayUrl: relayUrl);
   }
 
-  /// The inviter: the next release, as the seam stands in for it.
-  Future<Person> nextRelease(String name) async {
-    final p = await person(name);
-    p.invites.debugMintV3 = true;
-    return p;
-  }
+  /// The inviter: this build, which mints version 3.
+  Future<Person> nextRelease(String name) => person(name);
 
   /// [p]'s app killed and started again: the same vault and identity,
   /// nothing in memory.
@@ -540,14 +535,14 @@ void main() {
   }
 
   test(
-      '1. a version-3 invite made by the seam, pasted as its code, runs '
+      '1. a version-3 invite made here, pasted as its code, runs '
       'through a real relay; both confirm, and messages flow', () async {
     final alice = await nextRelease('Alice');
     final bob = await person('Bob');
     await connected([alice, bob]);
 
     final mine = await alice.invites.create();
-    expect(mine.run.code.version, 3, reason: 'the seam makes version 3');
+    expect(mine.run.code.version, 3, reason: 'this build makes version 3');
     expect(mine.code, startsWith('8'));
     expect(mine.link, startsWith('https://www.zmessengers.com/i#8'));
     // Bob pastes the printed code into the CONNECT tab's field.
@@ -1135,18 +1130,30 @@ void main() {
     await links.dispose();
   }, timeout: const Timeout(Duration(minutes: 2)));
 
-  testWidgets('9. production mints nothing new', (t) async {
+  testWidgets('9. production mints version 3, and version 2 stays readable', (
+    t,
+  ) async {
     expect(connectInviteVersion, 2);
+    expect(ConnectCode.generate().version, 2);
 
-    // Without the seam: version 2, made as every release since ADR 0024.
-    // No relay for this one: making an invite is local work.
+    // Version 3, made as this release mints. No relay for this one: making
+    // an invite is local work.
     late Person ann;
     await t.runAsync(() async {
       ann = await person('Ann', relayUrl: 'ws://127.0.0.1:1');
       final plain = await ann.invites.create();
-      expect(plain.run.code.version, 2);
-      expect(plain.code, startsWith('9'));
+      expect(plain.run.code.version, 3);
+      expect(plain.code, startsWith('8'));
       await ann.invites.discard(plain);
+
+      // Version 2 stays readable: a code of that version still parses and
+      // still opens, and runs as version 2.
+      final two = ConnectCode.generate();
+      expect(ConnectInvites.parseInvite(two.link())?.version, 2);
+      expect(ConnectInvites.parseInvite(two.text)?.version, 2);
+      final opened = await ann.invites.open(two.link());
+      expect(opened.run.code.version, 2);
+      await ann.invites.discard(opened);
     });
 
     // And from the CONNECT tab's own button.
@@ -1173,12 +1180,12 @@ void main() {
     );
     expect(
       ann.invites.invites.single.run.code.version,
-      2,
-      reason: "the tab's button makes version 2",
+      3,
+      reason: "the tab's button makes version 3",
     );
     expect(
       find.byWidgetPredicate(
-        (w) => w is SelectableText && (w.data?.startsWith('9') ?? false),
+        (w) => w is SelectableText && (w.data?.startsWith('8') ?? false),
       ),
       findsOneWidget,
       reason: 'and the code on the card says so',
@@ -1196,9 +1203,8 @@ void main() {
     );
     await t.pumpWidget(const SizedBox());
 
-    // In lib/, the seam is set nowhere, and the version-3 inviter is reached
-    // from behind it alone: one call to the library's version-3 run as an
-    // inviter, in the one function the seam guards, called once, there.
+    // In lib/, the version-3 inviter is reached from create: one call to
+    // the library's version-3 run as an inviter, in the one mint function.
     final code = <String, String>{};
     for (final f in Directory('lib')
         .listSync(recursive: true)
@@ -1218,35 +1224,23 @@ void main() {
     final invites = code.keys.singleWhere(
       (p) => p.endsWith('${Platform.pathSeparator}connect_invites.dart'),
     );
-    expect(
-      where(RegExp(r'debugMintV3\s*=(?!=)')),
-      [invites],
-      reason: 'the declaration, false, and no assignment anywhere',
-    );
-    expect(code[invites], contains('bool debugMintV3 = false;'));
+    expect(where('debugMintV3'), isEmpty);
     expect(where('ConnectRunV3.invite('), [invites]);
     expect(where('ConnectInviterV3'), isEmpty);
     expect(
-      where(RegExp(r'version:\s*3')),
-      isEmpty,
-      reason: 'no version-3 code minted, or built, anywhere',
-    );
-    expect(
-        where('_mintV3ForTests('),
+        where('_mintV3('),
         [
           invites,
           invites,
         ],
         reason: 'its definition and one call');
     expect(
-      RegExp(
-        r'debugMintV3\s*\?\s*await\s+_mintV3ForTests\(',
-      ).allMatches(code[invites]!),
+      RegExp(r'await\s+_mintV3\(').allMatches(code[invites]!),
       hasLength(1),
-      reason: 'the one call is the seam\'s branch',
+      reason: 'the one call is create\'s production branch',
     );
     final body = RegExp(
-      r'_mintV3ForTests\([^)]*\)\s*async\s*\{(.*?)\n  \}',
+      r'_mintV3\([^)]*\)\s*async\s*\{(.*?)\n  \}',
       dotAll: true,
     ).firstMatch(code[invites]!);
     expect(
@@ -1359,9 +1353,10 @@ void main() {
     expect(bob.svc.debugPqSealOf(alice.svc.myRid), alice.svc.sealingKey);
     expect(bob.svc.deviceLinkedByCeremony(alice.svc.myRid), isTrue);
 
-    // Three records: a version-2 invite, a version-3 one whose peer revealed
-    // a code under the Ed25519 point of order 2 — which a build before
-    // 2026-10-28 took in, and this one refuses — and a sound version-3 one.
+    // Three records: a version-3 invite this build made, a version-3 one
+    // whose peer revealed a code under the Ed25519 point of order 2 — which
+    // a build before 2026-10-28 took in, and this one refuses — and a sound
+    // version-3 one.
     final carol = await person('Carol');
     final dir = homes[carol.svc]!;
     await carol.invites.create();
@@ -1373,7 +1368,7 @@ void main() {
             (r as Map).cast<String, Object?>(),
         ];
     final three = await stored(carol);
-    expect([for (final r in three) (r['run'] as Map)['cv']], [2, 3, 3]);
+    expect([for (final r in three) (r['run'] as Map)['cv']], [3, 3, 3]);
     final peer = ContactBundle(
       edPub: Uint8List.fromList([
         0xec,

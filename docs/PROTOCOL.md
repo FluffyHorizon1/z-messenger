@@ -5928,13 +5928,14 @@ version 1 computes instead.
 *The protocol library builds version 3 (44.1: `connect.dart`,
 `connect_relay.dart`) — its reader beside 20.8's, its ceremony and its run —
 and the reference client reads it from 44.6: it opens a version‑3 invite, by
-link or by paste, and runs its ceremony as the acceptor. It makes version 2
-still. Version 3 is minted a release after the release that reads it
-(Finnian's decision of 2026‑10‑17), so an acceptor on the release before is
-never handed an invite it cannot open: `connectInviteVersion` stays 2, the
-library mints version 3 only when asked to, and in 44.6 the reference client
-asks only from a test (`ConnectInvites.debugMintV3`). The release after makes
-its invites with version 3's own run.*
+link or by paste, and runs its ceremony as the acceptor. Version 3 is minted
+a release after the release that reads it (Finnian's decision of
+2026‑10‑17), so an acceptor on the release before is never handed an invite
+it cannot open. `connectInviteVersion` stays 2: it is the library default
+for `ConnectCode.generate` and `ConnectRun.invite`, not the switch that
+mints version 3. The reference client now makes its invites with version 3's
+own run and the device's sealing key. A version‑2 invite stays readable: it
+is still opened and run as version 2.*
 
 Version 2's channel key and digits come from two X25519 ephemerals, so a
 recording of its frames gives both codes and both names to whoever later
@@ -6040,7 +6041,9 @@ x4  {"k":"x4","blob":<sealed>}
   The reference client ships its reader in 44.6, which asks 20.8's readers
   first and this section's only once they have refused, and runs what it
   reads as `ConnectRunV3` and nothing else; a version‑2 message 1 posted into
-  its mailbox stops it before it posts anything.
+  its mailbox stops it before it posts anything. This release, the one after
+  that reader, mints version 3 with that run. A version‑2 invite stays
+  readable.
 
 Everything else is 20.3–20.8 as written: the seal, the group bit, the
 all‑zero check, both commitment checks, every abort, the lifetime, the

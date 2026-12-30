@@ -230,7 +230,7 @@ void main() {
     // printed code with its groups run together.
     expect(invite.link, endsWith(invite.code.replaceAll('-', '')));
     expect(
-      ConnectCode.fromLink(qr.link)!.text,
+      ConnectInvites.parseInvite(qr.link)!.text,
       invite.code,
       reason: 'and scanning it yields the same code, not another invite',
     );
@@ -336,10 +336,10 @@ void main() {
       '5. an invite at the digits offers nothing to send, whatever '
       'its last round returned', (t) async {
     late Person alice;
-    late String bobCode;
+    late Person bob;
     await t.runAsync(() async {
       alice = await person('Alice');
-      bobCode = await (await person('Bob')).svc.myContactCode();
+      bob = await person('Bob');
     });
     final invite = await createThroughUi(t, alice);
     final l = AppLocalizationsEn();
@@ -359,8 +359,9 @@ void main() {
         'session': {
           'key': b64(randomBytes(32)),
           'sas': '1234 5678',
-          'peer': bobCode,
+          'peer': await bob.svc.myContactCode(),
           'peerName': 'Bob',
+          'pqseal': b64(bob.svc.sealingKey!),
         },
       };
       await alice.vault.kvPut('connect_invites', jsonEncode(list));
