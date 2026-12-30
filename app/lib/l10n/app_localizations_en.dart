@@ -2122,6 +2122,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'That address has to be https. Only an address on this device may be http.';
 
   @override
+  String get stHdlLogRejected =>
+      'The stored handle log address was refused because it is not https. Handles stay off until that address is replaced or removed in developer mode.';
+
+  @override
+  String get stHdlWitnessRejected =>
+      'The stored handle witness address was refused because it is not https. Lookups are not checked against a witness until that address is replaced or removed in developer mode.';
+
+  @override
+  String get stKtConfigRejected =>
+      'A stored transparency log or witness address was refused because it is not https. The log stays off until that configuration is replaced or removed in developer mode.';
+
+  @override
   String get stKtWitnessKeyTitle => 'Witness public key (base64)';
 
   @override

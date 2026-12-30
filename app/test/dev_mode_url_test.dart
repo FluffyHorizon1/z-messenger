@@ -416,6 +416,109 @@ void main() {
 
     await vault.db.close();
   });
+
+  test('an unrelated save keeps a refused stored witness and the notice',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('z_devurl_keep_');
+    temps.add(dir);
+    final vault = await Vault.open(rootOverride: dir);
+    final id = await ZIdentity.generate();
+    final pub = key();
+    final next = b64(Uint8List(32)..[0] = 1);
+    await vault.kvPut(
+      'handle_config',
+      jsonEncode({
+        'url': 'http://127.0.0.1:9',
+        'pub': pub,
+        'wurl': 'http://witness.example/sth.json',
+        'wpub': pub,
+      }),
+    );
+    final handles = HandleService(
+      vault: vault,
+      host: _HandleHost(id),
+      fetcher: _Fetch(),
+      config: HandleConfig.defaults,
+    );
+    await handles.load();
+    expect(handles.storedWitnessUrlRejected, isTrue);
+    expect(handles.config.hasWitness, isFalse);
+
+    // The log-key editor writes the live config, which no longer holds the
+    // refused witness. That save must not erase it.
+    await handles.setConfig(
+      HandleConfig(
+        logUrl: handles.config.logUrl,
+        logPubB64: next,
+        witnessUrl: handles.config.witnessUrl,
+        witnessPubB64: handles.config.witnessPubB64,
+      ),
+      replaceWitness: false,
+    );
+    final kept = HandleConfig.fromJson(
+      (jsonDecode((await vault.kvGet('handle_config'))!) as Map)
+          .cast<String, Object?>(),
+    );
+    expect(kept.logPubB64, next);
+    expect(kept.witnessUrl, 'http://witness.example/sth.json');
+    expect(kept.witnessPubB64, pub);
+    expect(handles.storedUrlRejected, isTrue);
+    expect(handles.config.hasWitness, isFalse);
+
+    await handles.setConfig(
+      HandleConfig(logUrl: 'http://127.0.0.1:9', logPubB64: next),
+      replaceWitness: true,
+    );
+    expect(handles.storedUrlRejected, isFalse);
+    expect(
+      HandleConfig.fromJson(
+        (jsonDecode((await vault.kvGet('handle_config'))!) as Map)
+            .cast<String, Object?>(),
+      ).witnessUrl,
+      isEmpty,
+    );
+    handles.dispose();
+
+    await vault.kvPut(
+      'kt_config',
+      jsonEncode({
+        'url': 'http://kt.example',
+        'pub': pub,
+        'wurl': 'https://witness.example/sth.json',
+        'wpub': pub,
+      }),
+      sensitive: false,
+    );
+    final kt = KeyTransparency(
+      vault: vault,
+      host: _KtHost(),
+      fetcher: _Fetch(),
+      config: KtConfig.defaults,
+    );
+    await kt.load();
+    expect(kt.storedUrlRejected, isTrue);
+    expect(kt.config.enabled, isFalse);
+    await kt.setConfig(
+      KtConfig(
+        logUrl: kt.storedRejected!.logUrl,
+        logPubB64: next,
+        witnessUrl: kt.storedRejected!.witnessUrl,
+        witnessPubB64: kt.storedRejected!.witnessPubB64,
+      ),
+      replaceWitness: false,
+    );
+    final ktKept = KtConfig.fromJson(
+      (jsonDecode((await vault.kvGet('kt_config'))!) as Map)
+          .cast<String, Object?>(),
+    );
+    expect(ktKept.logUrl, 'http://kt.example');
+    expect(ktKept.logPubB64, next);
+    expect(ktKept.witnessUrl, 'https://witness.example/sth.json');
+    expect(kt.storedUrlRejected, isTrue);
+    expect(kt.config.enabled, isFalse);
+    kt.dispose();
+    await vault.db.close();
+  });
 }
 
 class _RecordingFetch implements KtFetcher {

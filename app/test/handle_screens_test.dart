@@ -89,7 +89,14 @@
 //      and asks for them, the name filled in; and a claim held after a restore
 //      still says the restore's words, with a problem it brought beside them
 //      or none, and offers to publish or cancel it, not other digits; in
-//      Spanish too.
+//      Spanish too;
+//  18. with developer mode off, a stored handle log, handle witness or
+//      transparency configuration refused at load is said on Settings, in
+//      English and in Spanish: handles off, lookups not checked against a
+//      witness, or the transparency log off;
+//  19. in developer mode, saving the handle log key after a stored witness
+//      address was refused keeps that witness in the vault and keeps the
+//      notice.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -2084,4 +2091,160 @@ void main() {
       expect(es.hdlPublishAgainHelp, isNot(l.hdlPublishAgainHelp));
     });
   });
+
+  testWidgets(
+    '18. with developer mode off, a refused stored address is said on Settings',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 3000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.runAsync(() async {
+        final pub = b64(Uint8List(32)..fillRange(0, 32, 3));
+        Future<ChatService> loaded({
+          Map<String, Object?>? handles,
+          Map<String, Object?>? kt,
+        }) =>
+            service(
+              before: (v) async {
+                if (handles != null) {
+                  await v.kvPut('handle_config', jsonEncode(handles));
+                }
+                if (kt != null) {
+                  await v.kvPut(
+                    'kt_config',
+                    jsonEncode(kt),
+                    sensitive: false,
+                  );
+                }
+              },
+            );
+
+        var svc = await loaded(
+          handles: {'url': 'http://handles.example', 'pub': pub},
+        );
+        expect(svc.devMode, isFalse);
+        expect(svc.handles.storedLogUrlRejected, isTrue);
+        await settingsOf(
+          tester,
+          svc,
+          dirs.last,
+          'the refused handle log',
+          ready: () =>
+              find.textContaining(l.stHdlLogRejected).evaluate().isNotEmpty,
+        );
+        expect(find.textContaining(l.stHdlLogRejected), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+
+        svc = await loaded(
+          handles: {
+            'url': 'http://127.0.0.1:1',
+            'pub': pub,
+            'wurl': 'http://witness.example/sth.json',
+            'wpub': pub,
+          },
+        );
+        expect(svc.handles.storedWitnessUrlRejected, isTrue);
+        expect(svc.handles.witnessState, HandleWitnessState.none);
+        await settingsOf(
+          tester,
+          svc,
+          dirs.last,
+          'the refused handle witness',
+          ready: () =>
+              find.textContaining(l.stHdlWitnessRejected).evaluate().isNotEmpty,
+        );
+        expect(find.text(l.stHdlWitness), findsOneWidget);
+        expect(find.textContaining(l.stHdlWitnessRejected), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+
+        svc = await loaded(
+          kt: {
+            'url': 'http://kt.example',
+            'pub': pub,
+            'wurl': '',
+            'wpub': '',
+          },
+        );
+        expect(svc.kt.storedUrlRejected, isTrue);
+        await settingsOf(
+          tester,
+          svc,
+          dirs.last,
+          'the refused transparency config',
+          ready: () =>
+              find.textContaining(l.stKtConfigRejected).evaluate().isNotEmpty,
+        );
+        expect(find.textContaining(l.stKtConfigRejected), findsOneWidget);
+
+        await settingsOf(
+          tester,
+          svc,
+          dirs.last,
+          'the refused transparency config in Spanish',
+          locale: const Locale('es'),
+          ready: () =>
+              find.textContaining(es.stKtConfigRejected).evaluate().isNotEmpty,
+        );
+        expect(find.textContaining(es.stKtConfigRejected), findsOneWidget);
+        expect(es.stHdlLogRejected, isNot(l.stHdlLogRejected));
+        expect(es.stHdlWitnessRejected, isNot(l.stHdlWitnessRejected));
+        expect(es.stKtConfigRejected, isNot(l.stKtConfigRejected));
+        await tester.pumpWidget(const SizedBox());
+      });
+    },
+  );
+
+  testWidgets(
+    '19. saving the handle log key keeps a refused stored witness',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 3000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.runAsync(() async {
+        final pub = b64(Uint8List(32)..fillRange(0, 32, 3));
+        final next = b64(Uint8List(32)..fillRange(0, 32, 4));
+        final svc = await service(
+          before: (v) => v.kvPut(
+            'handle_config',
+            jsonEncode({
+              'url': 'http://127.0.0.1:1',
+              'pub': pub,
+              'wurl': 'http://witness.example/sth.json',
+              'wpub': pub,
+            }),
+          ),
+        );
+        expect(svc.handles.storedWitnessUrlRejected, isTrue);
+        svc.devMode = true;
+        await settingsOf(
+          tester,
+          svc,
+          dirs.last,
+          'the developer rows',
+          ready: () => find.text(l.stHdlLogKey).evaluate().isNotEmpty,
+        );
+        await tester.tap(find.text(l.stHdlLogKey));
+        await until(
+          tester,
+          () => find.byType(AlertDialog).evaluate().isNotEmpty,
+          'the log key dialog',
+        );
+        await tester.enterText(find.byType(TextField), next);
+        await tester.tap(find.text(l.stKtSave));
+        await untilAsync(
+          tester,
+          () async =>
+              ((await svc.vault.kvGet('handle_config')) ?? '').contains(next),
+          'the new log key stored',
+        );
+        final kept = HandleConfig.fromJson(
+          (jsonDecode((await svc.vault.kvGet('handle_config'))!) as Map)
+              .cast<String, Object?>(),
+        );
+        expect(kept.witnessUrl, 'http://witness.example/sth.json');
+        expect(kept.witnessPubB64, pub);
+        expect(svc.handles.storedUrlRejected, isTrue);
+        expect(find.textContaining(l.stHdlWitnessRejected), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      });
+    },
+  );
 }

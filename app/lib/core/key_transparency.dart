@@ -602,9 +602,13 @@ class KeyTransparency {
   KtConfig config;
 
   /// True when [load] refused a stored address that fails
-  /// [KtConfig.urlProblem]. Settings shows that refusal. A later [setConfig]
-  /// that saves clears it.
+  /// [KtConfig.urlProblem]. Settings shows that refusal. It stays until the
+  /// user replaces or deliberately removes the refused value.
   bool storedUrlRejected = false;
+
+  /// The configuration as stored when [load] refused an address, including
+  /// the refused values. Null when nothing stored was refused.
+  KtConfig? storedRejected;
 
   /// ADR 0006's numbers, settable for tests. [checkEvery] is the window a
   /// refresh runs once in, at a random moment (phase 35).
@@ -875,6 +879,7 @@ class KeyTransparency {
 
   Future<void> load() async {
     storedUrlRejected = false;
+    storedRejected = null;
     final stored = await vault.kvGet('kt_config');
     if (stored != null) {
       try {
@@ -886,12 +891,7 @@ class KeyTransparency {
         final loaded = KtConfig.fromJson(
           (jsonDecode(stored) as Map).cast<String, Object?>(),
         );
-        if (loaded.urlProblem != null) {
-          config = KtConfig.off;
-          storedUrlRejected = true;
-        } else {
-          config = loaded;
-        }
+        _applyStored(loaded);
       } catch (_) {}
     }
     final h = await vault.kvGet('kt_head');
@@ -1157,32 +1157,87 @@ class KeyTransparency {
     if (_started && _scheduled) unawaited(_arm());
   }
 
-  Future<void> setConfig(KtConfig c) async {
+  Future<void> setConfig(
+    KtConfig c, {
+    bool replaceLog = true,
+    bool replaceWitness = true,
+  }) async {
     // The refusal lives here, not only in the screen that edits it: a
     // half-configured witness is the one configuration that looks like
     // protection and is not, and a cleartext remote address is a log or a
     // witness anyone on the path can answer. A UI is the wrong place to
     // keep the only copy of either rule.
-    final urls = c.urlProblem;
-    if (urls != null) throw KtConfigInvalid(urls);
-    final problem = c.witnessProblem;
-    if (problem != null) throw KtConfigInvalid(problem);
+    final stored = storedRejected;
+    var merged = c;
+    if (stored != null) {
+      merged = KtConfig(
+        logUrl: replaceLog ? c.logUrl : stored.logUrl,
+        logPubB64: replaceLog ? c.logPubB64 : stored.logPubB64,
+        witnessUrl: replaceWitness ? c.witnessUrl : stored.witnessUrl,
+        witnessPubB64: replaceWitness ? c.witnessPubB64 : stored.witnessPubB64,
+      );
+      if (replaceLog) {
+        final urls = c.logUrlProblem;
+        // Keeping the same refused address is not a new save of it: an
+        // unrelated field may change, and the refused value stays until
+        // the user replaces or removes it.
+        if (urls != null && c.logUrl.trim() != stored.logUrl.trim()) {
+          throw KtConfigInvalid(urls);
+        }
+      }
+      if (replaceWitness) {
+        final urls = c.witnessUrlProblem;
+        if (urls != null && c.witnessUrl.trim() != stored.witnessUrl.trim()) {
+          throw KtConfigInvalid(urls);
+        }
+        if (c.witnessUrlProblem == null) {
+          final problem = c.witnessProblem;
+          if (problem != null) throw KtConfigInvalid(problem);
+        }
+      }
+    } else {
+      final urls = c.urlProblem;
+      if (urls != null) throw KtConfigInvalid(urls);
+      final problem = c.witnessProblem;
+      if (problem != null) throw KtConfigInvalid(problem);
+    }
     final witnessBefore = _witnessOf(config);
-    config = c;
-    storedUrlRejected = false;
-    await vault.kvPut('kt_config', jsonEncode(c.toJson()), sensitive: false);
+    final liveBefore = config;
+    _applyStored(merged);
+    await vault.kvPut(
+      'kt_config',
+      jsonEncode(merged.toJson()),
+      sensitive: false,
+    );
     // One witness's answer is not another's: a new address or key, a
     // witness removed, or a new log under the same witness starts again
     // from "not checked yet", rather than showing the last one's agreement.
-    if (_witnessOf(c) != witnessBefore) await _forgetWitness();
+    if (_witnessOf(config) != witnessBefore) await _forgetWitness();
     // Indexes are one log's; another log's are other entries. The decoys
     // stay: two logs shown the same buckets learn nothing by comparing. What
     // this client counted of the old log's labels says nothing of the new
     // one's, so the next refresh counts again before it asks.
-    await vault.kvDelete('kt_seen');
-    await _forgetCeiling();
+    if (config.logUrl != liveBefore.logUrl ||
+        config.logPubB64 != liveBefore.logPubB64) {
+      await vault.kvDelete('kt_seen');
+      await _forgetCeiling();
+    }
     host.ktChanged();
     unawaited(check().then((_) => _arm()));
+  }
+
+  /// Use [loaded] when its addresses pass, otherwise keep the refused
+  /// values in [storedRejected] and leave the client off.
+  void _applyStored(KtConfig loaded) {
+    if (loaded.urlProblem != null) {
+      storedRejected = loaded;
+      storedUrlRejected = true;
+      config = KtConfig.off;
+    } else {
+      storedRejected = null;
+      storedUrlRejected = false;
+      config = loaded;
+    }
   }
 
   /// What a witness's answer is an answer under: its address and its key,
