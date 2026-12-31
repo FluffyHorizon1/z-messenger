@@ -2010,3 +2010,38 @@ jobs:
           fi
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
             -F draft=false --jq '.html_url'
+
+  # Run the lint checks alongside Tests, once, on the same main and PR
+  # events that previously started ci.yml. v* tag runs did not run ci.yml.
+  lint:
+    name: CI
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    uses: ./.github/workflows/ci.yml
+
+  # One name a ruleset can require. Format, analyze, audit, and Tests all
+  # run without conditions here, so each result must be success: a skipped
+  # job is not a pass. always() makes this run and fail, rather than be
+  # skipped, when a job it needs fails or is cancelled.
+  ci-pass:
+    name: ci-pass
+    needs: [lint, test]
+    if: ${{ always() && !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: format, analyze, audit, and tests all passed
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          set -eu
+          fail=0
+          if [ "$LINT_RESULT" != success ]; then
+            echo "format, analyze, and audit finished as $LINT_RESULT" >&2
+            fail=1
+          fi
+          if [ "$TEST_RESULT" != success ]; then
+            echo "test finished as $TEST_RESULT" >&2
+            fail=1
+          fi
+          exit "$fail"
