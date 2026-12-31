@@ -16800,12 +16800,7 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
           }
           return;
         case _PqSigFate.hold:
-          await vault.kvPut('cdev_pq_$rid', raw, sensitive: false);
-          await vault.kvPut(
-            'cdev_pq_ver_$rid',
-            '${sig.version}',
-            sensitive: false,
-          );
+          await _storePqListSignature(rid, raw, sig.version);
           final kept = _pqListNext[rid];
           if (kept != null && kept.version <= sig.version) {
             _pqListNext.remove(rid);
@@ -16816,6 +16811,22 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
   }
 
   static String _pqSigLock(String rid) => 'pqsig:$rid';
+
+  /// R3 (§18.9): [rid]'s held list signature ([raw]) and the version it is
+  /// for, written in one transaction. As two writes, a crash or a refused
+  /// write between them left one signature beside another one's version.
+  /// Readers still read the same two keys, so a pair an earlier build
+  /// wrote reads as before.
+  Future<void> _storePqListSignature(String rid, String raw, int version) =>
+      vault.db.transaction((txn) async {
+        await vault.kvPut('cdev_pq_$rid', raw, sensitive: false, txn: txn);
+        await vault.kvPut(
+          'cdev_pq_ver_$rid',
+          '$version',
+          sensitive: false,
+          txn: txn,
+        );
+      });
 
   static SignedDeviceList? _parseDeviceList(String? listJson) {
     if (listJson == null) return null;
@@ -16864,12 +16875,7 @@ class ChatService extends ChangeNotifier implements KtHost, HandleHost {
         } catch (_) {
           continue;
         }
-        await vault.kvPut('cdev_pq_$rid', raw, sensitive: false);
-        await vault.kvPut(
-          'cdev_pq_ver_$rid',
-          '${kept.version}',
-          sensitive: false,
-        );
+        await _storePqListSignature(rid, raw, kept.version);
         return;
       }
     });
