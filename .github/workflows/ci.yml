@@ -1,18 +1,17 @@
 name: ci
 
 # Lint, static analysis, and dependency audit for pull requests and pushes
-# to main. The test suite stays in build.yml (job "Tests (relay + protocol
-# + integration)"): it already runs flutter test plus the relay, protocol,
-# and integration suites, and the release jobs depend on it. This workflow
-# does not build or publish anything.
+# to main. build.yml calls this workflow so its ci-pass job can wait for
+# these checks and for "Tests (relay + protocol + integration)", which the
+# release jobs also depend on. This workflow does not build or publish
+# anything. Manual dispatch runs these checks on their own and does not
+# report ci-pass.
 #
-# No paths filter: these job names are the ones a ruleset should require,
-# and a check that does not run on a PR blocks that PR forever.
+# No paths filter: ci-pass is a check a ruleset requires, and a check that
+# does not run on a PR blocks that PR forever.
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -140,36 +139,3 @@ jobs:
           python3 -m pip install --require-hashes --no-deps --only-binary=:all: -r tool/requirements-ci.txt
           python3 tool/test_check_crypto_pins.py
           python3 tool/check_crypto_pins.py
-
-  # One name a ruleset can require for this workflow. It needs every job
-  # above, all three of which gate, and fails unless each one succeeded.
-  # `if: always()` makes it run and fail, rather than be skipped, when a
-  # job it needs fails or is cancelled.
-  ci-pass:
-    name: ci-pass
-    needs: [format, analyze, audit]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: format, analyze, and audit all passed
-        env:
-          FORMAT_RESULT: ${{ needs.format.result }}
-          ANALYZE_RESULT: ${{ needs.analyze.result }}
-          AUDIT_RESULT: ${{ needs.audit.result }}
-        run: |
-          set -eu
-          fail=0
-          if [ "$FORMAT_RESULT" != success ]; then
-            echo "format finished as $FORMAT_RESULT" >&2
-            fail=1
-          fi
-          if [ "$ANALYZE_RESULT" != success ]; then
-            echo "analyze finished as $ANALYZE_RESULT" >&2
-            fail=1
-          fi
-          if [ "$AUDIT_RESULT" != success ]; then
-            echo "audit finished as $AUDIT_RESULT" >&2
-            fail=1
-          fi
-          exit "$fail"
