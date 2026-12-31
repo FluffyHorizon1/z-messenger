@@ -11,7 +11,8 @@
 // It drives the real WgController + FFI engine against the userspace test
 // exit, opens a TLS WebSocket to the test relay (relay.test) through the
 // engine's proxy, and checks that other destinations and a wrong proxy
-// token are refused, and that a dead exit falls back to direct.
+// token are refused, that a dead exit falls back to direct, and that one
+// which answers but carries nothing never counts as up.
 // Private keys are read from files and never printed.
 
 import 'dart:convert';
@@ -145,6 +146,37 @@ Future<void> main(List<String> args) async {
         'relayVia: non-relay destination still refused');
   }
   await cp.stop();
+
+  // An exit that answers a handshake and carries nothing: its forwarder is
+  // not there. The relay is asked through the tunnel before the tunnel counts
+  // as up, so it never does. With the forwarder back, it does.
+  for (final (via, carries) in [
+    ('10.66.0.1:444', false),
+    ('10.66.0.1:443', true)
+  ]) {
+    final routes = <WgState>[];
+    final c = WgController(
+      engine: engine,
+      loadConfigJson: () async => jsonEncode({...pinned, 'relayVia': via}),
+      keys: WgKeyManager(store),
+      enabled: () => true,
+      relayTarget: () => relayTargetFor('wss://$relay'),
+      onRouteChanged: (s) => routes.add(s.state),
+      relayAnswers: (s) async =>
+          await wsEcho(viaProxy(ctx, s.proxyDirective), 'wss://$relay/') !=
+          null,
+    );
+    final s = await c.start();
+    check(
+        carries
+            ? s.viaExit && routes.single == WgState.up
+            : s.reason == WgDirectReason.proxyError && routes.isEmpty,
+        carries
+            ? 'the relay answers through the tunnel: up'
+            : 'an exit that carries nothing: direct, and never up '
+                '(${s.summary})');
+    await c.stop();
+  }
 
   // A dead exit: nothing listens on the endpoint → no handshake → direct.
   final dead = jsonDecode(clientJson) as Map<String, Object?>;

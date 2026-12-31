@@ -41,6 +41,10 @@ WireGuard (wireguard-go on gVisor netstack) in a small native library,
   - the engine library is missing (`engineUnavailable`);
   - a start error (`startFailed`) or a start timeout of 10 s (`timeout`);
   - no handshake within 8 s (`noHandshake`);
+  - no answer from the relay through the tunnel within 15 s of the handshake
+    (`proxyError`). An exit can answer a handshake and carry nothing, so the
+    relay is asked first, on a connection made for that alone: it waits for
+    the relay's challenge, never signs in, and is closed again;
   - three failed relay dials in a row through the proxy (`proxyError`).
     If the exit still answers at that point, the session (local proxy port
     and token) is restarted once before going direct;
@@ -52,7 +56,8 @@ WireGuard (wireguard-go on gVisor netstack) in a small native library,
   5 minutes, with jitter. It is also tried at once when the app comes back to
   the front and when the relay link comes back after being lost (a likely
   network change, at most every 30 s; the re-dial then waits up to 5 s for
-  the tunnel attempt). Once it is up, the relay link moves over to it. In a
+  the tunnel attempt). Once the relay has answered through it, the relay link
+  moves over to it; until then a direct link stays as it is. In a
   managed build a failed registration (no config yet) is retried the same
   way while the app runs, so the device registers again as soon as the
   service is back. If the service answers 403 to a registration (its
@@ -166,7 +171,8 @@ kill %1
   without it;
 - `other.test`, another port and a wrong token are refused;
 - `relayVia` mode works;
-- a dead exit falls back to direct.
+- a dead exit falls back to direct;
+- an exit that answers but carries nothing never counts as up.
 
 Go unit tests: `cd app/native/wgnet && go test ./...`.
 

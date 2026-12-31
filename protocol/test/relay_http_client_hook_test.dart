@@ -1,6 +1,7 @@
 // RelayClient.httpClientFactory: when set, relay WebSockets are opened with
 // the HttpClient it returns (the app's in-app exit tunnel uses this to dial
-// the relay through a loopback proxy); when null, dart:io's default.
+// the relay through a loopback proxy); when null, dart:io's default. A client
+// given to RelayClient.probe opens that one connection in its place.
 
 import 'dart:convert';
 import 'dart:io';
@@ -32,9 +33,26 @@ void main() {
           timeout: const Duration(seconds: 5)),
       throwsA(anything),
     );
-    await proxy.close();
     expect(made, 1);
     expect(seen, ['CONNECT relay.example:443 HTTP/1.1']);
+
+    // One of the caller's own: the factory is not asked, and a relay that
+    // answers through it is an answer.
+    final relay = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    relay.listen((req) async {
+      final ws = await WebSocketTransformer.upgrade(req);
+      ws.add(jsonEncode({'t': 'challenge', 'nonce': 'AA==', 'auth': 2}));
+      await ws.drain<void>();
+    });
+    final own = HttpClient()
+      ..connectionFactory = (_, __, ___) =>
+          Socket.startConnect(InternetAddress.loopbackIPv4, relay.port);
+    await RelayClient.probe('ws://relay.example', client: own);
+    expect(made, 1);
+    expect(seen, hasLength(1));
+    own.close(force: true);
+    await relay.close(force: true);
+    await proxy.close();
   });
 
   test('null factory: the default client is used', () {

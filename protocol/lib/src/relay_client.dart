@@ -138,10 +138,6 @@ class RelayClient {
   /// closing handshake.
   int? get closeCode => _ws.closeCode;
 
-  /// Lightweight reachability check used by the UI's "Test connection".
-  /// Connects, waits for the relay's `challenge` frame (which proves it really
-  /// is a Z relay, not just any open socket), then disconnects. Throws a
-  /// [RelayException] / [TimeoutException] / socket error on failure.
   /// Supplies the [HttpClient] relay WebSockets are opened with; null (the
   /// default) means dart:io's own. The app sets it while its in-app exit
   /// tunnel is up, so the relay is dialled through the tunnel's loopback
@@ -149,14 +145,26 @@ class RelayClient {
   /// relay's host name, are unchanged either way.
   static HttpClient? Function()? httpClientFactory;
 
-  static Future<WebSocket> _openSocket(String url) =>
-      WebSocket.connect(url, customClient: httpClientFactory?.call());
+  static Future<WebSocket> _openSocket(String url, [HttpClient? client]) =>
+      WebSocket.connect(
+        url,
+        customClient: client ?? httpClientFactory?.call(),
+      );
 
+  /// Lightweight reachability check used by the UI's "Test connection".
+  /// Connects, waits for the relay's `challenge` frame (which proves it really
+  /// is a Z relay, not just any open socket), then disconnects. Throws a
+  /// [RelayException] / [TimeoutException] / socket error on failure.
+  ///
+  /// [client], when given, opens this one connection in place of
+  /// [httpClientFactory]'s: the app asks with it whether the relay answers
+  /// through its exit tunnel, before relay connections are made through it.
   static Future<void> probe(
     String url, {
     Duration timeout = const Duration(seconds: 10),
+    HttpClient? client,
   }) async {
-    final ws = await _openSocket(url).timeout(timeout);
+    final ws = await _openSocket(url, client).timeout(timeout);
     try {
       await for (final data in ws.timeout(
         timeout,
