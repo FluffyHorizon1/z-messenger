@@ -26,7 +26,7 @@ signs when the Apple secrets are present.
 - `app/ios/`: bundle ID `com.zmessenger.www`, display name **Z**, minimum
   iOS 15.0, Swift Package Manager (no Podfile). The version comes from
   `app/pubspec.yaml`, and `tool/check_version_parity.py` keeps it equal to
-  Android's. Main is 5.2.0 (262).
+  Android's. Main is 5.2.1 (263).
 - CI job **"iOS app (unsigned IPA)"** in `.github/workflows/build.yml` builds
   `flutter build ios --release --no-codesign` on `xcode-27` with the iOS 27
   SDK, checks that Runner exports the four `wg_*` entry points of the
