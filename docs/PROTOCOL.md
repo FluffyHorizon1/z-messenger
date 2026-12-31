@@ -7078,7 +7078,7 @@ not know by name may pass — the reference log gives a claim made as above no
 other, so it came from something in front of the log, or from a newer one —
 and the person is offered to publish the claim again as well. Other digits
 drawn at random are never the ones refused, which a lookup still finds free.
-(Clients to 5.1.0 do not know `bucket_full` by name, and show a claim held
+(Clients to 5.1.2 do not know `bucket_full` by name, and show a claim held
 for any refusal as one a restore brought back, for the person to publish
 again or cancel.) What the label shows decides, whichever refusal it was: the
 client's own record makes the claim live, another owner's makes it taken, and
