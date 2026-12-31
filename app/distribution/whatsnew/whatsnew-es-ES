@@ -1,4 +1,3 @@
-- Nuevo en iPhone y iPad: túnel WireGuard integrado, escáner QR, adjuntar desde cámara y galería, vídeo integrado y hoja para compartir, como en Android.
-- Seguridad: las direcciones del registro y del testigo de identificadores en modo desarrollador deben usar https, también al restaurar una copia.
-- Desbloqueo biométrico: al registrarlo de nuevo se conserva la clave anterior hasta guardar la nueva.
-- El desbloqueo del almacén ya no detiene la pantalla mientras se deriva la clave.
+- Ahora se rechazan al cargar las direcciones guardadas del modo desarrollador que no usan https. Los identificadores siguen siendo opcionales.
+- Las nuevas invitaciones usan la versión 3; el destinatario necesita una versión de la app que pueda leerlas, como la 5.2.0 o posterior. Las invitaciones de versión 2 siguen abriéndose.
+- Una firma poscuántica de la lista de dispositivos y su versión ahora se guardan juntas, para que un fallo no las despareje.

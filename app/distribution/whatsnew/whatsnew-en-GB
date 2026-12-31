@@ -1,4 +1,3 @@
-- New on iPhone and iPad: the built-in WireGuard tunnel, live QR scanner, camera and gallery attach, inline video and the share sheet, matching Android.
-- Security: developer-mode handle log and witness addresses must use https, including when a backup is restored.
-- Biometric unlock: re-enrolling keeps the previous key until the new one is saved, so a cancelled prompt cannot lock the vault.
-- Vault unlock no longer holds up the screen while the key is derived.
+- Saved developer-mode addresses that do not use https are now refused when loaded. Handles remain optional.
+- New invites use version 3. The recipient needs an app version that can read them, such as 5.2.0 or later. Version-2 invites still open.
+- A held post-quantum device-list signature and its version are now saved together, so a crash can't leave them mismatched.
