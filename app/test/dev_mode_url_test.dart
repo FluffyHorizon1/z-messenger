@@ -575,6 +575,7 @@ void main() {
       ),
       replaceWitness: false,
     );
+    expect(fetch.urls, isEmpty);
     expect(handles.storedLogUrlRejected, isTrue);
     expect(handles.config.enabled, isFalse);
     handles.dispose();
@@ -664,6 +665,11 @@ void main() {
       ),
       replaceWitness: false,
     );
+    expect(
+      fetch.urls.every((u) => u.host == '127.0.0.1' && u.scheme == 'http'),
+      isTrue,
+    );
+    expect(fetch.urls.any((u) => u.scheme == 'ftp'), isFalse);
     expect(handles.storedWitnessUrlRejected, isTrue);
     expect(handles.config.hasWitness, isFalse);
     handles.dispose();
@@ -741,6 +747,7 @@ void main() {
         ),
         replaceWitness: false,
       );
+      expect(fetch.urls, isEmpty);
       expect(kt.storedUrlRejected, isTrue);
       expect(kt.config.enabled, isFalse);
       kt.dispose();
