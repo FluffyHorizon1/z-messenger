@@ -2737,6 +2737,9 @@ function isStoreFull(e) {
   return /\bOOM\b/.test(String((e && e.message) || ''));
 }
 
+// How long close() waits for a QUIT reply before dropping the socket.
+const CLOSE_QUIT_TIMEOUT_MS = 2000;
+
 class RedisCoordinator {
   constructor(url, instanceId) {
     const IORedis = require('ioredis');
@@ -3776,7 +3779,22 @@ class RedisCoordinator {
   async close() {
     for (const c of [this.cmd, this.sub, this.pub]) {
       try {
-        await c.quit();
+        // QUIT is answered by a Redis server. A peer that accepts the
+        // connection and never answers (not Redis, or no longer answering)
+        // leaves a subscriber's QUIT pending for ever, and whoever awaits
+        // close() with it. Give the reply a moment, then drop the socket.
+        let timer;
+        await Promise.race([
+          c.quit().catch(() => {}),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, CLOSE_QUIT_TIMEOUT_MS);
+            timer.unref();
+          }),
+        ]);
+        clearTimeout(timer);
+      } catch {}
+      try {
+        c.disconnect();
       } catch {}
     }
   }

@@ -89,6 +89,21 @@ Future<void> publishOnce(KeyTransparency kt, {int version = 1}) async {
 
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
 
+/// Waits until [done] holds, looking every few milliseconds, for at most
+/// [limit]. The retry timer and the vault writes it leads to run on the real
+/// clock, so a fixed sleep is a race against a loaded runner: the wait ends
+/// when the thing it waits for has happened, and a thing that never happens
+/// still fails the assertion that follows.
+Future<void> waitUntil(
+  Future<bool> Function() done, {
+  Duration limit = const Duration(seconds: 10),
+}) async {
+  final deadline = DateTime.now().add(limit);
+  while (!await done() && DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   late Directory dir;
   setUp(() async {
@@ -116,12 +131,16 @@ void main() {
       expect(kt.lastFailMs, 0, reason: 'a log at capacity is a reachable log');
 
       // Tried again after the delay, not at the next check; the second 429 is
-      // waited out the same way; the 201 clears it.
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // waited out the same way; the 201 clears it. Each wait ends when the
+      // retry has happened, not after a fixed sleep a slow runner can outlast.
+      await waitUntil(() async => f.posts.length >= 2);
       expect(f.posts.length, 2, reason: 'retried after publishRetryDelay');
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await waitUntil(() async => f.posts.length >= 3);
       expect(f.posts.length, 3);
-      await settle();
+      // The 201 is recorded in two writes, the queue cleared and then
+      // `kt_pub_done` written; wait for the second, so neither read lands
+      // between them.
+      await waitUntil(() async => await kt.vault.kvGet('kt_pub_done') != null);
       expect(
         await kt.vault.kvGet('kt_pub_pending'),
         isNull,
@@ -159,9 +178,9 @@ void main() {
       greaterThan(0),
       reason: 'and that is counted as a failure to reach a working log',
     );
-    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await waitUntil(() async => f.posts.length >= 2);
     expect(f.posts.length, 2, reason: 'and retried');
-    await settle();
+    await waitUntil(() async => await kt.vault.kvGet('kt_pub_pending') == null);
     expect(await kt.vault.kvGet('kt_pub_pending'), isNull);
 
     // A 400 is the log saying the request itself is wrong: no retry fixes

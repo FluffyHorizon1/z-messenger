@@ -487,3 +487,61 @@ test('8. a store full only of its scripts\' garbage: a refused push has it colle
   assert.strictEqual(await raw.llen(`q:${bob.rid}`), 1);
   a.close();
 });
+
+// RedisCoordinator.close() says QUIT on each of its three connections and
+// waits for the reply. A Redis server answers QUIT. A peer that accepts the
+// connection and never answers — something else listening on the port, or a
+// store that has stopped answering — never does, and a subscriber's QUIT
+// then stays pending for ever. Whoever awaits close() waits with it: in the
+// relay tests that is a test's teardown, so the test file never finishes,
+// node --test prints nothing more of it or of the files after it, and the
+// run sits until the CI step's timeout. close() now gives the reply a
+// moment and then drops the socket.
+//
+// Criteria:
+//  1. close() settles when the peer accepts and never answers;
+//  2. close() against a real Redis server still says QUIT and settles.
+
+function settlesWithin(promise, ms) {
+  return Promise.race([promise.then(() => true), sleep(ms).then(() => false)]);
+}
+
+test('9. close() settles when the store accepts the connection and never answers', { timeout: 20000 }, async (t) => {
+  const sockets = new Set();
+  const silent = net.createServer((s) => {
+    sockets.add(s);
+    s.on('error', () => {});
+    s.on('close', () => sockets.delete(s));
+  });
+  const port = await freePort();
+  await new Promise((r) => silent.listen(port, '127.0.0.1', r));
+  t.after(() => {
+    for (const s of sockets) s.destroy();
+    silent.close();
+  });
+
+  const coord = new RedisCoordinator(`redis://127.0.0.1:${port}`, 'inst');
+  // If close() does not settle, its connections would keep this process
+  // alive; drop them so the failure is reported rather than a hang.
+  t.after(() => {
+    for (const c of [coord.cmd, coord.sub, coord.pub]) c.disconnect();
+  });
+  await sleep(500); // connected, or trying to be
+  assert.ok(
+    await settlesWithin(coord.close(), 10000),
+    'close() waited for a QUIT reply that a silent peer never sends'
+  );
+});
+
+test('10. close() against a Redis server still settles', { skip: SKIP && 'redis-server/ioredis unavailable', timeout: 20000 }, async (t) => {
+  const port = await freePort();
+  const redis = spawn('redis-server', ['--port', String(port), '--save', '', '--appendonly', 'no', '--bind', '127.0.0.1'], { stdio: 'ignore' });
+  await sleep(700);
+  t.after(() => redis.kill('SIGKILL'));
+  const coord = new RedisCoordinator(`redis://127.0.0.1:${port}`, 'inst');
+  t.after(() => {
+    for (const c of [coord.cmd, coord.sub, coord.pub]) c.disconnect();
+  });
+  await sleep(500);
+  assert.ok(await settlesWithin(coord.close(), 10000), 'close() settles against Redis');
+});
