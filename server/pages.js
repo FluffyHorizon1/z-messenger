@@ -1319,7 +1319,7 @@ const PRIVACY_HTML = page(
   "No number, email or contacts. See the full data map of what exists and where it lives.",
   `
   <h1>Privacy policy</h1>
-  <p class="muted">Effective 24 December 2026 · applies to the Z app, the relay
+  <p class="muted">Effective 31 December 2026 · applies to the Z app, the relay
   service at zmessengers.com, the transparency log at kt.zmessengers.com, and
   the handle log at handles.zmessengers.com and its witness at
   handle-witness.zmessengers.com</p>

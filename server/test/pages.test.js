@@ -512,8 +512,8 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   // log. A handle given up stays in the log. The page promises a new
   // effective date for a material change.
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
-  assert.ok(privacy.includes('Effective 24 December 2026'),
-    'the effective date is the date the handle text changed');
+  assert.ok(privacy.includes('Effective 31 December 2026'),
+    'the effective date is the date the Cloudflare text changed (#203)');
   assert.ok(/applies to the Z app[^<]*handles\.zmessengers\.com[^<]*handle-witness\.zmessengers\.com/.test(privacy),
     'the scope line names the handle log and its witness');
   assert.ok(/log's operator also sees your IP address each time the phone that holds a handle reads the handle's inbox/.test(privacy),
