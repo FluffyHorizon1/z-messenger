@@ -174,8 +174,8 @@ const STYLE = `
 `;
 
 const RELEASES = 'https://github.com/FluffyHorizon1/z-messenger/releases/latest';
-// The v5.2.0 release page: the download buttons for the desktop builds and the APK point here.
-const RELEASE_520 = 'https://github.com/FluffyHorizon1/z-messenger/releases/tag/v5.2.0';
+// The v5.2.1 release page: the download buttons for the desktop builds and the APK point here.
+const RELEASE_521 = 'https://github.com/FluffyHorizon1/z-messenger/releases/tag/v5.2.1';
 const PLAY = 'https://play.google.com/store/apps/details?id=com.zmessenger.www';
 const REPO = 'https://github.com/FluffyHorizon1/z-messenger';
 
@@ -722,10 +722,10 @@ const LANDING_HTML = page(
     <a class="btn" href="/download">Get Z</a>
     <a class="btn alt" href="/how-it-works">See how it works</a>
   </div>
-  <p class="muted">The current release is Z 5.2.0. It is on
+  <p class="muted">The current release is Z 5.2.1. It is on
   <a href="${PLAY}">Google Play</a> for Android, and the macOS, Windows and
   Linux desktop builds are on the
-  <a href="${RELEASE_520}">v5.2.0 release on GitHub</a>. iOS (iPhone and iPad)
+  <a href="${RELEASE_521}">v5.2.1 release on GitHub</a>. iOS (iPhone and iPad)
   is coming soon to the App Store. Every release ships SHA-256
   checksums so you can verify what you downloaded.</p>
 
@@ -747,10 +747,11 @@ const LANDING_HTML = page(
     <div class="card"><h3>Post-quantum after the first round trip</h3>
     <p>From a conversation's first round trip, every message key mixes in an
     ML-KEM-768 secret, so the messages after it, captured today, stay closed to
-    a future quantum computer. The opening exchange, and adding a contact,
-    stay classical. Linking a device mixes an ML-KEM-768 secret into that
-    ceremony. The threat model lists the rest. Identities carry an ML-DSA-65
-    key beside the classical one.</p></div>
+    a future quantum computer. The opening exchange, contact requests, and
+    adding a contact by code stay classical. Linking a device mixes an ML-KEM-768 secret
+    into that ceremony, and so does an invite this version makes. The threat
+    model lists the rest. Identities carry an ML-DSA-65 key beside the
+    classical one.</p></div>
 
     <div class="card"><h3>Your devices, one identity</h3>
     <p>Link a laptop to your phone by comparing a short code. Both send and
@@ -920,19 +921,19 @@ const FEATURES_HTML = page(
 const DOWNLOAD_HTML = page(
   '/download',
   'Download Z — free, no account needed',
-  'Free, no account needed. Z 5.2.0 for Android, macOS, Windows and Linux, with SHA-256 checksums for every build. iOS is coming soon to the App Store.',
+  'Free, no account needed. Z 5.2.1 for Android, macOS, Windows and Linux, with SHA-256 checksums for every build. iOS is coming soon to the App Store.',
   `
   <h1>Download</h1>
   <p class="lead">Free, and there is no account to create. Install it, and you
   are ready to message in seconds.</p>
-  <p>The current release is <b>Z 5.2.0</b>, published on 26 December 2026.</p>
+  <p>The current release is <b>Z 5.2.1</b>, published on 31 December 2026.</p>
 
   <div class="btns">
     <a class="btn" href="${PLAY}">Android — Google Play</a>
-    <a class="btn alt" href="${RELEASE_520}">Android (APK)</a>
-    <a class="btn alt" href="${RELEASE_520}">Windows</a>
-    <a class="btn alt" href="${RELEASE_520}">macOS</a>
-    <a class="btn alt" href="${RELEASE_520}">Linux</a>
+    <a class="btn alt" href="${RELEASE_521}">Android (APK)</a>
+    <a class="btn alt" href="${RELEASE_521}">Windows</a>
+    <a class="btn alt" href="${RELEASE_521}">macOS</a>
+    <a class="btn alt" href="${RELEASE_521}">Linux</a>
     <span class="btn alt" aria-disabled="true">iOS &mdash; Coming soon to the App Store</span>
   </div>
   <p class="muted">Android 7.0 or newer. Play keeps you updated automatically;
@@ -942,8 +943,20 @@ const DOWNLOAD_HTML = page(
   other and restore. Play can also be several versions behind the APK.
   Windows, macOS and Linux builds are unsigned, so your system may warn on
   first run. The macOS, Windows and Linux builds, and the Android APK, are on
-  the <a href="${RELEASE_520}">v5.2.0 release on GitHub</a>. iOS is coming
+  the <a href="${RELEASE_521}">v5.2.1 release on GitHub</a>. iOS is coming
   soon to the App Store.</p>
+
+  <h2>What is new in 5.2.1</h2>
+  <ul>
+    <li>When Z loads saved developer-mode settings, it now refuses remote
+    handle log, transparency log and witness addresses that do not use
+    <code>https</code>. Settings explains which address was refused. Handles
+    remain optional.</li>
+    <li>New contact and group invites are now created as version 3, which
+    Z 5.2.0 and later can read. Version-2 invites still open.</li>
+    <li>A held post-quantum device-list signature and its version are now
+    saved together, so a crash can't leave them mismatched.</li>
+  </ul>
 
   <h2>What is new in 5.2.0</h2>
   <ul>
@@ -1009,9 +1022,10 @@ const SECURITY_HTML = page(
     <li class="yes">Recorded messages decrypted later, including by a quantum
     computer: from a conversation's first round trip, every message key mixes
     in an ML-KEM-768 secret. The opening exchange, contact requests, and the
-    ceremony of an invite this version makes stay classical. Linking a device
+    ceremony of an invite of version 1 or 2 stay classical. Linking a device
     mixes an ML-KEM-768 secret into that ceremony, and so does an invite of
-    version 3, which this version opens. The threat model lists the rest.</li>
+    version 3, which this version makes and opens. A version-2 invite stays
+    readable. The threat model lists the rest.</li>
     <li class="yes">A stolen key: the double ratchet moves keys forward
     constantly, so a compromise reaches neither past nor future messages.</li>
     <li class="yes">A substituted key: safety numbers let two people detect it

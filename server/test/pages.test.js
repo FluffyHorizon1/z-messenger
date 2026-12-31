@@ -214,7 +214,47 @@ test('the download page routes Android to the live Play listing', async () => {
     'the page still says the listing is pending'
   );
   // The APK stays reachable: Play is a route to the app, not the only one.
-  assert.ok(r.body.includes('releases/tag/v5.2.0'), 'direct download removed');
+  assert.ok(r.body.includes('releases/tag/v5.2.1'), 'direct download removed');
+
+  const home = await get('/');
+  assert.ok(home.body.includes('The current release is Z 5.2.1.'), 'home omits the current release');
+  assert.ok(
+    r.body.includes('The current release is <b>Z 5.2.1</b>, published on 31 December 2026.'),
+    'download omits the current release or its published date'
+  );
+  assert.match(
+    r.body,
+    /<meta name="description" content="[^"]*Z 5\.2\.1 for Android/,
+    'download meta description omits the current release'
+  );
+  const release = 'https://github.com/FluffyHorizon1/z-messenger/releases/tag/v5.2.1';
+  for (const label of ['Android (APK)', 'Windows', 'macOS', 'Linux']) {
+    assert.ok(
+      r.body.includes('<a class="btn alt" href="' + release + '">' + label + '</a>'),
+      label + ' download does not link to the current release'
+    );
+  }
+  for (const [name, body] of [['home', home.body], ['download', r.body]]) {
+    assert.ok(
+      body.includes('<a href="' + release + '">v5.2.1 release on GitHub</a>'),
+      name + ' omits the current release link'
+    );
+    assert.ok(
+      !body.includes('releases/tag/v5.2.0') && !/current release is (<b>)?Z 5\.2\.0/.test(body),
+      name + ' still presents 5.2.0 as the current release'
+    );
+  }
+  const text = r.body.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  const latestStart = text.indexOf('What is new in 5.2.1');
+  const previousStart = text.indexOf('What is new in 5.2.0');
+  assert.ok(
+    latestStart >= 0 && previousStart > latestStart,
+    'the 5.2.1 changes are not listed above the 5.2.0 changes'
+  );
+  const latest = text.slice(latestStart, previousStart);
+  assert.match(latest, /saved developer-mode settings.*refuses remote handle log, transparency log and witness addresses.*https.*Handles remain optional/);
+  assert.match(latest, /invites are now created as version 3, which Z 5\.2\.0 and later can read\. Version-2 invites still open/);
+  assert.match(latest, /held post-quantum device-list signature and its version are now saved together, so a crash can't leave them mismatched/);
 });
 
 test('no page claims the Play listing is still pending', async () => {
@@ -426,12 +466,16 @@ test('copy matches what this version of the app actually does', async () => {
     'security still calls device linking classical'
   );
   assert.ok(
-    /ceremony of an invite this version makes stay classical/.test(security),
-    'security does not scope the classical invite to the one this version makes'
+    /ceremony of an invite of version 1 or 2 stay classical/.test(security),
+    'security does not scope the classical invite to versions 1 and 2'
   );
   assert.ok(
-    /invite of version 3, which this version opens/.test(security),
-    'security omits that this version opens a version-3 invite'
+    /invite of version 3, which this version makes and opens/.test(security),
+    'security omits that this version makes and opens a version-3 invite'
+  );
+  assert.ok(
+    /version-2 invite stays readable/.test(security),
+    'security omits that a version-2 invite stays readable'
   );
   assert.ok(
     !/linking a device are classical|and linking a device are classical/i.test(security),
