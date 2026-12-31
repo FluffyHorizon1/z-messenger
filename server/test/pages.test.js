@@ -244,7 +244,13 @@ test('the download page routes Android to the live Play listing', async () => {
       name + ' still presents 5.2.0 as the current release'
     );
   }
-  const text = r.body.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  // Strip tags until none are left, so a nested or split tag can't survive one pass.
+  let text = r.body;
+  for (let prev = null; prev !== text; ) {
+    prev = text;
+    text = text.replace(/<[^<>]*>/g, ' ');
+  }
+  text = text.replace(/\s+/g, ' ');
   const latestStart = text.indexOf('What is new in 5.2.1');
   const previousStart = text.indexOf('What is new in 5.2.0');
   assert.ok(
