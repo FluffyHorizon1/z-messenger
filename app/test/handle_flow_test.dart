@@ -71,7 +71,15 @@
 //  15. and on the handle screen, from the log's own refusal: it is said in
 //      English and in Spanish, and one tap on other digits offers a free
 //      handle to claim — not the one refused, which a lookup still finds free,
-//      though its digits are drawn first.
+//      though its digits are drawn first;
+//  16. a claim the log took and whose answer was lost is not called taken, nor
+//      refused, before its label has been read back: while nothing can be
+//      read, or what is read is too old by this device's clock, it stays
+//      pending, says why and is sent again, and it goes live, published once,
+//      when the log can be read; so does one a backup brought back, published
+//      since by the device the backup was made on; `taken` with no record in
+//      the log to show for it is no verdict either; and someone else's record
+//      makes the claim taken, whatever refused it.
 @Tags(['integration'])
 @Timeout(Duration(minutes: 4))
 library;
@@ -208,15 +216,27 @@ class _CountingFetcher implements KtFetcher {
 }
 
 /// The real fetcher, but for what is published while [instead] is set: that is
-/// answered so, as by something in front of the log, which never sees it.
+/// answered so, as by something in front of the log, which never sees it. The
+/// first [losing] publishes reach the log all the same, and their answers are
+/// lost; and while [blind], nothing can be read.
 class _Front implements KtFetcher {
+  _Front({this.instead, this.losing = 0, this.blind = false});
   final _inner = HttpKtFetcher();
   KtResponse? instead;
+  int losing;
+  bool blind;
+  int published = 0;
   @override
-  Future<KtResponse> get(Uri url) => _inner.get(url);
+  Future<KtResponse> get(Uri url) async =>
+      blind ? throw const SocketException('no way there') : _inner.get(url);
   @override
-  Future<KtResponse> post(Uri url, String jsonBody) async =>
-      instead ?? await _inner.post(url, jsonBody);
+  Future<KtResponse> post(Uri url, String jsonBody) async {
+    if (published++ < losing) {
+      await _inner.post(url, jsonBody);
+      throw const SocketException('the answer was lost');
+    }
+    return instead ?? await _inner.post(url, jsonBody);
+  }
 }
 
 /// Draws [_digits] first where a digit is asked for, and at random from then
@@ -1537,7 +1557,7 @@ void main() {
     expect(await logSize(), before, reason: 'nothing was published');
 
     // Refused by something else, which says nothing this build knows.
-    final front = _Front()..instead = KtResponse(403, '<html>No.</html>');
+    final front = _Front(instead: KtResponse(403, '<html>No.</html>'));
     final hal = await boot('Hal', fetcher: front);
     await connected([hal]);
     await refusedClaim(hal, Handle.parse('hal.14'));
@@ -1600,5 +1620,99 @@ void main() {
       expect(ivy.handles.own, isNull);
       await tester.pumpWidget(const SizedBox());
     });
+  });
+
+  test(
+      '16. a claim whose answer was lost is called neither taken nor refused '
+      'before its label is read back, and goes live once it is', () async {
+    final forbidden = KtResponse(403, '<html>No.</html>');
+    for (final (name, front, clockAhead, problem) in [
+      // Sent again, it is taken: by itself.
+      ('jan.16', _Front(losing: 1, blind: true), 0, 'unreachable'),
+      // Sent again, something in front of the log refuses it.
+      (
+        'kim.16',
+        _Front(losing: 1, blind: true, instead: forbidden),
+        0,
+        'unreachable'
+      ),
+      // The log can be read, and is two days old by this device's clock.
+      ('lou.16', _Front(losing: 1), 2, 'stale'),
+      // Nothing was lost: it is said to be taken, and the log shows nothing.
+      (
+        'mia.16',
+        _Front(instead: KtResponse(409, '{"error":"taken"}')),
+        0,
+        'badAnswer'
+      ),
+    ]) {
+      final s = await boot(name, fetcher: front);
+      await connected([s]);
+      final h = s.handles;
+      h.publishRetry = const Duration(milliseconds: 100);
+      h.now = () =>
+          DateTime.now().add(Duration(days: clockAhead)).millisecondsSinceEpoch;
+      final before = await logSize();
+      final draft = await h.prepareClaim(Handle.parse(name), pow: 16);
+      await h.commitClaim(draft);
+      // Sent once more after the try nothing could be told from.
+      final tries = front.losing + 2;
+      await waitUntil(
+        () => front.published >= tries || h.own!.phase != HandlePhase.pending,
+        what: '$name sent $tries times, or its claim ended',
+      );
+      expect(h.own!.phase, HandlePhase.pending, reason: name);
+      expect(h.own!.problem, problem, reason: name);
+      front
+        ..blind = false
+        ..instead = null;
+      h.now = () => DateTime.now().millisecondsSinceEpoch;
+      await waitUntil(
+        () => h.own!.phase != HandlePhase.pending,
+        what: '$name settled once the log can be read',
+      );
+      expect(h.own!.phase, HandlePhase.live, reason: name);
+      expect(h.own!.problem, isNull);
+      expect(h.own!.version, 1);
+      expect(await logSize(), before + 1, reason: '$name published once');
+    }
+
+    // Published by the device a backup was made on, after it was made: the
+    // log says taken to the restored device too, which holds the same keys.
+    final old = await boot('Ola');
+    await connected([old]);
+    await claim(old, 'ola.16');
+    final vault = await Vault.open(rootOverride: await tempDir('ola'));
+    final id = await ZIdentity.generate();
+    await vault.kvPut('identity', jsonEncode(id.toJson()));
+    await vault.kvPut(
+      'handle',
+      jsonEncode({...old.handles.own!.toJson(), 'v': 0, 'phase': 'held'}),
+    );
+    final way = _Front(blind: true);
+    final back = await boot('Ola', id: id, vault: vault, fetcher: way);
+    back.handles.publishRetry = const Duration(milliseconds: 100);
+    await back.handles.publishHeld();
+    expect(back.handles.own!.phase, HandlePhase.pending, reason: 'restored');
+    expect(back.handles.own!.problem, 'unreachable');
+    way.blind = false;
+    await waitUntil(
+      () => back.handles.own!.phase != HandlePhase.pending,
+      what: 'the restored claim settled once the log can be read',
+    );
+    expect(back.handles.own!.phase, HandlePhase.live);
+
+    // Someone else's record is a verdict, whatever refused the claim.
+    final ned = await boot('Ned', fetcher: _Front(instead: forbidden));
+    await connected([ned]);
+    await ned.handles.commitClaim(
+      await ned.handles.prepareClaim(Handle.parse('jan.16'), pow: 16),
+    );
+    await waitUntil(
+      () => ned.handles.own!.phase != HandlePhase.pending,
+      what: 'the claim of a handle that is somebody\'s settled',
+    );
+    expect(ned.handles.own!.phase, HandlePhase.taken);
+    expect(ned.handles.own!.problem, isNull);
   });
 }
