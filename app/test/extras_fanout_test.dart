@@ -232,7 +232,21 @@ void main() {
     while (a.pqSendPending) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // pqSendPending covers the pqid send itself, but _sendInner fans that
+    // pqid out to the contact's extra devices without waiting for the fan
+    // (unawaited(_fanToContactExtras(...))). On a loaded machine the fan to
+    // the new laptop — the ML-KEM offer that rides ahead of the pqid, and
+    // the pqid — can land after the fixed pause and the clear below, and
+    // its two rows were then counted by the tests that count what a sends
+    // the laptop. So wait for the laptop's rows to be there, and then for
+    // the outbox to stop changing, before clearing it.
+    final laptopRid = await laptop.routingId();
+    final fanDeadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!(await outbox(a)).any((r) => r['rid'] == laptopRid)) {
+      if (DateTime.now().isAfter(fanDeadline)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await settledOutbox(a);
     await a.vault.db.delete('outbox'); // whatever a said back is not the point
     return (a, b, await laptop.routingId(), laptop, cert);
   }
