@@ -3,7 +3,7 @@ name: ios-app-store-submit
 # Submits an existing, processed TestFlight build for App Store review.
 # Start it only after the owner has approved that store submission.
 # It never builds or uploads an app and never changes listing metadata.
-# Release timing stays as configured in App Store Connect.
+# Sets and verifies the selected release type before submitting.
 
 on:
   workflow_dispatch:
@@ -16,6 +16,14 @@ on:
         description: Existing App Store Connect build number (for example 263)
         type: string
         required: true
+      release_type:
+        description: Release the app manually or automatically after Apple approves it
+        type: choice
+        required: true
+        default: MANUAL
+        options:
+          - MANUAL
+          - AFTER_APPROVAL
       dry_run:
         description: Check the app and build without changing App Store Connect
         type: boolean
@@ -59,20 +67,22 @@ jobs:
         env:
           APP_VERSION: ${{ inputs.version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
         run: |
           set -euo pipefail
-          python3 tool/submit_ios_app_store.py --version "$APP_VERSION" --build-number "$BUILD_NUMBER" --check-only
+          python3 tool/submit_ios_app_store.py --version "$APP_VERSION" --build-number "$BUILD_NUMBER" --release-type "$RELEASE_TYPE" --check-only
       - name: Attach the specified build and submit for review
         env:
           APP_VERSION: ${{ inputs.version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
           APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
-          args=(--version "$APP_VERSION" --build-number "$BUILD_NUMBER")
+          args=(--version "$APP_VERSION" --build-number "$BUILD_NUMBER" --release-type "$RELEASE_TYPE")
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi

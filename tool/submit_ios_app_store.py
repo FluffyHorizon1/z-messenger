@@ -2,8 +2,8 @@
 """Submit one existing, processed iOS build for App Store review.
 
 Run only by .github/workflows/ios-app-store-submit.yml. This never builds or
-uploads an app, and it leaves existing listing metadata, privacy answers and
-release settings as they are in App Store Connect.
+uploads an app, and it leaves existing listing metadata and privacy answers
+as they are in App Store Connect. It sets and verifies the selected release type.
 """
 from __future__ import annotations
 
@@ -202,6 +202,20 @@ def report(message):
             handle.write(message + "\n")
 
 
+VERSION_PATTERN = r"[1-9][0-9]*[.][0-9]+[.][0-9]+"
+BUILD_PATTERN = r"[1-9][0-9]*"
+RELEASE_TYPES = ("MANUAL", "AFTER_APPROVAL")
+
+
+def validate_inputs(version, build_number, release_type="MANUAL"):
+    if not re.fullmatch(VERSION_PATTERN, version):
+        raise Failure("version must have three numeric parts and no leading zero in the first part, such as 5.2.1")
+    if not re.fullmatch(BUILD_PATTERN, build_number):
+        raise Failure("build_number must be a positive number without leading zeros, such as 263")
+    if release_type not in RELEASE_TYPES:
+        raise Failure("release_type must be MANUAL or AFTER_APPROVAL")
+
+
 def check_pubspec_version(version, build_number, path=None):
     """Require the requested version and build to match the checked-out app."""
     path = PUBSPEC if path is None else Path(path)
@@ -239,11 +253,8 @@ def check_pubspec_version(version, build_number, path=None):
         )
 
 
-def submit(api, version, build_number, dry_run=False, sleep=time.sleep):
-    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", version):
-        raise Failure("version must be a numeric version such as 5.2.1")
-    if not re.fullmatch(r"[0-9]+", build_number):
-        raise Failure("build_number must be a number such as 263")
+def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_type="MANUAL"):
+    validate_inputs(version, build_number, release_type)
 
     app = api.request("GET", f"/v1/apps/{APP_ID}")["data"]
     if app["id"] != APP_ID or (app.get("attributes") or {}).get("bundleId") != BUNDLE_ID:
@@ -307,7 +318,13 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep):
 
     label = f"{version} ({build_number})"
     if target and current_build == build_id and state(target) in ACCEPTED:
-        report(f"{label} is already submitted. App Store version state: {state(target)}")
+        existing = api.request("GET", f"/v1/appStoreVersions/{target['id']}")["data"]
+        actual = (existing.get("attributes") or {}).get("releaseType")
+        if actual != release_type:
+            raise Failure(
+                f"{label} is already submitted with releaseType {actual}, not {release_type}. Nothing was changed."
+            )
+        report(f"{label} is already submitted. App Store version state: {state(target)}; releaseType: {actual}")
         return state(target)
 
     if submission and submission_state(submission) != "READY_FOR_REVIEW":
@@ -343,7 +360,7 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep):
                 raise Failure(f"Another editable iOS version exists: {others}. Nothing was changed.")
 
     if dry_run:
-        report(f"Dry run: {label} is ready to be attached and submitted. Apple checks metadata only when submitting. Nothing was changed.")
+        report(f"Dry run: {label} is ready to be attached and submitted with releaseType {release_type}. Apple checks metadata only when submitting. Nothing was changed.")
         return None
 
     if target is None:
@@ -365,6 +382,18 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep):
         api.request("PATCH", f"/v1/appStoreVersions/{version_id}/relationships/build", body=rel("builds", build_id))
     if attached_build(api, version_id) != build_id:
         raise Failure(f"App Store Connect did not attach build {label}. Nothing was submitted.")
+
+    api.request("PATCH", f"/v1/appStoreVersions/{version_id}", body={
+        "data": {"type": "appStoreVersions", "id": version_id,
+                 "attributes": {"releaseType": release_type}}
+    })
+    verified = api.request("GET", f"/v1/appStoreVersions/{version_id}")["data"]
+    actual_release_type = (verified.get("attributes") or {}).get("releaseType")
+    if actual_release_type != release_type:
+        raise Failure(
+            f"App Store Connect releaseType is {actual_release_type}, expected {release_type}. Nothing was submitted."
+        )
+    report(f"App Store version {version} releaseType: {actual_release_type}")
 
     if submission is None:
         submission = api.request("POST", "/v1/reviewSubmissions", body={
@@ -411,15 +440,18 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--build-number", required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--release-type", default="MANUAL", choices=RELEASE_TYPES)
     parser.add_argument("--check-only", action="store_true",
                         help="Only verify the inputs against app/pubspec.yaml")
     args = parser.parse_args()
     try:
+        validate_inputs(args.version, args.build_number, args.release_type)
         check_pubspec_version(args.version, args.build_number)
         if args.check_only:
             print(f"Version and build match app/pubspec.yaml ({args.version}+{args.build_number}).")
             return 0
-        submit(Client(os.environ), args.version, args.build_number, args.dry_run)
+        submit(Client(os.environ), args.version, args.build_number, args.dry_run,
+               release_type=args.release_type)
     except Failure as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1

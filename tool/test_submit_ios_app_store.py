@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -160,7 +161,11 @@ class SubmitTests(unittest.TestCase):
         api.fail_submit = False
         api.calls.clear()
         self.assertEqual(self.run_submit(api), "WAITING_FOR_REVIEW")
-        self.assertEqual([(m, p) for m, p, _ in api.calls], [("PATCH", "/v1/reviewSubmissions/r1")])
+        self.assertEqual([(m, p) for m, p, _ in api.calls], [
+            ("PATCH", "/v1/appStoreVersions/v1"),
+            ("PATCH", "/v1/reviewSubmissions/r1"),
+        ])
+        self.assertEqual(api.calls[0][2]["data"]["attributes"], {"releaseType": "MANUAL"})
 
     def test_another_build_under_review_is_not_replaced(self):
         api = FakeAPI(versions=[FakeAPI.version("v1", "5.2.1", "WAITING_FOR_REVIEW")])
@@ -214,6 +219,7 @@ class WorkflowTests(unittest.TestCase):
             "PATH": os.environ.get("PATH", ""),
             "APP_VERSION": version,
             "BUILD_NUMBER": build,
+            "RELEASE_TYPE": getattr(self, "release_type", "MANUAL"),
         }
         if dry_run is not None:
             env["DRY_RUN"] = dry_run
@@ -270,7 +276,7 @@ class WorkflowTests(unittest.TestCase):
                 with self.subTest(version=version, build=build, step=marker):
                     result = self.run_step(marker, version, build, "true")
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("do not exactly match app/pubspec.yaml", result.stderr)
+                    self.assertRegex(result.stderr, r"do not exactly match app/pubspec.yaml|version must have three|build_number must be a positive")
 
     def test_invalid_or_missing_pubspec_fails_closed(self):
         for content in (
@@ -317,7 +323,191 @@ class WorkflowTests(unittest.TestCase):
                 with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
                     self.assertEqual(self.run_cli(extra=extra), 0)
                     client.assert_called_once()
-                    submit.assert_called_once_with(client.return_value, "5.2.1", "263", expected)
+                    submit.assert_called_once_with(client.return_value, "5.2.1", "263", expected,
+                                                   release_type="MANUAL")
+
+
+class ReleaseSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.w = WorkflowTests("test_dry_run_defaults_to_true")
+        self.w.setUp()
+        self.addCleanup(self.w.doCleanups)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.output = io.StringIO()
+        stack.enter_context(contextlib.redirect_stdout(self.output))
+        stack.enter_context(mock.patch.dict(s.os.environ, {"GITHUB_STEP_SUMMARY": ""}))
+
+    def test_invalid_version_and_build_formats_fail_early(self):
+        cases = [(v, "263") for v in (
+            "5", "5.2", "05.2.1", "0.5.2", "5.2.1.0", "5..1", "5.2.x",
+            "-5.2.1", " 5.2.1", "5.2.1 ", "5.2.1\n", "５.２.１", ""
+        )]
+        cases += [("5.2.1", b) for b in (
+            "0", "0263", "00", "-1", "+1", "1.0", "263\n", " 263", "２６３", ""
+        )]
+        for version, build in cases:
+            self.w.pubspec.write_text(f"version: {version}+{build}\n", encoding="utf-8")
+            for dry_run in (False, True):
+                with self.subTest(version=version, build=build, dry_run=dry_run):
+                    api = mock.Mock()
+                    with self.assertRaises(s.Failure):
+                        s.submit(api, version, build, dry_run=dry_run)
+                    self.assertEqual(api.mock_calls, [])
+            for extra in ((), ("--dry-run",), ("--check-only",)):
+                with self.subTest(version=version, build=build, extra=extra):
+                    with mock.patch.object(s, "Client") as client:
+                        self.assertEqual(self.w.run_cli(version, build, extra), 1)
+                        client.assert_not_called()
+
+    def test_valid_version_and_build_formats(self):
+        for version, build in (("5.2.1", "263"), ("1.0.0", "1"), ("10.20.30", "1000"), ("5.02.01", "2")):
+            with self.subTest(version=version, build=build):
+                self.w.pubspec.write_text(f"version: {version}+{build}\n", encoding="utf-8")
+                result = self.w.run_step("Verify version and build", version, build)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_formats_are_rejected_by_both_workflow_steps(self):
+        for version, build in (("5", "263"), ("5.2", "263"), ("05.2.1", "263"),
+                               ("5.2.1", "0"), ("5.2.1", "0263")):
+            self.w.pubspec.write_text(f"version: {version}+{build}\n", encoding="utf-8")
+            for marker in ("Verify version and build", "Attach the specified build"):
+                with self.subTest(version=version, build=build, marker=marker):
+                    result = self.w.run_step(marker, version, build, "true")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertRegex(result.stderr, r"version must have three|build_number must be a positive")
+
+    def test_release_type_workflow_input_and_forwarding(self):
+        block = self.w.workflow.split("\n      release_type:\n", 1)[1].split("\n      dry_run:\n", 1)[0]
+        self.assertIn("        type: choice\n", block)
+        self.assertIn("        default: MANUAL\n", block)
+        options = [line.strip()[2:] for line in block.splitlines() if line.strip().startswith("- ")]
+        self.assertEqual(options, ["MANUAL", "AFTER_APPROVAL"])
+        steps = self.w.submit_job.split("\n      - ")[1:]
+        for step in steps[1:]:
+            self.assertIn("RELEASE_TYPE: " + "$" + "{{ inputs.release_type }}", step)
+            self.assertIn('--release-type "$RELEASE_TYPE"', step)
+
+        # Capture the arguments forwarded by both actual workflow shell steps.
+        (self.w.root / "tool" / "submit_ios_app_store.py").write_text(
+            "import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+        for release_type in ("MANUAL", "AFTER_APPROVAL"):
+            self.w.release_type = release_type
+            for marker in ("Verify version and build", "Attach the specified build"):
+                with self.subTest(release_type=release_type, marker=marker):
+                    result = self.w.run_step(marker, "5.2.1", "263", "true")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    args = json.loads(result.stdout)
+                    self.assertEqual(args[args.index("--release-type") + 1], release_type)
+
+    def test_cli_release_type_default_and_choices(self):
+        cases = [((), "MANUAL"), (("--release-type", "MANUAL"), "MANUAL"),
+                 (("--release-type", "AFTER_APPROVAL"), "AFTER_APPROVAL")]
+        for extra, expected in cases:
+            with self.subTest(extra=extra):
+                with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
+                    self.assertEqual(self.w.run_cli(extra=extra), 0)
+                    submit.assert_called_once_with(client.return_value, "5.2.1", "263", False,
+                                                   release_type=expected)
+        for invalid in ("SCHEDULED", "manual", ""):
+            with self.subTest(invalid=invalid):
+                with mock.patch.object(s, "Client") as client:
+                    with self.assertRaises(SystemExit) as caught:
+                        self.w.run_cli(extra=("--release-type", invalid))
+                    self.assertNotEqual(caught.exception.code, 0)
+                    client.assert_not_called()
+                api = mock.Mock()
+                with self.assertRaisesRegex(s.Failure, "release_type must be"):
+                    s.submit(api, "5.2.1", "263", release_type=invalid)
+                self.assertEqual(api.mock_calls, [])
+
+    def tracked(self, api, ignore_release_type=False, fail_patch=False):
+        events = []
+        original = api.request
+
+        def request(method, path, params=None, body=None):
+            events.append((method, path, body))
+            attributes = ((body or {}).get("data") or {}).get("attributes") or {}
+            if method == "PATCH" and "releaseType" in attributes:
+                if fail_patch:
+                    raise s.Failure("Apple release type error")
+                if ignore_release_type:
+                    return {"data": api.versions[0]}
+            return original(method, path, params=params, body=body)
+
+        api.request = request
+        return events
+
+    def test_sets_and_reads_back_release_type_before_submitting(self):
+        scenarios = (
+            lambda: FakeAPI(),
+            lambda: FakeAPI(versions=[]),
+            lambda: FakeAPI(versions=[FakeAPI.version("v1", "1.0")]),
+        )
+        for scenario, make_api in enumerate(scenarios):
+            for release_type in (None, "MANUAL", "AFTER_APPROVAL"):
+                with self.subTest(scenario=scenario, release_type=release_type):
+                    api = make_api()
+                    for version in api.versions:
+                        version["attributes"]["releaseType"] = "SCHEDULED"
+                        version["attributes"]["copyright"] = "Existing metadata"
+                    events = self.tracked(api)
+                    kwargs = {} if release_type is None else {"release_type": release_type}
+                    self.assertEqual(s.submit(api, "5.2.1", "263", sleep=lambda _: None, **kwargs),
+                                     "WAITING_FOR_REVIEW")
+                    expected = release_type or "MANUAL"
+                    updates = [i for i, (m, p, b) in enumerate(events)
+                               if m == "PATCH" and p == "/v1/appStoreVersions/v1"
+                               and (b or {}).get("data", {}).get("attributes") == {"releaseType": expected}]
+                    self.assertEqual(len(updates), 1)
+                    i = updates[0]
+                    self.assertEqual(events[i][2]["data"]["id"], "v1")
+                    self.assertEqual(events[i + 1][:2], ("GET", "/v1/appStoreVersions/v1"))
+                    submitted = next(i for i, (m, p, b) in enumerate(events)
+                                     if m == "PATCH" and p == "/v1/reviewSubmissions/r1")
+                    self.assertLess(i + 1, submitted)
+                    self.assertEqual(api.versions[0]["attributes"]["releaseType"], expected)
+                    if scenario != 1:
+                        self.assertEqual(api.versions[0]["attributes"]["copyright"], "Existing metadata")
+
+    def test_explicitly_sets_release_type_even_when_already_matching(self):
+        api = FakeAPI()
+        api.versions[0]["attributes"]["releaseType"] = "MANUAL"
+        s.submit(api, "5.2.1", "263", sleep=lambda _: None, release_type="MANUAL")
+        updates = [b for m, p, b in api.calls if m == "PATCH" and p == "/v1/appStoreVersions/v1"]
+        self.assertEqual([b["data"]["attributes"] for b in updates], [{"releaseType": "MANUAL"}])
+
+    def test_release_type_failure_prevents_submission(self):
+        for options, message in (({"ignore_release_type": True}, "expected MANUAL"),
+                                 ({"fail_patch": True}, "Apple release type error")):
+            with self.subTest(options=options):
+                api = FakeAPI()
+                api.versions[0]["attributes"]["releaseType"] = "AFTER_APPROVAL"
+                self.tracked(api, **options)
+                with self.assertRaisesRegex(s.Failure, message):
+                    s.submit(api, "5.2.1", "263", sleep=lambda _: None)
+                self.assertIsNone(api.submission)
+                self.assertEqual(api.items, [])
+
+    def test_dry_run_reports_release_type_without_changing_it(self):
+        for release_type in ("MANUAL", "AFTER_APPROVAL"):
+            with self.subTest(release_type=release_type):
+                api = FakeAPI()
+                api.versions[0]["attributes"]["releaseType"] = "SCHEDULED"
+                s.submit(api, "5.2.1", "263", dry_run=True, release_type=release_type)
+                self.assertEqual(api.calls, [])
+                self.assertEqual(api.versions[0]["attributes"]["releaseType"], "SCHEDULED")
+                self.assertIn(f"releaseType {release_type}", self.output.getvalue())
+
+    def test_already_submitted_version_verifies_release_type_read_only(self):
+        api = FakeAPI()
+        s.submit(api, "5.2.1", "263", sleep=lambda _: None, release_type="AFTER_APPROVAL")
+        api.calls.clear()
+        self.assertEqual(s.submit(api, "5.2.1", "263", release_type="AFTER_APPROVAL"),
+                         "WAITING_FOR_REVIEW")
+        with self.assertRaisesRegex(s.Failure, "already submitted with releaseType AFTER_APPROVAL"):
+            s.submit(api, "5.2.1", "263", release_type="MANUAL")
+        self.assertEqual(api.calls, [])
 
 
 if __name__ == "__main__":
