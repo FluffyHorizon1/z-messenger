@@ -1,0 +1,71 @@
+name: ios-app-store-submit
+
+# Submits an existing, processed TestFlight build for App Store review.
+# Start it only after the owner has approved that store submission.
+# It never builds or uploads an app and never changes listing metadata.
+# Release timing stays as configured in App Store Connect.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: iOS version (for example 5.2.1)
+        type: string
+        required: true
+      build_number:
+        description: Existing App Store Connect build number (for example 263)
+        type: string
+        required: true
+      dry_run:
+        description: Check the app and build without changing App Store Connect
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/ios-app-store-submit.yml'
+      - 'tool/submit_ios_app_store.py'
+      - 'tool/test_submit_ios_app_store.py'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Test App Store submission (offline)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Offline tests
+        run: python3 tool/test_submit_ios_app_store.py
+
+  submit:
+    name: Submit existing iOS build for App Store review
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ios-app-store-submit
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Attach the specified build and submit for review
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          args=(--version "$APP_VERSION" --build-number "$BUILD_NUMBER")
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 tool/submit_ios_app_store.py "${args[@]}"
