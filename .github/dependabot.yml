@@ -25,6 +25,17 @@ updates:
       # Pinned at 3.0.7 to match protocol/pubspec.lock. A bump of crypto
       # in the app alone fails tool/check_crypto_pins.py.
       - dependency-name: crypto
+      # path_provider 2.1.7 needs Dart SDK ^3.13.0, which ships with
+      # Flutter 3.47+. The pinned FLUTTER_VERSION (3.44.7) has Dart 3.12.2,
+      # so pub get fails. Lift this when FLUTTER_VERSION moves to 3.47+.
+      - dependency-name: path_provider
+        versions: [">=2.1.7"]
+      # intl 0.20.3 cannot be selected on Flutter 3.44.7: its
+      # flutter_localizations pins intl to exactly 0.20.2. Flutter 3.47+
+      # (Dart 3.13) relaxes that pin to ^0.20.3. Lift this when
+      # FLUTTER_VERSION moves to 3.47+.
+      - dependency-name: intl
+        versions: [">=0.20.3"]
 
   - package-ecosystem: pub
     directory: /protocol
