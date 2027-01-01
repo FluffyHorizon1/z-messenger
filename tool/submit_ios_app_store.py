@@ -19,10 +19,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 API = "https://api.appstoreconnect.apple.com"
 APP_ID = "6852403633"
 BUNDLE_ID = "com.zmessenger.www"
+PUBSPEC = Path(__file__).resolve().parents[1] / "app" / "pubspec.yaml"
 SECRETS = (
     "APP_STORE_CONNECT_API_KEY_P8_BASE64",
     "APP_STORE_CONNECT_KEY_ID",
@@ -200,6 +202,43 @@ def report(message):
             handle.write(message + "\n")
 
 
+def check_pubspec_version(version, build_number, path=None):
+    """Require the requested version and build to match the checked-out app."""
+    path = PUBSPEC if path is None else Path(path)
+    try:
+        with path.open(encoding="utf-8-sig", newline=None) as handle:
+            text = handle.read()
+    except (OSError, UnicodeError):
+        raise Failure("Could not read app/pubspec.yaml") from None
+
+    entries = []
+    whitespace = " " + chr(9)
+    for line in text.splitlines():
+        key, separator, value = line.partition(":")
+        if separator and not line[:1].isspace() and key.strip() in ("version", "'version'", '"version"'):
+            entries.append(value.strip())
+
+    match = None
+    if len(entries) == 1:
+        value = entries[0]
+        for i in range(1, len(value)):
+            if value[i] == "#" and value[i - 1] in whitespace:
+                value = value[:i].rstrip()
+                break
+        if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+            value = value[1:-1]
+        match = re.fullmatch(r"([0-9]+(?:[.][0-9]+){0,2})[+]([0-9]+)", value)
+    if not match:
+        raise Failure("app/pubspec.yaml must contain exactly one top-level version in version+build form")
+
+    expected_version, expected_build = match.group(1), match.group(2)
+    if version != expected_version or build_number != expected_build:
+        raise Failure(
+            f"Requested version and build do not exactly match app/pubspec.yaml "
+            f"({expected_version}+{expected_build})"
+        )
+
+
 def submit(api, version, build_number, dry_run=False, sleep=time.sleep):
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", version):
         raise Failure("version must be a numeric version such as 5.2.1")
@@ -372,8 +411,14 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--build-number", required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--check-only", action="store_true",
+                        help="Only verify the inputs against app/pubspec.yaml")
     args = parser.parse_args()
     try:
+        check_pubspec_version(args.version, args.build_number)
+        if args.check_only:
+            print(f"Version and build match app/pubspec.yaml ({args.version}+{args.build_number}).")
+            return 0
         submit(Client(os.environ), args.version, args.build_number, args.dry_run)
     except Failure as error:
         print(f"ERROR: {error}", file=sys.stderr)

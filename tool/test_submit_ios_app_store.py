@@ -2,8 +2,14 @@
 import base64
 import contextlib
 import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
+from pathlib import Path
 
 import submit_ios_app_store as s
 
@@ -171,6 +177,147 @@ class SubmitTests(unittest.TestCase):
     def test_missing_secrets_fail(self):
         with self.assertRaisesRegex(s.Failure, "APP_STORE_CONNECT_KEY_ID"):
             s.token({})
+
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.directory = tempfile.TemporaryDirectory()
+        stack.callback(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.pubspec = self.root / "app" / "pubspec.yaml"
+        self.pubspec.parent.mkdir()
+        self.pubspec.write_text("name: zapp\nversion: 5.2.1+263\n", encoding="utf-8")
+        (self.root / "tool").mkdir()
+        self.source = Path(s.__file__).resolve().parents[1]
+        shutil.copyfile(s.__file__, self.root / "tool" / "submit_ios_app_store.py")
+        self.workflow = (self.source / ".github" / "workflows" / "ios-app-store-submit.yml").read_text(encoding="utf-8")
+        self.check_job, self.submit_job = self.workflow.split("\n  submit:\n", 1)
+        self.check_job = self.check_job.split("\n  check:\n", 1)[1]
+        stack.enter_context(mock.patch.object(s, "PUBSPEC", self.pubspec))
+
+    def run_cli(self, version="5.2.1", build="263", extra=()):
+        with mock.patch.object(sys, "argv", ["submit", f"--version={version}", f"--build-number={build}", *extra]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return s.main()
+
+    def run_step(self, marker, version, build, dry_run=None):
+        step = next(part for part in self.submit_job.split("\n      - ") if marker in part)
+        run = step.split("        run: |\n", 1)[1].splitlines()
+        script = []
+        for line in run:
+            if line and not line.startswith("          "):
+                break
+            script.append(line[10:] if line else "")
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "APP_VERSION": version,
+            "BUILD_NUMBER": build,
+        }
+        if dry_run is not None:
+            env["DRY_RUN"] = dry_run
+        return subprocess.run(["bash", "-c", "\n".join(script)], cwd=self.root,
+                              env=env, capture_output=True, text=True)
+
+    def test_submit_job_uses_protected_environment(self):
+        self.assertRegex(self.submit_job, r"(?m)^    environment: app-store-submit$")
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", self.submit_job)
+        self.assertNotIn("environment:", self.check_job)
+        self.assertNotIn("secrets.", self.check_job)
+
+    def test_dry_run_defaults_to_true(self):
+        dry_run = self.workflow.split("\n      dry_run:\n", 1)[1].split("\n  pull_request:\n", 1)[0]
+        self.assertRegex(dry_run, r"(?m)^        type: boolean$")
+        self.assertRegex(dry_run, r"(?m)^        default: true$")
+        self.assertNotRegex(dry_run, r"(?m)^        default: false$")
+
+    def test_matching_pubspec_version_and_build(self):
+        for value in ("5.2.1+263", "'5.2.1+263'", '"5.2.1+263"',
+                      "5.2.1+263 # release", '"5.2.1+263" # release'):
+            with self.subTest(value=value):
+                self.pubspec.write_text(f"name: zapp\nversion: {value}\ndependencies:\n  version: 1.0.0+1\n", encoding="utf-8")
+                s.check_pubspec_version("5.2.1", "263")
+                with mock.patch.object(s, "Client") as client:
+                    self.assertEqual(self.run_cli(extra=("--check-only",)), 0)
+                    client.assert_not_called()
+
+    def test_reads_version_from_checked_out_pubspec(self):
+        self.pubspec.write_text("version: 6.0.0+264\n", encoding="utf-8")
+        s.check_pubspec_version("6.0.0", "264")
+        with self.assertRaises(s.Failure):
+            s.check_pubspec_version("5.2.1", "263")
+        result = self.run_step("Verify version and build", "6.0.0", "264")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.run_step("Verify version and build", "5.2.1", "263").returncode, 0)
+
+    def test_mismatched_inputs_fail_before_client_or_api(self):
+        mismatches = [
+            ("5.2.0", "263"), ("5.2.1", "262"), ("5.2.1", "264"),
+            ("5.2", "263"), ("5.2.1.0", "263"), ("05.2.1", "263"),
+            ("5.2.1", "0263"), ("5.2.1 ", "263"), ("5.2.1", "263 "),
+            (" 5.2.1", "263"), ("5.2.1", "+263"), ("5.2.1+263", "263"),
+            ("", "263"), ("5.2.1", ""), ("5.2.1", "263\n"),
+        ]
+        for version, build in mismatches:
+            for extra in ((), ("--dry-run",), ("--check-only",)):
+                with self.subTest(version=version, build=build, extra=extra):
+                    with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
+                        self.assertEqual(self.run_cli(version, build, extra), 1)
+                        client.assert_not_called()
+                        submit.assert_not_called()
+            for marker in ("Verify version and build", "Attach the specified build"):
+                with self.subTest(version=version, build=build, step=marker):
+                    result = self.run_step(marker, version, build, "true")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("do not exactly match app/pubspec.yaml", result.stderr)
+
+    def test_invalid_or_missing_pubspec_fails_closed(self):
+        for content in (
+            "name: zapp\n", "dependencies:\n  version: 5.2.1+263\n",
+            "version: 5.2.1\n", "version: 5.2.1+\n", "version: +263\n",
+            "version: 5.2.1+263+1\n", "version: '5.2.1+263\"\n",
+            "version: 5.2.1+263\nversion: 5.2.1+263\n",
+            "version: 5.2.1+263\n\"version\": 5.2.1+263\n",
+            "version: [5.2.1+263]\n",
+        ):
+            with self.subTest(content=content):
+                self.pubspec.write_text(content, encoding="utf-8")
+                result = self.run_step("Verify version and build", "5.2.1", "263")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("app/pubspec.yaml must contain", result.stderr)
+        self.pubspec.write_bytes(b"\xff")
+        with self.assertRaises(s.Failure):
+            s.check_pubspec_version("5.2.1", "263")
+        self.pubspec.unlink()
+        result = self.run_step("Verify version and build", "5.2.1", "263")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not read app/pubspec.yaml", result.stderr)
+
+    def test_verification_is_first_step_after_checkout_without_secrets(self):
+        steps = self.submit_job.split("\n      - ")[1:]
+        self.assertEqual(len(steps), 3)
+        self.assertTrue(steps[0].startswith("uses: actions/checkout@"))
+        self.assertTrue(steps[1].startswith("name: Verify version and build"))
+        self.assertNotIn("secrets.", steps[0] + steps[1])
+        self.assertNotIn("continue-on-error", self.submit_job)
+        self.assertNotRegex(steps[2], r"(?m)^        if:")
+        self.assertTrue(steps[2].startswith("name: Attach the specified build"))
+        # Without secrets, a matching check-only run succeeds, while the
+        # submission step reaches the secret check and cannot contact Apple.
+        result = self.run_step("Verify version and build", "5.2.1", "263")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_step("Attach the specified build", "5.2.1", "263", "true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing secrets:", result.stderr)
+
+    def test_matching_cli_inputs_preserve_dry_run_choice(self):
+        for extra, expected in ((("--dry-run",), True), ((), False)):
+            with self.subTest(extra=extra):
+                with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
+                    self.assertEqual(self.run_cli(extra=extra), 0)
+                    client.assert_called_once()
+                    submit.assert_called_once_with(client.return_value, "5.2.1", "263", expected)
 
 
 if __name__ == "__main__":

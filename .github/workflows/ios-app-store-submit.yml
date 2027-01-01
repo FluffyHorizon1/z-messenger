@@ -19,7 +19,7 @@ on:
       dry_run:
         description: Check the app and build without changing App Store Connect
         type: boolean
-        default: false
+        default: true
   pull_request:
     paths:
       - '.github/workflows/ios-app-store-submit.yml'
@@ -46,6 +46,7 @@ jobs:
     name: Submit existing iOS build for App Store review
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: app-store-submit
     timeout-minutes: 10
     concurrency:
       group: ios-app-store-submit
@@ -54,6 +55,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify version and build match app/pubspec.yaml
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 tool/submit_ios_app_store.py --version "$APP_VERSION" --build-number "$BUILD_NUMBER" --check-only
       - name: Attach the specified build and submit for review
         env:
           APP_VERSION: ${{ inputs.version }}
