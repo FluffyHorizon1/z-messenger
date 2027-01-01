@@ -2,8 +2,10 @@
 """Submit one existing, processed iOS build for App Store review.
 
 Run only by .github/workflows/ios-app-store-submit.yml. This never builds or
-uploads an app, and it leaves existing listing metadata and privacy answers
-as they are in App Store Connect. It sets and verifies the selected release type.
+uploads an app, and it leaves privacy answers and listing metadata other than
+"What's New" as they are in App Store Connect. It sets and verifies the selected
+release type. With --whats-new it sets "What's New in This Version" on every
+localization of the version before the review submission is created or reused.
 """
 from __future__ import annotations
 
@@ -253,8 +255,90 @@ def check_pubspec_version(version, build_number, path=None):
         )
 
 
-def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_type="MANUAL"):
+WHATS_NEW_LIMIT = 4000
+
+
+def normalize_whats_new(whats_new):
+    """Return the release notes to set, or None when none were given."""
+    if whats_new is None:
+        return None
+    text = whats_new.replace("\r\n", "\n").strip()
+    if not text:
+        return None
+    if len(text) > WHATS_NEW_LIMIT:
+        raise Failure(
+            f"whats_new is {len(text)} characters; App Store Connect allows at most {WHATS_NEW_LIMIT}. "
+            "Nothing was changed."
+        )
+    if any(ord(ch) < 32 and ch != "\n" for ch in text):
+        raise Failure("whats_new contains control characters. Nothing was changed.")
+    return text
+
+
+def version_localizations(api, version_id):
+    data, _ = api.listing(
+        f"/v1/appStoreVersions/{version_id}/appStoreVersionLocalizations", {"limit": "200"}
+    )
+    return data
+
+
+def localization_locale(localization):
+    return (localization.get("attributes") or {}).get("locale") or localization["id"]
+
+
+def localization_whats_new(localization):
+    return ((localization.get("attributes") or {}).get("whatsNew") or "").strip()
+
+
+def plan_whats_new(api, target, whats_new):
+    """Decide what happens to "What's New" and fail early when it would be missing.
+
+    Returns (localizations, to_update). Nothing is written here.
+    """
+    if target is None:
+        return None, []
+    localizations = version_localizations(api, target["id"])
+    if not localizations:
+        raise Failure(
+            "The App Store version has no localizations, so 'What's New' cannot be set. Nothing was submitted."
+        )
+    if whats_new is None:
+        missing = [localization_locale(l) for l in localizations if not localization_whats_new(l)]
+        if missing:
+            raise Failure(
+                "'What's New' is empty for locale " + ", ".join(missing)
+                + " and no whats_new was given. Provide the release notes. Nothing was submitted."
+            )
+        return localizations, []
+    return localizations, [l for l in localizations if localization_whats_new(l) != whats_new]
+
+
+def apply_whats_new(api, version_id, localizations, to_update, whats_new):
+    locales = ", ".join(localization_locale(l) for l in localizations)
+    if whats_new is None:
+        report(f"'What's New' is already set for every localization ({locales}); it is left as it is.")
+        return
+    for localization in to_update:
+        identifier = localization["id"]
+        api.request("PATCH", f"/v1/appStoreVersionLocalizations/{identifier}", body={
+            "data": {"type": "appStoreVersionLocalizations", "id": identifier,
+                     "attributes": {"whatsNew": whats_new}}
+        })
+    # Read back: every localization must carry the notes before anything is submitted.
+    after = version_localizations(api, version_id)
+    wrong = [localization_locale(l) for l in after if localization_whats_new(l) != whats_new]
+    if not after or wrong:
+        raise Failure(
+            "App Store Connect did not save 'What's New' for locale "
+            + (", ".join(wrong) or "(no localizations)") + ". Nothing was submitted."
+        )
+    changed = ", ".join(localization_locale(l) for l in to_update) or "none (already set)"
+    report(f"'What's New' set for localizations: {locales}. Updated: {changed}.")
+
+def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_type="MANUAL",
+           whats_new=None):
     validate_inputs(version, build_number, release_type)
+    whats_new = normalize_whats_new(whats_new)
 
     app = api.request("GET", f"/v1/apps/{APP_ID}")["data"]
     if app["id"] != APP_ID or (app.get("attributes") or {}).get("bundleId") != BUNDLE_ID:
@@ -315,6 +399,11 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_
         report(f"App Store version {version}: {state(target)}")
     if submission:
         report(f"Existing review submission {submission['id']}: {submission_state(submission)}")
+        if not items and submission_state(submission) == "READY_FOR_REVIEW":
+            report(
+                f"Review submission {submission['id']} is an empty draft, for example one left by an "
+                "earlier attempt that Apple refused. It will be reused; no new review submission is created."
+            )
 
     label = f"{version} ({build_number})"
     if target and current_build == build_id and state(target) in ACCEPTED:
@@ -359,7 +448,34 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_
                 )
                 raise Failure(f"Another editable iOS version exists: {others}. Nothing was changed.")
 
+    # Check "What's New" before anything is changed, and before any review submission.
+    planned = None
+    if target is not None:
+        planned = plan_whats_new(api, target, whats_new)
+
     if dry_run:
+        if planned is None:
+            if whats_new is None:
+                report(
+                    f"Dry run: App Store version {version} does not exist yet; its 'What's New' is checked "
+                    "before submitting, and the run stops if it is empty and no whats_new is given."
+                )
+            else:
+                report(f"Dry run: 'What's New' would be set on every localization of the new version {version}.")
+        else:
+            localizations, to_update = planned
+            locales = ", ".join(localization_locale(l) for l in localizations)
+            if whats_new is None:
+                report(f"Dry run: 'What's New' is already set for every localization ({locales}).")
+            else:
+                changed = ", ".join(localization_locale(l) for l in to_update) or "none (already set)"
+                empty = ", ".join(
+                    localization_locale(l) for l in localizations if not localization_whats_new(l)
+                ) or "none"
+                report(
+                    f"Dry run: 'What's New' would be set on localizations: {locales}. Would update: {changed}. "
+                    f"Currently empty: {empty}."
+                )
         report(f"Dry run: {label} is ready to be attached and submitted with releaseType {release_type}. Apple checks metadata only when submitting. Nothing was changed.")
         return None
 
@@ -394,6 +510,10 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_
             f"App Store Connect releaseType is {actual_release_type}, expected {release_type}. Nothing was submitted."
         )
     report(f"App Store version {version} releaseType: {actual_release_type}")
+
+    # Set "What's New" before the review submission is created or reused.
+    localizations, to_update = plan_whats_new(api, {"id": version_id}, whats_new)
+    apply_whats_new(api, version_id, localizations, to_update, whats_new)
 
     if submission is None:
         submission = api.request("POST", "/v1/reviewSubmissions", body={
@@ -443,6 +563,8 @@ def main():
     parser.add_argument("--release-type", default="MANUAL", choices=RELEASE_TYPES)
     parser.add_argument("--check-only", action="store_true",
                         help="Only verify the inputs against app/pubspec.yaml")
+    parser.add_argument("--whats-new", default=None,
+                        help="What's New in This Version, at most 4000 characters")
     args = parser.parse_args()
     try:
         validate_inputs(args.version, args.build_number, args.release_type)
@@ -450,8 +572,9 @@ def main():
         if args.check_only:
             print(f"Version and build match app/pubspec.yaml ({args.version}+{args.build_number}).")
             return 0
+        whats_new = normalize_whats_new(args.whats_new)
         submit(Client(os.environ), args.version, args.build_number, args.dry_run,
-               release_type=args.release_type)
+               release_type=args.release_type, whats_new=whats_new)
     except Failure as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
