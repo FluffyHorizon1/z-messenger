@@ -2,8 +2,9 @@ name: ios-app-store-submit
 
 # Submits an existing, processed TestFlight build for App Store review.
 # Start it only after the owner has approved that store submission.
-# It never builds or uploads an app and never changes listing metadata.
-# Sets and verifies the selected release type before submitting.
+# It never builds or uploads an app. Apart from What's New, it never changes listing metadata.
+# Sets and verifies the selected release type and, when given, What's New
+# before submitting.
 
 on:
   workflow_dispatch:
@@ -24,6 +25,16 @@ on:
         options:
           - MANUAL
           - AFTER_APPROVAL
+      whats_new:
+        description: What's New in This Version (release notes, up to 4000 characters). Leave empty to keep the text already in App Store Connect.
+        type: string
+        required: false
+        default: ""
+      whats_new_locale:
+        description: App Store Connect locale that receives whats_new. Default en-GB, or the app's primary locale if en-GB does not exist.
+        type: string
+        required: false
+        default: ""
       dry_run:
         description: Check the app and build without changing App Store Connect
         type: boolean
@@ -77,6 +88,8 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
           DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_TYPE: ${{ inputs.release_type }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+          WHATS_NEW_LOCALE: ${{ inputs.whats_new_locale }}
           APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -85,5 +98,11 @@ jobs:
           args=(--version "$APP_VERSION" --build-number "$BUILD_NUMBER" --release-type "$RELEASE_TYPE")
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
+          fi
+          if [ -n "${WHATS_NEW:-}" ]; then
+            args+=("--whats-new=${WHATS_NEW:-}")
+          fi
+          if [ -n "${WHATS_NEW_LOCALE:-}" ]; then
+            args+=("--whats-new-locale=${WHATS_NEW_LOCALE:-}")
           fi
           python3 tool/submit_ios_app_store.py "${args[@]}"

@@ -2,8 +2,10 @@
 """Submit one existing, processed iOS build for App Store review.
 
 Run only by .github/workflows/ios-app-store-submit.yml. This never builds or
-uploads an app, and it leaves existing listing metadata and privacy answers
-as they are in App Store Connect. It sets and verifies the selected release type.
+uploads an app, and it leaves privacy answers and listing metadata other than
+"What's New" as they are in App Store Connect. It sets and verifies the selected
+release type. With --whats-new it sets "What's New in This Version" on every
+localization of the version before the review submission is created or reused.
 """
 from __future__ import annotations
 
@@ -253,12 +255,225 @@ def check_pubspec_version(version, build_number, path=None):
         )
 
 
-def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_type="MANUAL"):
+WHATS_NEW_LIMIT = 4000
+DEFAULT_WHATS_NEW_LOCALE = "en-GB"
+WHATSNEW_DIR = Path(__file__).resolve().parents[1] / "app" / "distribution" / "whatsnew"
+# App Store Connect locale codes whose Play notes file uses another code.
+WHATSNEW_FILE_ALIASES = {
+    "he": "iw-IL",
+    "iw": "iw-IL",
+    "ja": "ja-JP",
+    "ko": "ko-KR",
+    "zh-Hans": "zh-CN",
+    "zh-CN": "zh-CN",
+}
+
+
+def normalize_whats_new(whats_new):
+    """Return the release notes to set, or None when none were given."""
+    if whats_new is None:
+        return None
+    text = whats_new.replace("\r\n", "\n").strip()
+    if not text:
+        return None
+    if len(text) > WHATS_NEW_LIMIT:
+        raise Failure(
+            f"whats_new is {len(text)} characters; App Store Connect allows at most {WHATS_NEW_LIMIT}. "
+            "Nothing was changed."
+        )
+    check_notes_characters(text, "whats_new")
+    return text
+
+
+def check_notes_characters(text, label):
+    if any((ord(ch) < 32 and ch != "\n") or 0x7F <= ord(ch) <= 0x9F for ch in text):
+        raise Failure(f"{label} contains control characters. Nothing was changed.")
+
+
+def normalize_locale(locale):
+    if locale is None:
+        return None
+    locale = locale.strip()
+    if not locale:
+        return None
+    if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*", locale):
+        raise Failure("whats_new_locale must be an App Store Connect locale such as en-GB. Nothing was changed.")
+    return locale
+
+
+def version_localizations(api, version_id):
+    data, _ = api.listing(
+        f"/v1/appStoreVersions/{version_id}/appStoreVersionLocalizations", {"limit": "200"}
+    )
+    return data
+
+
+def localization_locale(localization):
+    return (localization.get("attributes") or {}).get("locale") or localization["id"]
+
+
+def localization_whats_new(localization):
+    return ((localization.get("attributes") or {}).get("whatsNew") or "").strip()
+
+
+def locale_notes_file(locale, directory=None):
+    """Return the Play notes file for an App Store Connect locale, or None."""
+    directory = WHATSNEW_DIR if directory is None else Path(directory)
+    candidates = [locale]
+    if locale in WHATSNEW_FILE_ALIASES:
+        candidates.append(WHATSNEW_FILE_ALIASES[locale])
+    if "-" not in locale and directory.is_dir():
+        # A language-only code such as "es": use its file only when exactly one matches.
+        matches = sorted(p.name[len("whatsnew-"):] for p in directory.glob("whatsnew-*")
+                         if p.name[len("whatsnew-"):].split("-")[0].lower() == locale.lower())
+        if len(matches) == 1:
+            candidates.append(matches[0])
+    for candidate in candidates:
+        path = directory / f"whatsnew-{candidate}"
+        if path.is_file():
+            return path
+    return None
+
+
+def read_locale_notes(path):
+    try:
+        text = path.read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    except (OSError, UnicodeError):
+        raise Failure(f"Could not read {path.name}. Nothing was submitted.") from None
+    if not text:
+        return None
+    if len(text) > WHATS_NEW_LIMIT:
+        raise Failure(f"{path.name} is longer than {WHATS_NEW_LIMIT} characters. Nothing was submitted.")
+    check_notes_characters(text, path.name)
+    return text
+
+
+def choose_whats_new_locale(localizations, requested, primary_locale):
+    locales = [localization_locale(l) for l in localizations]
+    if requested:
+        if requested not in locales:
+            raise Failure(
+                f"whats_new_locale {requested} is not a localization of this App Store version "
+                f"(found: {', '.join(locales)}). Nothing was submitted."
+            )
+        return requested, "requested"
+    if DEFAULT_WHATS_NEW_LOCALE in locales:
+        return DEFAULT_WHATS_NEW_LOCALE, "default en-GB"
+    if primary_locale and primary_locale in locales:
+        return primary_locale, "the app's primary locale, because en-GB does not exist"
+    raise Failure(
+        "Neither en-GB nor the app's primary locale "
+        f"({primary_locale or 'unknown'}) is a localization of this App Store version "
+        f"(found: {', '.join(locales)}). Set whats_new_locale. Nothing was submitted."
+    )
+
+
+def plan_whats_new(api, target, whats_new, requested_locale=None, primary_locale=None, directory=None):
+    """Decide what happens to "What's New" and fail early when it would be missing.
+
+    Returns a plan dict. Nothing is written here.
+    updates is a list of (localization, text, source).
+    """
+    localizations = version_localizations(api, target["id"])
+    if not localizations:
+        raise Failure(
+            "The App Store version has no localizations, so 'What's New' cannot be set. Nothing was submitted."
+        )
+    chosen, reason = choose_whats_new_locale(localizations, requested_locale, primary_locale)
+    by_locale = {localization_locale(l): l for l in localizations}
+    chosen_loc = by_locale[chosen]
+    updates = []
+    notes = []
+    if whats_new is not None:
+        english = whats_new
+        english_source = "whats_new"
+        if localization_whats_new(chosen_loc) != whats_new:
+            updates.append((chosen_loc, whats_new, "whats_new"))
+        else:
+            notes.append(f"{chosen} ({reason}): already has the whats_new text; left as it is.")
+    else:
+        english = localization_whats_new(chosen_loc)
+        english_source = f"the existing {chosen} text"
+        if not english:
+            raise Failure(
+                f"'What's New' is empty for locale {chosen} ({reason}) and no whats_new was given. "
+                "Provide the release notes. Nothing was submitted."
+            )
+        notes.append(f"{chosen} ({reason}): already set; left as it is.")
+    if whats_new is not None and not any(n.startswith(chosen + " ") for n in notes):
+        notes.append(f"{chosen} ({reason}): whats_new.")
+
+    missing = []
+    for localization in localizations:
+        locale = localization_locale(localization)
+        if locale == chosen:
+            continue
+        if localization_whats_new(localization):
+            notes.append(f"{locale}: already set; not overwritten.")
+            continue
+        path = locale_notes_file(locale, directory)
+        text = read_locale_notes(path) if path else None
+        if text:
+            updates.append((localization, text, f"app/distribution/whatsnew/{path.name}"))
+        elif english:
+            updates.append((localization, english, f"the English text ({english_source})"))
+        else:
+            missing.append(locale)
+    if missing:
+        raise Failure(
+            "'What's New' is empty for locale " + ", ".join(missing)
+            + " and there is no text to fill it. Provide the release notes. Nothing was submitted."
+        )
+    return {"localizations": localizations, "chosen": chosen, "updates": updates, "notes": notes}
+
+
+def describe_plan(plan, dry_run):
+    prefix = "Dry run: " if dry_run else ""
+    locales = ", ".join(localization_locale(l) for l in plan["localizations"])
+    lines = [f"{prefix}'What's New' localizations: {locales}. Chosen locale: {plan['chosen']}."]
+    for localization, text, source in plan["updates"]:
+        verb = "would be set" if dry_run else "set"
+        lines.append(f"{prefix}'What's New' for {localization_locale(localization)} {verb} from {source}.")
+    for note in plan["notes"]:
+        lines.append(prefix + note)
+    if not plan["updates"]:
+        lines.append(f"{prefix}No 'What's New' change is needed.")
+    return lines
+
+
+def apply_whats_new(api, version_id, plan):
+    for localization, text, _ in plan["updates"]:
+        identifier = localization["id"]
+        api.request("PATCH", f"/v1/appStoreVersionLocalizations/{identifier}", body={
+            "data": {"type": "appStoreVersionLocalizations", "id": identifier,
+                     "attributes": {"whatsNew": text}}
+        })
+    # Read back: every localization must have text, and every written one its planned text.
+    after = version_localizations(api, version_id)
+    expected = {l["id"]: text for l, text, _ in plan["updates"]}
+    wrong = []
+    for localization in after:
+        current = localization_whats_new(localization)
+        if not current or (localization["id"] in expected and current != expected[localization["id"]].strip()):
+            wrong.append(localization_locale(localization))
+    if not after or wrong:
+        raise Failure(
+            "App Store Connect did not save 'What's New' for locale "
+            + (", ".join(wrong) or "(no localizations)") + ". Nothing was submitted."
+        )
+    for line in describe_plan(plan, dry_run=False):
+        report(line)
+
+def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_type="MANUAL",
+           whats_new=None, whats_new_locale=None):
     validate_inputs(version, build_number, release_type)
+    whats_new = normalize_whats_new(whats_new)
+    whats_new_locale = normalize_locale(whats_new_locale)
 
     app = api.request("GET", f"/v1/apps/{APP_ID}")["data"]
     if app["id"] != APP_ID or (app.get("attributes") or {}).get("bundleId") != BUNDLE_ID:
         raise Failure(f"App Store Connect app {APP_ID} does not match {BUNDLE_ID}")
+    primary_locale = (app.get("attributes") or {}).get("primaryLocale")
 
     builds, included = api.listing("/v1/builds", {
         "filter[app]": APP_ID,
@@ -315,6 +530,11 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_
         report(f"App Store version {version}: {state(target)}")
     if submission:
         report(f"Existing review submission {submission['id']}: {submission_state(submission)}")
+        if not items and submission_state(submission) == "READY_FOR_REVIEW":
+            report(
+                f"Review submission {submission['id']} is an empty draft, for example one left by an "
+                "earlier attempt that Apple refused. It will be reused; no new review submission is created."
+            )
 
     label = f"{version} ({build_number})"
     if target and current_build == build_id and state(target) in ACCEPTED:
@@ -359,7 +579,23 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_
                 )
                 raise Failure(f"Another editable iOS version exists: {others}. Nothing was changed.")
 
+    # Check "What's New" before anything is changed, and before any review submission.
+    planned = None
+    if target is not None:
+        planned = plan_whats_new(api, target, whats_new, whats_new_locale, primary_locale)
+
     if dry_run:
+        if planned is None:
+            if whats_new is None:
+                report(
+                    f"Dry run: App Store version {version} does not exist yet; its 'What's New' is checked "
+                    "before submitting, and the run stops if it is empty and no whats_new is given."
+                )
+            else:
+                report(f"Dry run: 'What's New' would be set on the localizations of the new version {version}.")
+        else:
+            for line in describe_plan(planned, dry_run=True):
+                report(line)
         report(f"Dry run: {label} is ready to be attached and submitted with releaseType {release_type}. Apple checks metadata only when submitting. Nothing was changed.")
         return None
 
@@ -394,6 +630,10 @@ def submit(api, version, build_number, dry_run=False, sleep=time.sleep, release_
             f"App Store Connect releaseType is {actual_release_type}, expected {release_type}. Nothing was submitted."
         )
     report(f"App Store version {version} releaseType: {actual_release_type}")
+
+    # Set "What's New" before the review submission is created or reused.
+    plan = plan_whats_new(api, {"id": version_id}, whats_new, whats_new_locale, primary_locale)
+    apply_whats_new(api, version_id, plan)
 
     if submission is None:
         submission = api.request("POST", "/v1/reviewSubmissions", body={
@@ -443,6 +683,10 @@ def main():
     parser.add_argument("--release-type", default="MANUAL", choices=RELEASE_TYPES)
     parser.add_argument("--check-only", action="store_true",
                         help="Only verify the inputs against app/pubspec.yaml")
+    parser.add_argument("--whats-new", default=None,
+                        help="What's New in This Version, at most 4000 characters")
+    parser.add_argument("--whats-new-locale", default=None,
+                        help="Locale that receives --whats-new (default en-GB, or the app's primary locale)")
     args = parser.parse_args()
     try:
         validate_inputs(args.version, args.build_number, args.release_type)
@@ -450,8 +694,10 @@ def main():
         if args.check_only:
             print(f"Version and build match app/pubspec.yaml ({args.version}+{args.build_number}).")
             return 0
+        whats_new = normalize_whats_new(args.whats_new)
         submit(Client(os.environ), args.version, args.build_number, args.dry_run,
-               release_type=args.release_type)
+               release_type=args.release_type, whats_new=whats_new,
+               whats_new_locale=args.whats_new_locale)
     except Failure as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
