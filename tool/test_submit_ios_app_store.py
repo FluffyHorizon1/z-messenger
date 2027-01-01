@@ -62,7 +62,10 @@ class FakeAPI:
         if method != "GET":
             self.calls.append((method, path, body))
         if method == "GET" and path == f"/v1/apps/{s.APP_ID}":
-            return {"data": {"id": s.APP_ID, "attributes": {"bundleId": s.BUNDLE_ID}}}
+            attributes = {"bundleId": s.BUNDLE_ID}
+            if getattr(self, "primary_locale", None):
+                attributes["primaryLocale"] = self.primary_locale
+            return {"data": {"id": s.APP_ID, "attributes": attributes}}
         if path.startswith("/v1/appStoreVersions/"):
             parts = path.split("/")
             identifier = parts[3]
@@ -240,6 +243,8 @@ class WorkflowTests(unittest.TestCase):
             env["DRY_RUN"] = dry_run
         if "WHATS_NEW" in os.environ:
             env["WHATS_NEW"] = os.environ["WHATS_NEW"]
+        if "WHATS_NEW_LOCALE" in os.environ:
+            env["WHATS_NEW_LOCALE"] = os.environ["WHATS_NEW_LOCALE"]
         return subprocess.run(["bash", "-c", "\n".join(script)], cwd=self.root,
                               env=env, capture_output=True, text=True)
 
@@ -341,7 +346,8 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(self.run_cli(extra=extra), 0)
                     client.assert_called_once()
                     submit.assert_called_once_with(client.return_value, "5.2.1", "263", expected,
-                                                   release_type="MANUAL", whats_new=None)
+                                                   release_type="MANUAL", whats_new=None,
+                                                   whats_new_locale=None)
 
 
 class ReleaseSettingsTests(unittest.TestCase):
@@ -425,7 +431,8 @@ class ReleaseSettingsTests(unittest.TestCase):
                 with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
                     self.assertEqual(self.w.run_cli(extra=extra), 0)
                     submit.assert_called_once_with(client.return_value, "5.2.1", "263", False,
-                                                   release_type=expected, whats_new=None)
+                                                   release_type=expected, whats_new=None,
+                                                   whats_new_locale=None)
         for invalid in ("SCHEDULED", "manual", ""):
             with self.subTest(invalid=invalid):
                 with mock.patch.object(s, "Client") as client:
@@ -555,25 +562,80 @@ class WhatsNewTests(unittest.TestCase):
     def writes(self, api):
         return [(m, p) for m, p, _ in api.calls]
 
-    def test_sets_whats_new_on_every_localization_before_creating_submission(self):
+    def written(self, api):
+        return {p.rsplit("/", 1)[1]: body["data"]["attributes"]["whatsNew"]
+                for m, p, body in api.calls if m == "PATCH" and p.startswith("/v1/appStoreVersionLocalizations/")}
+
+    def spanish(self):
+        return (s.WHATSNEW_DIR / "whatsnew-es-ES").read_text(encoding="utf-8").strip()
+
+    def test_sets_chosen_locale_and_localized_notes_before_creating_submission(self):
         api = self.empty_api()
         self.assertEqual(s.submit(api, "5.2.1", "263", sleep=lambda _: None,
                                   release_type="AFTER_APPROVAL", whats_new=NOTES), "WAITING_FOR_REVIEW")
         writes = self.writes(api)
         patches = [i for i, (m, p) in enumerate(writes) if p.startswith("/v1/appStoreVersionLocalizations/")]
-        self.assertEqual([writes[i][1] for i in patches],
-                         ["/v1/appStoreVersionLocalizations/l-gb", "/v1/appStoreVersionLocalizations/l-es"])
+        self.assertEqual(len(patches), 2)
         self.assertLess(max(patches), writes.index(("POST", "/v1/reviewSubmissions")))
-        for localization in api.localizations:
-            self.assertEqual(localization["attributes"]["whatsNew"], NOTES)
+        self.assertEqual(self.written(api), {"l-gb": NOTES, "l-es": self.spanish()})
         out = self.output.getvalue()
         self.assertIn("localizations: en-GB, es-ES", out)
+        self.assertIn("'What's New' for en-GB set from whats_new.", out)
+        self.assertIn("'What's New' for es-ES set from app/distribution/whatsnew/whatsnew-es-ES.", out)
+
+    def test_other_locale_without_file_gets_english_and_non_empty_is_kept(self):
+        api = FakeAPI()
+        api.localizations = [self.localization("l-gb", "en-GB", None),
+                             self.localization("l-fr", "fr-FR", ""),
+                             self.localization("l-de", "de-DE", "Vorhandene Hinweise.")]
+        s.submit(api, "5.2.1", "263", sleep=lambda _: None, whats_new=NOTES)
+        self.assertEqual(self.written(api), {"l-gb": NOTES, "l-fr": NOTES})
+        self.assertEqual(api.localizations[2]["attributes"]["whatsNew"], "Vorhandene Hinweise.")
+        out = self.output.getvalue()
+        self.assertIn("'What's New' for fr-FR set from the English text (whats_new).", out)
+        self.assertIn("de-DE: already set; not overwritten.", out)
+
+    def test_locale_files_map_app_store_codes(self):
+        for locale, name in (("es-ES", "whatsnew-es-ES"), ("he", "whatsnew-iw-IL"),
+                             ("ja", "whatsnew-ja-JP"), ("ko", "whatsnew-ko-KR"),
+                             ("zh-Hans", "whatsnew-zh-CN"), ("en-GB", "whatsnew-en-GB")):
+            with self.subTest(locale=locale):
+                self.assertEqual(s.locale_notes_file(locale).name, name)
+        for locale in ("fr-FR", "de-DE", "en-US", "zh-Hant"):
+            with self.subTest(locale=locale):
+                self.assertIsNone(s.locale_notes_file(locale))
+
+    def test_chosen_locale_option_and_primary_fallback(self):
+        api = self.empty_api()
+        s.submit(api, "5.2.1", "263", sleep=lambda _: None, whats_new="Notas", whats_new_locale="es-ES")
+        english_file = (s.WHATSNEW_DIR / "whatsnew-en-GB").read_text(encoding="utf-8").strip()
+        self.assertEqual(self.written(api), {"l-gb": english_file, "l-es": "Notas"})
+
+        api = self.empty_api()
+        with self.assertRaisesRegex(s.Failure, "whats_new_locale fr-FR is not a localization"):
+            s.submit(api, "5.2.1", "263", sleep=lambda _: None, whats_new=NOTES, whats_new_locale="fr-FR")
+        self.assertEqual(api.calls, [])
+
+        api = FakeAPI()
+        api.localizations = [self.localization("l-us", "en-US", None),
+                             self.localization("l-fr", "fr-FR", None)]
+        api.primary_locale = "en-US"
+        s.submit(api, "5.2.1", "263", sleep=lambda _: None, whats_new=NOTES)
+        self.assertEqual(self.written(api), {"l-us": NOTES, "l-fr": NOTES})
+        self.assertIn("en-US (the app's primary locale, because en-GB does not exist)", self.output.getvalue())
+
+    def test_no_notes_uses_existing_chosen_text_for_other_empty_locales(self):
+        api = FakeAPI()
+        api.localizations = [self.localization("l-gb", "en-GB", "Existing English."),
+                             self.localization("l-fr", "fr-FR", None)]
+        s.submit(api, "5.2.1", "263", sleep=lambda _: None)
+        self.assertEqual(self.written(api), {"l-fr": "Existing English."})
 
     def test_missing_whats_new_fails_early_and_names_locales(self):
         for dry_run in (False, True):
             with self.subTest(dry_run=dry_run):
                 api = self.empty_api()
-                with self.assertRaisesRegex(s.Failure, r"'What's New' is empty for locale en-GB, es-ES"):
+                with self.assertRaisesRegex(s.Failure, r"'What's New' is empty for locale en-GB"):
                     s.submit(api, "5.2.1", "263", dry_run=dry_run, sleep=lambda _: None)
                 self.assertEqual(api.calls, [])
                 self.assertIsNone(api.submission)
@@ -584,15 +646,16 @@ class WhatsNewTests(unittest.TestCase):
         self.assertEqual(api.calls, [])
         self.assertIsNone(api.localizations[0]["attributes"]["whatsNew"])
         out = self.output.getvalue()
-        self.assertIn("Dry run: 'What's New' would be set on localizations: en-GB, es-ES", out)
-        self.assertIn("Currently empty: en-GB, es-ES", out)
+        self.assertIn("Dry run: 'What's New' localizations: en-GB, es-ES. Chosen locale: en-GB.", out)
+        self.assertIn("Dry run: 'What's New' for en-GB would be set from whats_new.", out)
+        self.assertIn("Dry run: 'What's New' for es-ES would be set from app/distribution/whatsnew/whatsnew-es-ES.", out)
 
     def test_unchanged_whats_new_is_not_rewritten(self):
         api = FakeAPI()
         api.localizations = [self.localization("l-gb", "en-GB", NOTES)]
         s.submit(api, "5.2.1", "263", sleep=lambda _: None, whats_new=NOTES)
         self.assertFalse([p for _, p in self.writes(api) if "Localizations" in p])
-        self.assertIn("Updated: none (already set)", self.output.getvalue())
+        self.assertIn("No 'What's New' change is needed.", self.output.getvalue())
 
     def test_whats_new_not_saved_prevents_submission(self):
         api = self.empty_api()
@@ -609,8 +672,16 @@ class WhatsNewTests(unittest.TestCase):
         self.assertEqual(len(s.normalize_whats_new("x" * 4000)), 4000)
         with self.assertRaisesRegex(s.Failure, "4001 characters"):
             s.normalize_whats_new("x" * 4001)
-        with self.assertRaisesRegex(s.Failure, "control characters"):
-            s.normalize_whats_new("bad\x07notes")
+        for bad in ("bad\x07notes", "bad\x7fnotes", "bad\x85notes", "tab\there"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(s.Failure, "control characters"):
+                    s.normalize_whats_new(bad)
+        for bad in ("fr", "en_GB", "en-GB; rm", "../en-GB"):
+            if bad == "fr":
+                continue
+            with self.subTest(locale=bad):
+                with self.assertRaisesRegex(s.Failure, "whats_new_locale"):
+                    s.normalize_locale(bad)
         api = mock.Mock()
         with self.assertRaises(s.Failure):
             s.submit(api, "5.2.1", "263", whats_new="x" * 4001)
@@ -660,17 +731,43 @@ class WhatsNewTests(unittest.TestCase):
         with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
             self.assertEqual(self.w.run_cli(extra=("--whats-new=" + dashes, "--dry-run")), 0)
             submit.assert_called_once_with(client.return_value, "5.2.1", "263", True,
-                                           release_type="MANUAL", whats_new=dashes)
+                                           release_type="MANUAL", whats_new=dashes,
+                                           whats_new_locale=None)
 
     def test_cli_forwards_whats_new(self):
         with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
             self.assertEqual(self.w.run_cli(extra=("--whats-new", NOTES, "--dry-run")), 0)
             submit.assert_called_once_with(client.return_value, "5.2.1", "263", True,
-                                           release_type="MANUAL", whats_new=NOTES)
+                                           release_type="MANUAL", whats_new=NOTES,
+                                           whats_new_locale=None)
         with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
             self.assertEqual(self.w.run_cli(extra=("--whats-new", "x" * 4001)), 1)
             client.assert_not_called()
             submit.assert_not_called()
+
+    def test_workflow_passes_whats_new_locale_through_env(self):
+        block = self.w.workflow.split("\n      whats_new_locale:\n", 1)[1].split("\n      dry_run:\n", 1)[0]
+        self.assertIn("        type: string\n", block)
+        self.assertIn("        required: false\n", block)
+        step = next(part for part in self.w.submit_job.split("\n      - ")
+                    if "Attach the specified build" in part)
+        self.assertIn("WHATS_NEW_LOCALE: " + "$" + "{{ inputs.whats_new_locale }}", step)
+        run = step.split("        run: |\n", 1)[1]
+        self.assertNotIn("inputs.whats_new_locale", run)
+        self.assertIn('args+=("--whats-new=${WHATS_NEW:-}")', run)
+
+        (self.w.root / "tool" / "submit_ios_app_store.py").write_text(
+            "import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+        for value in (None, "", "es-ES", "$(touch pwned)"):
+            with self.subTest(value=value):
+                env_patch = {} if value is None else {"WHATS_NEW_LOCALE": value}
+                with mock.patch.dict(os.environ, env_patch):
+                    result = self.w.run_step("Attach the specified build", "5.2.1", "263", "true")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = json.loads(result.stdout)
+                forwarded = [a for a in args if a.startswith("--whats-new-locale")]
+                self.assertEqual(forwarded, ["--whats-new-locale=" + value] if value else [])
+                self.assertFalse((self.w.root / "pwned").exists())
 
 
 if __name__ == "__main__":

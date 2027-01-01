@@ -30,6 +30,11 @@ on:
         type: string
         required: false
         default: ""
+      whats_new_locale:
+        description: App Store Connect locale that receives whats_new. Default en-GB, or the app's primary locale if en-GB does not exist.
+        type: string
+        required: false
+        default: ""
       dry_run:
         description: Check the app and build without changing App Store Connect
         type: boolean
@@ -84,6 +89,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_TYPE: ${{ inputs.release_type }}
           WHATS_NEW: ${{ inputs.whats_new }}
+          WHATS_NEW_LOCALE: ${{ inputs.whats_new_locale }}
           APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -95,5 +101,8 @@ jobs:
           fi
           if [ -n "${WHATS_NEW:-}" ]; then
             args+=("--whats-new=${WHATS_NEW:-}")
+          fi
+          if [ -n "${WHATS_NEW_LOCALE:-}" ]; then
+            args+=("--whats-new-locale=${WHATS_NEW_LOCALE:-}")
           fi
           python3 tool/submit_ios_app_store.py "${args[@]}"
