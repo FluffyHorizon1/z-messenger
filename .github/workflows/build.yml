@@ -98,7 +98,7 @@ jobs:
           # Same suite as `npm test`, with line coverage for the z-coverage
           # artifact (docs/COVERAGE.md). A percentage is not a pass/fail gate.
           mkdir -p coverage
-          node --test --experimental-test-coverage \
+          node --test --test-timeout=60000 --experimental-test-coverage \
             --test-reporter=spec --test-reporter=lcov \
             --test-reporter-destination=stdout \
             --test-reporter-destination=coverage/lcov.info \
