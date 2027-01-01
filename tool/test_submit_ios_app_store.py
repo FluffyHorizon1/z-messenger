@@ -640,18 +640,27 @@ class WhatsNewTests(unittest.TestCase):
         (self.w.root / "tool" / "submit_ios_app_store.py").write_text(
             "import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
         tricky = "Line one\nLine $(touch pwned) $" + "{HOME} " + chr(96) + "id" + chr(96) + " \"quoted\" 'single'"
-        for value, present in (("", False), (None, False), (tricky, True), (NOTES, True)):
+        dashes = "-Saved developer-mode addresses are refused.\n-New invites use version 3."
+        for value, present in (("", False), (None, False), (tricky, True), (NOTES, True), (dashes, True)):
             with self.subTest(value=value):
                 env_patch = {} if value is None else {"WHATS_NEW": value}
                 with mock.patch.dict(os.environ, env_patch):
                     result = self.w.run_step("Attach the specified build", "5.2.1", "263", "true")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = json.loads(result.stdout)
+                forwarded = [a for a in args if a.startswith("--whats-new")]
                 if present:
-                    self.assertEqual(args[args.index("--whats-new") + 1], value)
+                    self.assertEqual(forwarded, ["--whats-new=" + value])
                 else:
-                    self.assertNotIn("--whats-new", args)
+                    self.assertEqual(forwarded, [])
                 self.assertFalse((self.w.root / "pwned").exists())
+
+    def test_cli_accepts_notes_that_start_with_a_dash(self):
+        dashes = "-Saved addresses are refused.\n-New invites use version 3."
+        with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:
+            self.assertEqual(self.w.run_cli(extra=("--whats-new=" + dashes, "--dry-run")), 0)
+            submit.assert_called_once_with(client.return_value, "5.2.1", "263", True,
+                                           release_type="MANUAL", whats_new=dashes)
 
     def test_cli_forwards_whats_new(self):
         with mock.patch.object(s, "Client") as client, mock.patch.object(s, "submit") as submit:

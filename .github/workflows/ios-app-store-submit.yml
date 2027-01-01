@@ -94,6 +94,6 @@ jobs:
             args+=(--dry-run)
           fi
           if [ -n "${WHATS_NEW:-}" ]; then
-            args+=(--whats-new "${WHATS_NEW:-}")
+            args+=("--whats-new=${WHATS_NEW:-}")
           fi
           python3 tool/submit_ios_app_store.py "${args[@]}"
