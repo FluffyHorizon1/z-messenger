@@ -120,8 +120,14 @@ test('HA: cross-instance delivery + offline queue via Redis', { skip: SKIP && 'r
   await new Promise((r) => srvB.httpServer.listen(portB, '127.0.0.1', r));
 
   t.after(async () => {
-    try { srvA.httpServer.close(); } catch {}
-    try { srvB.httpServer.close(); } catch {}
+    for (const srv of [srvA, srvB]) {
+      for (const ws of srv.wss.clients) ws.terminate();
+      const wsClosed = new Promise((r) => srv.wss.close(r));
+      try {
+        await new Promise((r) => srv.httpServer.close(r));
+      } catch {}
+      await wsClosed;
+    }
     await coordA.close();
     await coordB.close();
     redis.kill('SIGKILL');

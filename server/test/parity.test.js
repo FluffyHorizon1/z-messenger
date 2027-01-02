@@ -571,7 +571,11 @@ test(
     const port = await freePort();
     await new Promise((r) => srv.httpServer.listen(port, '127.0.0.1', r));
     t.after(async () => {
-      srv.httpServer.close();
+      for (const ws of srv.wss.clients) ws.terminate();
+      srv.httpServer.closeAllConnections();
+      const wsClosed = new Promise((r) => srv.wss.close(r));
+      await new Promise((r) => srv.httpServer.close(r));
+      await wsClosed;
       for (const c of coords) await c.close();
       redis.kill('SIGKILL');
     });

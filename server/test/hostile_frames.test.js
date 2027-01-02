@@ -308,7 +308,13 @@ async function startLateReplier() {
       }
     });
   });
-  return { port: wss.address().port, close: () => new Promise((r) => wss.close(() => r())) };
+  return {
+    port: wss.address().port,
+    close: () => {
+      for (const ws of wss.clients) ws.terminate();
+      return new Promise((r) => wss.close(() => r()));
+    },
+  };
 }
 
 test('0 probe() sees a reply the relay writes after the pong to the ping that was read with the frame (review finding 1)', async (t) => {
@@ -510,7 +516,12 @@ test('3 a push-register frame stores the platform main stored for every value St
   const port = await freePort();
   const srv = createServer({ pushSender: null });
   await new Promise((r) => srv.httpServer.listen(port, '127.0.0.1', r));
-  t.after(() => new Promise((r) => srv.httpServer.close(() => r())));
+  t.after(async () => {
+    for (const ws of srv.wss.clients) ws.terminate();
+    const wsClosed = new Promise((r) => srv.wss.close(r));
+    await new Promise((r) => srv.httpServer.close(() => r()));
+    await wsClosed;
+  });
   for (const text of PLATFORMS) {
     let want;
     try {

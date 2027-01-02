@@ -70,8 +70,16 @@ class Client {
 }
 
 function startServer(port, pushSender) {
-  const { httpServer } = createServer({ pushSender });
-  return new Promise((res) => httpServer.listen(port, '127.0.0.1', () => res(httpServer)));
+  const srv = createServer({ pushSender });
+  return new Promise((res) => srv.httpServer.listen(port, '127.0.0.1', () => res(srv)));
+}
+
+async function stopServer({ httpServer, wss }) {
+  for (const ws of wss.clients) ws.terminate();
+  await Promise.all([
+    new Promise((res, rej) => wss.close((err) => (err ? rej(err) : res()))),
+    new Promise((res, rej) => httpServer.close((err) => (err ? rej(err) : res()))),
+  ]);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,7 +93,7 @@ test('offline recipient with a registered token gets exactly one wake ping', asy
       return { ok: true, status: 200, retiredToken: false };
     },
   };
-  const httpServer = await startServer(port, fakePush);
+  const srv = await startServer(port, fakePush);
   try {
     const alice = makeIdentity();
     const bob = makeIdentity();
@@ -108,7 +116,7 @@ test('offline recipient with a registered token gets exactly one wake ping', asy
     assert.deepStrictEqual(calls, ['FCM_BOB_TOKEN']);
     a.close();
   } finally {
-    httpServer.close();
+    await stopServer(srv);
   }
 });
 
@@ -116,7 +124,7 @@ test('no wake ping when the recipient is online (delivered live)', async () => {
   const port = await freePort();
   const calls = [];
   const fakePush = { sendWake: async (t) => (calls.push(t), { ok: true, status: 200 }) };
-  const httpServer = await startServer(port, fakePush);
+  const srv = await startServer(port, fakePush);
   try {
     const alice = makeIdentity();
     const bob = makeIdentity();
@@ -134,7 +142,7 @@ test('no wake ping when the recipient is online (delivered live)', async () => {
     a.close();
     b.close();
   } finally {
-    httpServer.close();
+    await stopServer(srv);
   }
 });
 
@@ -197,7 +205,7 @@ test('an iOS registration hands the sender its platform, and a retired APNs toke
       return { ok: false, status: 410, retiredToken: true };
     },
   };
-  const httpServer = await startServer(port, fakePush);
+  const srv = await startServer(port, fakePush);
   try {
     const alice = makeIdentity();
     const bob = makeIdentity();
@@ -223,6 +231,6 @@ test('an iOS registration hands the sender its platform, and a retired APNs toke
     assert.strictEqual(calls.length, 1, 'a token Apple called dead is not used again');
     a.close();
   } finally {
-    httpServer.close();
+    await stopServer(srv);
   }
 });
