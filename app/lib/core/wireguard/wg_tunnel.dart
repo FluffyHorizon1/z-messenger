@@ -7,15 +7,19 @@
 //
 // The contract: messaging is never blocked by the tunnel. Every way it can
 // fail (flag off, no or bad config, engine library missing, start failure,
-// timeout, no handshake, proxy errors, stale handshake) ends in
-// [WgState.direct], where the app dials the relay exactly as it does
-// without this feature. [WgController.start] never throws.
+// timeout, no handshake, no answer from the relay through it, proxy errors,
+// stale handshake) ends in [WgState.direct], where the app dials the relay
+// exactly as it does without this feature. [WgController.start] never throws.
 //
 // Direct is not final: after a fallback the controller tries the tunnel
 // again on a capped, jittered backoff, and at once when asked to
 // ([WgController.recover]: network change, app back in front). When the
 // tunnel comes back, [WgController.onRouteChanged] moves the relay link
-// over to it.
+// over to it. It is back once the relay has answered through it
+// ([WgController.relayAnswers]), not once the exit has: an exit can answer a
+// handshake and carry nothing, and a relay link moved into such a tunnel is
+// one that works closed for one that cannot be made. Until 2026-12-31 the
+// handshake was enough, and each retry did that.
 
 import 'dart:async';
 import 'dart:math';
@@ -27,7 +31,8 @@ enum WgState {
   /// Not started yet.
   idle,
 
-  /// Working on it: engine start, waiting for a handshake.
+  /// Working on it: engine start, waiting for a handshake, and for the relay
+  /// to answer through the tunnel.
   connecting,
 
   /// The relay is dialled through the exit.
@@ -55,8 +60,9 @@ class WgStatus {
   final WgState state;
   final WgDirectReason? reason;
 
-  /// False when the config has keepalive 0: the engine started, but the
-  /// controller could not prove the exit answered.
+  /// The exit answered a handshake: true while up, and when direct because
+  /// the relay did not answer after it. False with keepalive 0, where none is
+  /// waited for.
   final bool handshakeVerified;
 
   bool get viaExit => state == WgState.up;
@@ -146,6 +152,10 @@ const Duration wgStartupWait = Duration(seconds: 5);
 /// provisioning service (a first run, or an expired registration).
 const Duration wgProvisionWait = Duration(seconds: 40);
 
+/// How long the relay has to answer through a tunnel that has just come up:
+/// as long as a relay connection may take to open.
+const Duration wgAnswerWait = Duration(seconds: 15);
+
 /// The start-up wait to use: longer when this device must register first.
 Duration wgStartupLimitFor({required bool registering}) =>
     registering ? wgProvisionWait : wgStartupWait;
@@ -167,9 +177,11 @@ class WgController {
     required bool Function() enabled,
     required RelayTarget? Function() relayTarget,
     this.onRouteChanged,
+    this.relayAnswers,
     this.startTimeout = const Duration(seconds: 10),
     this.handshakeTimeout = const Duration(seconds: 8),
-    this.pollInterval = const Duration(milliseconds: 500),
+    this.answerTimeout = wgAnswerWait,
+    this.pollInterval = const Duration(milliseconds: 100),
     this.staleAfter = const Duration(minutes: 3),
     this.proxyErrorLimit = 3,
     this.retryBase = const Duration(seconds: 5),
@@ -197,8 +209,19 @@ class WgController {
   /// the transport can re-dial over the new one.
   final void Function(WgStatus status)? onRouteChanged;
 
+  /// Whether the relay answers through a session that has come up. Asked
+  /// before the tunnel counts as up, so before [onRouteChanged] moves the
+  /// relay link into it. False, an error, or nothing within [answerTimeout]
+  /// is direct ([WgDirectReason.proxyError]). Null: nothing is asked, and
+  /// the exit's answer is enough.
+  final Future<bool> Function(WgSession session)? relayAnswers;
+
   final Duration startTimeout;
   final Duration handshakeTimeout;
+  final Duration answerTimeout;
+
+  /// How often the handshake is looked for. The relay's first dial waits for
+  /// it, and for the relay's answer after it.
   final Duration pollInterval;
   final Duration staleAfter;
 
@@ -234,6 +257,11 @@ class WgController {
   /// The relay host the running session is limited to.
   String? get sessionHost => _sessionHost;
   String? _sessionHost;
+
+  /// The relay link was last sent through the exit ([onRouteChanged]). Not
+  /// the same as [status], which is connecting while a session that was up is
+  /// replaced: stopped then, the link has still to be sent back.
+  bool _routed = false;
 
   int _proxyErrors = 0;
 
@@ -397,10 +425,10 @@ class WgController {
       _sessionHost = target.host;
       _proxyErrors = 0;
       if (config.persistentKeepalive == 0) {
-        // No keepalive: the exit is not contacted until the relay is dialled,
-        // so there is no handshake to wait for. Up, but unverified; proxy
-        // errors and the health check catch a dead exit later.
-        return _upNow(verified: false);
+        // No keepalive: the engine sends nothing by itself, so there is no
+        // handshake to wait for. Up once the relay answers, but unverified;
+        // proxy errors catch a dead exit later.
+        return await _upIfRelayAnswers(s, gen, wasUp, verified: false);
       }
       final deadline = startedMs + handshakeTimeout.inMilliseconds;
       while (_nowMs() <= deadline) {
@@ -413,7 +441,7 @@ class WgController {
           return _status;
         }
         if (hs > 0) {
-          return _upNow(verified: true);
+          return await _upIfRelayAnswers(s, gen, wasUp, verified: true);
         }
         await Future<void>.delayed(pollInterval);
       }
@@ -433,6 +461,37 @@ class WgController {
       await _stopSession();
       return _direct(WgDirectReason.startFailed, wasUp, gen);
     }
+  }
+
+  /// The end of an attempt whose session [s] is running: up if the relay
+  /// answers through it, else direct, with [s] closed.
+  Future<WgStatus> _upIfRelayAnswers(
+    WgSession s,
+    int gen,
+    bool wasUp, {
+    required bool verified,
+  }) async {
+    final ask = relayAnswers;
+    if (ask != null) {
+      var answers = false;
+      try {
+        answers = await ask(s).timeout(answerTimeout);
+      } catch (_) {/* no answer */}
+      if (_cancelled(gen)) {
+        await _stopCancelledSession(s);
+        return _status;
+      }
+      if (!answers) {
+        await _stopSession();
+        return _direct(
+          WgDirectReason.proxyError,
+          wasUp,
+          gen,
+          verified,
+        );
+      }
+    }
+    return _upNow(verified: verified);
   }
 
   /// Call periodically (and on resume). If the exit stopped answering, go
@@ -489,7 +548,7 @@ class WgController {
     _cancelAttempts();
     _retryTimer?.cancel();
     _retryTimer = null;
-    final wasUp = _status.viaExit;
+    final wasUp = _routed;
     await _stopSession();
     _direct(WgDirectReason.stopped, wasUp);
   }
@@ -533,15 +592,28 @@ class WgController {
     _retryAttempt = 0;
     final s = WgStatus(WgState.up, handshakeVerified: verified);
     _set(s);
+    _routed = true;
     onRouteChanged?.call(s);
     return s;
   }
 
-  WgStatus _direct(WgDirectReason reason, bool wasUp, [int? gen]) {
+  WgStatus _direct(
+    WgDirectReason reason,
+    bool wasUp, [
+    int? gen,
+    bool handshake = false,
+  ]) {
     if (gen != null && _cancelled(gen)) return _status;
-    final s = WgStatus(WgState.direct, reason: reason);
+    final s = WgStatus(
+      WgState.direct,
+      reason: reason,
+      handshakeVerified: handshake,
+    );
     _set(s);
-    if (wasUp) onRouteChanged?.call(s);
+    if (wasUp) {
+      _routed = false;
+      onRouteChanged?.call(s);
+    }
     _scheduleRetry(reason);
     return s;
   }

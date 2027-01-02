@@ -740,6 +740,168 @@ void main() {
       });
     });
 
+    // An exit can answer a handshake and carry nothing. The relay is asked
+    // through the tunnel before the tunnel counts as up, so before the relay
+    // link is moved into it.
+    group('up once the relay answers through it', () {
+      late List<WgSession> asked;
+      late Future<bool> Function() answer;
+
+      WgController asking() => WgController(
+            engine: p,
+            loadConfigJson: () async => configJson,
+            keys: WgKeyManager(MemStore()),
+            enabled: () => enabled,
+            relayTarget: () => target,
+            onRouteChanged: routes.add,
+            relayAnswers: (s) {
+              asked.add(s);
+              return answer();
+            },
+            handshakeTimeout: const Duration(milliseconds: 50),
+            answerTimeout: const Duration(milliseconds: 50),
+            pollInterval: const Duration(milliseconds: 1),
+            retryBase: const Duration(hours: 1),
+            retryCap: const Duration(hours: 2),
+            nowMs: () => now,
+          );
+
+      setUp(() {
+        asked = [];
+        answer = () async => true;
+      });
+
+      Future<void> untilAsked() async {
+        while (asked.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+      }
+
+      test('connecting while it is asked, up when it answers', () async {
+        final said = Completer<bool>();
+        answer = () => said.future;
+        final c = asking();
+        final attempt = c.start();
+        await untilAsked();
+        expect(c.status.state, WgState.connecting);
+        expect(c.session, isNull);
+        expect(routes, isEmpty);
+        said.complete(true);
+        final s = await attempt;
+        expect(s.viaExit, isTrue);
+        expect(s.handshakeVerified, isTrue);
+        expect(c.session, same(asked.single));
+        expect(routes.map((r) => r.state), [WgState.up]);
+        await c.dispose();
+      });
+
+      for (final (name, says) in <(String, Future<bool> Function())>[
+        ('it does not', () async => false),
+        ('asking fails', () async => throw const SocketException('x')),
+        ('it never says', () => Completer<bool>().future),
+      ]) {
+        test('$name: direct, the session closed, the route left alone',
+            () async {
+          answer = says;
+          final c = asking();
+          final s = await c.start();
+          expect(s.reason, WgDirectReason.proxyError);
+          expect(s.handshakeVerified, isTrue, reason: 'the exit did answer');
+          expect(routes, isEmpty);
+          expect(c.session, isNull);
+          expect(p.calls, ['load', 'start', 'stop']);
+          expect(c.retryScheduled, isTrue);
+          await c.dispose();
+        });
+      }
+
+      test('not asked when the exit itself does not answer', () async {
+        p.handshakeMs = 0;
+        final c = WgController(
+          engine: p,
+          loadConfigJson: () async => configJson,
+          keys: WgKeyManager(MemStore()),
+          enabled: () => enabled,
+          relayTarget: () => target,
+          relayAnswers: (s) async {
+            asked.add(s);
+            return true;
+          },
+          handshakeTimeout: const Duration(milliseconds: 50),
+          pollInterval: const Duration(milliseconds: 1),
+          retryBase: const Duration(hours: 1),
+          nowMs: () => now += 20,
+        );
+        expect((await c.start()).reason, WgDirectReason.noHandshake);
+        expect(asked, isEmpty);
+        await c.dispose();
+      });
+
+      test('keepalive 0: asked all the same', () async {
+        configJson = jsonEncode(_json(over: {'persistentKeepalive': 0}));
+        p.handshakeMs = 0;
+        answer = () async => false;
+        final c = asking();
+        expect((await c.start()).reason, WgDirectReason.proxyError);
+        answer = () async => true;
+        expect((await c.start()).viaExit, isTrue);
+        expect(asked, hasLength(2));
+        await c.dispose();
+      });
+
+      test('turned off while it is asked: stays off, whatever it answers',
+          () async {
+        final said = Completer<bool>();
+        answer = () => said.future;
+        final c = asking();
+        final attempt = c.start();
+        await untilAsked();
+        await c.stop();
+        expect(c.status.reason, WgDirectReason.stopped);
+        said.complete(true);
+        await attempt;
+        expect(c.status.reason, WgDirectReason.stopped);
+        expect(c.session, isNull);
+        expect(routes, isEmpty);
+        expect(c.retryScheduled, isFalse);
+        expect(p.calls, ['load', 'start', 'stop']);
+        await c.dispose();
+      });
+
+      test(
+          'turned off while a new session is asked about: the relay link is '
+          'sent back', () async {
+        final c = asking();
+        await c.start();
+        final said = Completer<bool>();
+        answer = () => said.future;
+        asked.clear();
+        final attempt = c.start(); // the session is replaced
+        await untilAsked();
+        expect(c.status.state, WgState.connecting);
+        await c.stop();
+        expect(routes.map((r) => r.state), [WgState.up, WgState.direct]);
+        said.complete(true);
+        await attempt;
+        expect(routes, hasLength(2));
+        expect(c.status.reason, WgDirectReason.stopped);
+        await c.dispose();
+      });
+
+      test('a new session after failed relay dials is asked for too', () async {
+        final c = asking();
+        await c.start();
+        answer = () async => false;
+        for (var i = 0; i < 3; i++) {
+          await c.reportRelayAttempt(ok: false);
+        }
+        expect(asked, hasLength(2));
+        expect(c.status.reason, WgDirectReason.proxyError);
+        expect(routes.map((r) => r.state), [WgState.up, WgState.direct]);
+        await c.dispose();
+      });
+    });
+
     group('start-up wait', () {
       test('returns the first attempt when it finishes in time', () async {
         final s =

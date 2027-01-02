@@ -11,7 +11,8 @@
 // the first attempt (longer on a first run, while this device registers),
 // and only then goes ahead directly (shown as Direct). After a fallback to
 // direct the tunnel is tried again in the background (backoff, network
-// change, app resume), and the relay link moves over to it once it is up.
+// change, app resume), and the relay link moves over to it once the relay
+// has answered through it.
 
 import 'dart:async';
 import 'dart:io';
@@ -61,6 +62,7 @@ class WgExit extends ChangeNotifier {
     WgEngine engine, {
     required this.managed,
     WgProvisioner Function(WgKeyManager keys, WgSecretStore store)? provisioner,
+    Future<bool> Function(WgSession session)? relayAnswers,
   }) {
     if (managed) {
       _provisioner = (provisioner ?? _defaultProvisioner)(keys, _store);
@@ -76,6 +78,7 @@ class WgExit extends ChangeNotifier {
       ),
       relayTarget: () => relayTargetFor(_transport.serverUrl),
       onRouteChanged: (_) => unawaited(_reroute()),
+      relayAnswers: relayAnswers ?? _relayAnswers,
       retryNoConfig: managed,
     );
     _sub = controller.changes.listen((st) {
@@ -159,13 +162,14 @@ class WgExit extends ChangeNotifier {
   /// release build that is not managed. A build without the engine library
   /// (or, on iOS, without wgnet.xcframework linked in) falls back to direct.
   /// Call before the transport starts, and hold its first dial on
-  /// [startupWait].
+  /// [startupWait]. [relayAnswers] stands in for asking the relay, in tests.
   static Future<WgExit?> start(
     Vault vault,
     Transport transport, {
     WgEngine? engine,
     bool? managed,
     WgProvisioner Function(WgKeyManager keys, WgSecretStore store)? provisioner,
+    Future<bool> Function(WgSession session)? relayAnswers,
   }) async {
     final isManaged =
         managed ?? (kWgManaged && wgManagedPlatform(Platform.operatingSystem));
@@ -178,6 +182,7 @@ class WgExit extends ChangeNotifier {
       engine ?? FfiWgEngine(),
       managed: isManaged,
       provisioner: provisioner,
+      relayAnswers: relayAnswers,
     );
     exit._devEnabled = await vault.kvGet(wgDevEnabledKey) == '1';
     exit._userEnabled = await vault.kvGet(wgUserEnabledKey) != '0';
@@ -203,7 +208,8 @@ class WgExit extends ChangeNotifier {
     final was = _lastState;
     _lastState = st.state;
     if (prov == null || st.state == was) return;
-    if (st.state == WgState.up && st.handshakeVerified) {
+    if (st.handshakeVerified) {
+      // Up, or direct because the relay did not answer: the exit did.
       unawaited(prov.noteHandshake(ok: true));
     } else if (st.state == WgState.direct &&
         (st.reason == WgDirectReason.noHandshake ||
@@ -328,6 +334,25 @@ class WgExit extends ChangeNotifier {
       await _vault.kvPut(wgDevConfigKey, json.trim());
     }
     await controller.start();
+  }
+
+  /// Whether the relay answers through [s]: a connection made for this
+  /// alone, which waits for the relay's challenge, never signs in, and is
+  /// closed again. It goes through [s] or nowhere, a redirect included.
+  Future<bool> _relayAnswers(WgSession s) async {
+    final url = _transport.serverUrl;
+    final host = relayTargetFor(url)?.host;
+    if (host == null) return false;
+    final client = tunnelHttpClient(s, host)
+      ..findProxy = (_) => s.proxyDirective;
+    try {
+      await RelayClient.probe(url, client: client, timeout: wgAnswerWait);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// Points relay WebSockets at the tunnel (or back to direct), then
