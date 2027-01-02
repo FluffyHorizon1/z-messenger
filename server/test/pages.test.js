@@ -346,6 +346,21 @@ test('the share image and the home-screen icon are small PNGs of the right size'
   assert.ok(home.headers['content-security-policy'].includes("img-src 'self'"));
 });
 
+// Every sentence that mentions both Cloudflare and the witness must qualify
+// the witness (docs/THREAT_MODEL.md R44).
+function assertNoFlatWitnessCloudflareClaim(page, name) {
+  const text = page.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    if (!/cloudflare/i.test(sentence) || !/witness/i.test(sentence)) continue;
+    assert.ok(
+      /witness may also be behind Cloudflare|if the witness is behind Cloudflare|Cloudflare where it is in front of them/i.test(sentence),
+      name + ' flatly claims the witness is behind Cloudflare: ' + sentence
+    );
+  }
+  assert.ok(!/Cloudflare in front of them/.test(text),
+    name + ' does not put Cloudflare in front of every service');
+}
+
 test('copy matches what this version of the app actually does', async () => {
   const pages = [];
   for (const path of ALL_PAGES) pages.push({ path, body: (await get(path)).body });
@@ -441,18 +456,26 @@ test('copy matches what this version of the app actually does', async () => {
     !/linking a device are classical|and linking a device are classical/i.test(security),
     'security says linking a device is classical'
   );
-  // Cloudflare is in front of the handle log and its witness as well
-  // (docs/THREAT_MODEL.md R44), which the privacy page says.
+  // Cloudflare proxies the relay and the transparency log. The handle log
+  // assumes Cloudflare, and the repository says nothing either way about its
+  // witness (docs/THREAT_MODEL.md R44).
   assert.ok(
-    security.includes('to the relay, the transparency log, and the handle log and its witness, so it sees'),
-    'security names the handle log and its witness behind Cloudflare, as the privacy page does'
+    security.includes('It terminates the encrypted connection to the relay and the transparency log.'),
+    'security discloses Cloudflare in front of the relay and the transparency log'
   );
   assert.ok(
-    security.includes('if you claim or look up a handle, what the handle log and its witness see (<a href="/privacy#handles">privacy policy</a>)'),
+    security.includes('The handle log is set up to read your IP address from a Cloudflare header, which assumes Cloudflare is in front of it. The handle witness may also be behind Cloudflare.'),
+    'security scopes the Cloudflare disclosure for the handle log and its witness'
+  );
+  assert.ok(
+    security.includes('if you claim or look up a handle, what the handle log sees, and what its witness sees if the witness is behind Cloudflare (<a href="/privacy#handles">privacy policy</a>)'),
     'security says what Cloudflare sees of handles'
   );
   assert.ok(!security.includes('to the relay and the log,'),
     'security names only the relay and one log behind Cloudflare');
+  assert.ok(!security.includes('Cloudflare sits in front of this service.'),
+    'security does not put the whole service behind Cloudflare');
+  assertNoFlatWitnessCloudflareClaim(security, 'security');
 
   const about = pages.find((p) => p.path === '/about').body;
   assert.ok(/not open\s+source/.test(about), 'about states the licence');
@@ -489,8 +512,8 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
   // log. A handle given up stays in the log. The page promises a new
   // effective date for a material change.
   const privacy = (await get('/privacy')).body.replace(/\s+/g, ' ');
-  assert.ok(privacy.includes('Effective 24 December 2026'),
-    'the effective date is the date the handle text changed');
+  assert.ok(privacy.includes('Effective 2 January 2027'),
+    'the effective date is the date the Cloudflare text changed (#203)');
   assert.ok(/applies to the Z app[^<]*handles\.zmessengers\.com[^<]*handle-witness\.zmessengers\.com/.test(privacy),
     'the scope line names the handle log and its witness');
   assert.ok(/log's operator also sees your IP address each time the phone that holds a handle reads the handle's inbox/.test(privacy),
@@ -537,8 +560,15 @@ test('the privacy policy says what a live handle sends, and who sees it', async 
     'what the checks tell the log\'s operator');
   assert.ok(/not the handle's name/.test(privacy),
     'the relay stores the introduction mailbox, not the handle text');
-  assert.ok(/the handle log and its witness — is reached through Cloudflare/.test(privacy),
-    'Cloudflare is named in front of the handle log and its witness');
+  assert.ok(/The relay and the transparency log are reached through Cloudflare, which terminates the encrypted connection \(TLS\) in front of them\./.test(privacy),
+    'privacy discloses Cloudflare in front of the relay and the transparency log');
+  assert.ok(/The handle log is set up to read your IP address from a Cloudflare header, which assumes Cloudflare is in front of it\. The handle witness may also be behind Cloudflare\./.test(privacy),
+    'privacy scopes the Cloudflare disclosure for the handle log and its witness');
+  assert.ok(/Where Cloudflare terminates the connection, it sees, beside your IP address, .*what the handle log sees, and what its witness sees if the witness is behind Cloudflare\./.test(privacy),
+    'privacy says what Cloudflare sees only where it terminates the connection');
+  assert.ok(privacy.includes('and Cloudflare where it is in front of them, can and cannot see.'),
+    'privacy introduction does not put Cloudflare in front of every service');
+  assertNoFlatWitnessCloudflareClaim(privacy, 'privacy');
   assert.ok(/stays in the public handle log for good, even after you give the handle up/.test(privacy),
     'a handle given up stays in the log');
   assert.ok(!/if you mean it to go/.test(privacy), 'giving a handle up does not make its record go');

@@ -133,12 +133,16 @@ envelope you send is for, and which buckets you ask the log about (R44).
 Handles add one more, if you use them. From version 4.11.0 Z has a handle
 service set up (a handle log, and a witness run by the same operator);
 until 4.10.0 it had none and said handles were unavailable. If you claim a
-handle, or look one up, **the handle service**, and Cloudflare in front of
-it (R44), sees the address each claim, change and lookup comes from; on the
+handle, or look one up, **the handle service** sees the address each claim,
+change and lookup comes from; on the
 phone that holds a handle, it also sees the address Z reads the handle's
 record from: when the handle's screen opens and, if the handle is taking
 requests, before each read of its inbox, a few seconds after Z
-comes to the front and then about every 15 minutes while it is open. A
+comes to the front and then about every 15 minutes while it is open. The
+handle log is set up to read addresses from Cloudflare's `cf-connecting-ip`
+header, which assumes Cloudflare is in front of it; the witness may also be
+behind Cloudflare. Where Cloudflare is in front, it sees the same addresses
+(R44). A
 lookup names up to four groups of 32 to 64 handles, counted by the app
 rather than taken from the service — or every handle in the log, while it
 holds fewer than 64 — instead of the one asked about, which hides what was

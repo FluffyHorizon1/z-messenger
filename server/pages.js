@@ -1059,12 +1059,16 @@ const SECURITY_HTML = page(
     the built-in log, learns which groups you ask about, not who your contacts
     are; versions before 4.1.0 asked by name. It is on by default;
     Developer mode in Settings turns it off.</li>
-    <li class="no"><b>Cloudflare sits in front of this service.</b> It
-    terminates the encrypted connection to the relay, the transparency log,
-    and the handle log and its witness, so it sees
+    <li class="no"><b>Cloudflare sits in front of the relay and the transparency
+    log.</b> It terminates the encrypted connection to the relay and the
+    transparency log. The handle log is set up to read your IP address from a
+    Cloudflare header, which assumes Cloudflare is in front of it. The handle
+    witness may also be behind Cloudflare. Where Cloudflare terminates the
+    connection, it sees
     connection metadata — your IP address, the mailbox IDs you use and send to,
     which groups of accounts you ask the transparency log about, and, if you
-    claim or look up a handle, what the handle log and its witness see
+    claim or look up a handle, what the handle log sees, and what its witness
+    sees if the witness is behind Cloudflare
     (<a href="/privacy#handles">privacy policy</a>) — though never message
     contents.</li>
   </ul>
@@ -1315,7 +1319,7 @@ const PRIVACY_HTML = page(
   "No number, email or contacts. See the full data map of what exists and where it lives.",
   `
   <h1>Privacy policy</h1>
-  <p class="muted">Effective 24 December 2026 · applies to the Z app, the relay
+  <p class="muted">Effective 2 January 2027 · applies to the Z app, the relay
   service at zmessengers.com, the transparency log at kt.zmessengers.com, and
   the handle log at handles.zmessengers.com and its witness at
   handle-witness.zmessengers.com</p>
@@ -1324,7 +1328,7 @@ const PRIVACY_HTML = page(
   you, rather than merely promising not to look — and where we can, this page
   says so. It describes exactly what data exists, where it lives, and what the
   operator of the relay, the transparency log, the handle log and its witness,
-  and Cloudflare in front of them, can and cannot see.</p>
+  and Cloudflare where it is in front of them, can and cannot see.</p>
 
   <h2>What we never collect</h2>
   <ul>
@@ -1503,14 +1507,16 @@ const PRIVACY_HTML = page(
   five seconds to a minute, so a single one no longer pairs a sender with a
   recipient; a pattern over many messages still can, and you can turn
   receipts off.</p>
-  <p>This service — the relay, the transparency log, and the handle log and
-  its witness — is reached through Cloudflare, which terminates the encrypted
-  connection (TLS) in front of it. Cloudflare therefore sees, beside your IP
-  address, the same connection metadata the relay does: the mailbox ID your
+  <p>The relay and the transparency log are reached through Cloudflare, which
+  terminates the encrypted connection (TLS) in front of them. The handle log
+  is set up to read your IP address from a Cloudflare header, which assumes
+  Cloudflare is in front of it. The handle witness may also be behind
+  Cloudflare. Where Cloudflare terminates the connection, it sees, beside your
+  IP address, the same connection metadata the relay does: the mailbox ID your
   device connects as, the mailbox each envelope is addressed to and its padded
   size, your push token, and which groups of accounts your app asks the
-  transparency log about — and, of handles, what the handle log and its
-  witness see. It never
+  transparency log about — and, of handles, what the handle log sees, and
+  what its witness sees if the witness is behind Cloudflare. It never
   sees message contents, which are end-to-end encrypted inside that
   connection. Running your own relay and logs removes it from the path.</p>
 
