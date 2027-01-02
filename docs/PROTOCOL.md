@@ -7078,10 +7078,20 @@ not know by name may pass — the reference log gives a claim made as above no
 other, so it came from something in front of the log, or from a newer one —
 and the person is offered to publish the claim again as well. Other digits
 drawn at random are never the ones refused, which a lookup still finds free.
-(Clients to 5.1.0 do not know `bucket_full` by name, and show a claim held
+(Clients to 5.1.2 do not know `bucket_full` by name, and show a claim held
 for any refusal as one a restore brought back, for the person to publish
-again or cancel.) A restore never publishes a claim it carries
-(below).
+again or cancel.) What the label shows decides, whichever refusal it was: the
+client's own record makes the claim live, another owner's makes it taken, and
+none leaves it refused. A label that cannot be read back decides nothing — no
+answer, one too old or that does not check out, or `409 taken` with no record
+to show for it. The record may be the client's own, from the attempt whose
+answer was lost, or from the device a backup was made on; so the claim stays
+pending, with what was met as its problem, and is sent again five minutes
+later. (Clients to 5.2.0 take it for someone else's, or for refused, and a
+person who then picks other digits drops the keys to a handle that may be
+theirs.) A claim cancelled in that state is dropped unread: if the log had
+taken it, only the code brings the handle back. A restore never publishes a
+claim it carries (below).
 
 **The introduction mailbox.** Only the account's root device holds
 `ownerSeed` and `introSeed` and drains the mailbox (v1). A drain first

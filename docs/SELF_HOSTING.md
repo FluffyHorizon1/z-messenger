@@ -1267,9 +1267,9 @@ header, `/health` and its alarms — with these differences:
   holds, which would cost the process memory for good (PROTOCOL.md §21.5).
   The gates it passed are given back. A real handle meets this about once in
   sixty thousand claims at worst. Someone refused chooses other digits: apps
-  after 5.1.0 say "The handle service would not take @alex.42. Nothing was
+  from 5.1.3 say "The handle service would not take @alex.42. Nothing was
   published for you. Choose other digits." and offer them in one tap; apps to
-  5.1.0 say "The handle service refused that.", under words about a restored
+  5.1.2 say "The handle service refused that.", under words about a restored
   backup, and keep the claim for the person to cancel.
   - *What it does not do.* It bounds how uneven junk can make the log, not
     how much of it there is: that is `PUBLISH_NEW_ACCOUNTS_PER_MIN` (10) and

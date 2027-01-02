@@ -1662,6 +1662,11 @@ enum _WitnessVerdict {
   unreadable,
 }
 
+/// What the log shows for the label of a claim it did not take
+/// ([HandleService._readBackOwn]): a record this device's owner key signed,
+/// someone else's, or none.
+enum _ReadBack { mine, another, none }
+
 /// A later head held to a kept one ([HandleService._holdKept]): shown to
 /// extend it, shown not to, or neither — the proof withheld, not one, not
 /// asked yet.
@@ -3688,7 +3693,8 @@ class HandleService extends ChangeNotifier {
 
   /// Publish the pending claim. A refusal that time will not change ends it
   /// (taken, or a problem to show); one that it may (the log unreachable or
-  /// busy) leaves it pending, tried again after [publishRetry].
+  /// busy), or one after which the label cannot be read back, leaves it
+  /// pending, tried again after [publishRetry].
   Future<void> _publishPending() => _serial(_publishPendingNow);
 
   Future<void> _publishPendingNow() async {
@@ -3724,16 +3730,22 @@ class HandleService extends ChangeNotifier {
       _retryLater(o);
       return;
     }
-    // Taken — or our own claim, accepted on an earlier try whose answer
-    // never arrived. The log says which.
-    final bool mine;
+    // Refused — or taken already, on an earlier try whose answer never
+    // arrived: what the log shows for the label says which. The person is told
+    // nothing before it has been read, since whoever is told that the handle
+    // is taken, or refused, drops its keys, and it may be theirs (§21.8).
+    final _ReadBack shown;
     try {
-      mine = await _readBackOwn(o);
+      shown = await _readBackOwn(o);
     } on HandleException catch (e) {
-      // The read-back's head contradicted the witness (the only failure
-      // _readBackOwn passes on): whose the label is cannot be read from
-      // this log, so the claim is neither ours nor taken. It is held,
-      // with the fork as its problem, for the person to publish again.
+      if (e.failure != HandleFailure.forked) {
+        _retryLater(o, e.failure);
+        return;
+      }
+      // The read-back's head contradicted the witness: whose the label is
+      // cannot be read from this log, so the claim is neither ours nor taken.
+      // It is held, with the fork as its problem, for the person to publish
+      // again.
       o.phase = HandlePhase.held;
       o.publishAt = null;
       o.problem = e.failure.name;
@@ -3741,17 +3753,22 @@ class HandleService extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (mine) {
+    if (shown == _ReadBack.mine) {
       notifyListeners();
       _drainSoon();
       return;
     }
-    // Someone else's claim is in the log, or the log would not take this one:
+    if (shown == _ReadBack.none && status == 409 && code == 'taken') {
+      // Taken, and no record of it: an answer that does not check out.
+      _retryLater(o, HandleFailure.badAnswer);
+      return;
+    }
+    // Someone else's record is there, or the log would not take this claim:
     // for its bucket, which it says by name and says again of the same claim,
-    // or for a reason this build does not know (§21.8).
-    final refusal = switch ((status, code)) {
-      (409, 'taken') => null,
-      (400, 'bucket_full') => HandleFailure.bucketFull,
+    // or for a reason this build does not know.
+    final refusal = switch ((shown, status, code)) {
+      (_ReadBack.another, _, _) => null,
+      (_, 400, 'bucket_full') => HandleFailure.bucketFull,
       _ => HandleFailure.refused,
     };
     o.phase = refusal == null ? HandlePhase.taken : HandlePhase.held;
@@ -3761,39 +3778,38 @@ class HandleService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _retryLater(OwnHandle o) {
+  void _retryLater(
+    OwnHandle o, [
+    HandleFailure problem = HandleFailure.unreachable,
+  ]) {
     o.publishAt = now() + publishRetry.inMilliseconds;
-    o.problem = HandleFailure.unreachable.name;
+    o.problem = problem.name;
     unawaited(_saveOwn().then((_) {}, onError: (_) {}));
     _schedulePublish();
     notifyListeners();
   }
 
-  /// Whether the log's latest record for [o] is one this device's owner key
-  /// signed — and if so, adopt its version, difficulty and phase. Throws
-  /// only [HandleFailure.forked]: a log its witness contradicts says nothing
-  /// about whose the label is.
-  Future<bool> _readBackOwn(OwnHandle o) async {
-    try {
-      final leaf = await _resolve(o.label);
-      if (leaf == null) return false;
-      final rec = await _checkedRecord(o.label, leaf);
-      if (rec == null) return false;
-      if (!constantTimeEquals(rec.owner, await handleKeyPublic(o.ownerSeed))) {
-        return false;
-      }
-      o.version = leaf.version;
-      o.pow = rec.pow;
-      o.rc = rec.rc;
-      o.phase = rec.intro == null ? HandlePhase.paused : HandlePhase.live;
-      o.publishAt = null;
-      o.problem = null;
-      await _saveOwn();
-      return true;
-    } on HandleException catch (e) {
-      if (e.failure == HandleFailure.forked) rethrow;
-      return false;
+  /// What the log's latest record for [o]'s label is — and when it is one this
+  /// device's owner key signed, its version, difficulty and phase are adopted.
+  /// Throws when that cannot be read, with why: a log that does not answer,
+  /// one whose answer does not check out, and one its witness contradicts say
+  /// nothing about whose the label is.
+  Future<_ReadBack> _readBackOwn(OwnHandle o) async {
+    final leaf = await _resolve(o.label);
+    if (leaf == null) return _ReadBack.none;
+    final rec = await _checkedRecord(o.label, leaf);
+    if (rec == null) throw const HandleException(HandleFailure.badAnswer);
+    if (!constantTimeEquals(rec.owner, await handleKeyPublic(o.ownerSeed))) {
+      return _ReadBack.another;
     }
+    o.version = leaf.version;
+    o.pow = rec.pow;
+    o.rc = rec.rc;
+    o.phase = rec.intro == null ? HandlePhase.paused : HandlePhase.live;
+    o.publishAt = null;
+    o.problem = null;
+    await _saveOwn();
+    return _ReadBack.mine;
   }
 
   // ---------------------------------------------------------------------------
