@@ -21,6 +21,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zapp/core/chat_service.dart';
+import 'package:zapp/core/receipts.dart';
 import 'package:zapp/core/system_messages.dart';
 import 'package:zapp/core/transport.dart';
 import 'package:zapp/core/vault.dart';
@@ -108,6 +109,26 @@ void main() {
     return s;
   }
 
+  // ADR 0028 holds a delivery receipt for 5 s to a minute, at a moment drawn
+  // at random, so the relay cannot pair it with the message it answers. In
+  // split view (a), step 3 waits for the phone's owner alert on carol's echo
+  // of the unissued v3. Carol sends nothing of her own after the phone is
+  // back, so that echo reaches the phone on whatever carol's device sends by
+  // itself: sometimes a post-quantum identity message, which goes promptly,
+  // and otherwise only her delivery receipt for 'still me'. With the
+  // standard timing that receipt leaves up to 60 s after 'still me' arrived,
+  // against a 60 s wait, so when the receipt is the carrier and the draw is
+  // near the ceiling the wait loses — on the draw, not on the code. Holding
+  // every receipt to 59-60 s reproduces exactly that timeout, and with a
+  // longer wait the alert then arrives at about 60 s, as `unissued`: late,
+  // not dropped. This suite is about the alarms, not about receipt timing
+  // (receipt_timing_test.dart covers that), so its devices answer promptly,
+  // as the other device-list suites do.
+  const promptReceipts = ReceiptTiming(
+    floor: Duration.zero,
+    ceiling: Duration(milliseconds: 300),
+  );
+
   Future<ChatService> makePrimary(String name, ZIdentity id) async {
     final vault = await freshVault(name);
     await vault.kvPut('identity', jsonEncode(id.toJson()));
@@ -121,6 +142,7 @@ void main() {
         identity: id,
         displayName: name,
         transport: transport,
+        receiptTiming: promptReceipts,
         // These scenarios number the honest and the rogue lists by hand
         // (v2, the rogue's v3), so the account is kept at stage 1 — ADR
         // 0029's kill switch thrown — rather than moving by itself to the
@@ -164,6 +186,7 @@ void main() {
         displayName: name,
         transport: transport,
         signDevlistV2Only: false,
+        receiptTiming: promptReceipts,
       ),
     ); // as makePrimary's
   }
@@ -197,6 +220,7 @@ void main() {
         displayName: 'phone',
         transport: transport,
         signDevlistV2Only: false,
+        receiptTiming: promptReceipts,
       ),
     ); // as makePrimary's
   }
