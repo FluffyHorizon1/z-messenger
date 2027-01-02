@@ -49,7 +49,10 @@ WireGuard (wireguard-go on gVisor netstack) in a small native library,
   On each route change the transport re-dials the relay.
 - **Back to the tunnel by itself.** After any of the failures above, the
   tunnel is tried again in the background: 5 s, then doubling up to
-  5 minutes, with jitter. It is also tried at once when the app comes back to
+  5 minutes, with jitter. The wait starts over once a relay connection has
+  been made through the tunnel. A handshake alone does not do it: an exit can
+  answer one and carry nothing. While Direct, it is also tried at once, and
+  the wait starts over, when the app comes back to
   the front and when the relay link comes back after being lost (a likely
   network change, at most every 30 s; the re-dial then waits up to 5 s for
   the tunnel attempt). Once it is up, the relay link moves over to it. In a

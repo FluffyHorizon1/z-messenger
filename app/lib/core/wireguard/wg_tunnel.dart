@@ -207,7 +207,11 @@ class WgController {
   final int proxyErrorLimit;
 
   /// First wait before trying the tunnel again after a fallback to direct;
-  /// doubled on each further fallback, up to [retryCap].
+  /// doubled on each further fallback, up to [retryCap]. It starts over once
+  /// a relay connection has been made through the tunnel, on [stop], and on
+  /// [recover] while direct; not when the tunnel comes up. An exit can answer
+  /// a handshake and carry nothing, and each move of the relay link into such
+  /// a tunnel closes one that works.
   final Duration retryBase;
   final Duration retryCap;
 
@@ -459,6 +463,7 @@ class WgController {
     if (ok) {
       _proxyErrors = 0;
       _proxyRestarted = false;
+      _retryAttempt = 0;
       return;
     }
     if (++_proxyErrors < proxyErrorLimit) return;
@@ -486,6 +491,7 @@ class WgController {
 
   Future<void> stop() async {
     _proxyRestarted = false;
+    _retryAttempt = 0; // turned on again, the tunnel starts afresh
     _cancelAttempts();
     _retryTimer?.cancel();
     _retryTimer = null;
@@ -530,7 +536,6 @@ class WgController {
   }
 
   WgStatus _upNow({required bool verified}) {
-    _retryAttempt = 0;
     final s = WgStatus(WgState.up, handshakeVerified: verified);
     _set(s);
     onRouteChanged?.call(s);

@@ -11,6 +11,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:z_protocol/z_protocol.dart';
@@ -77,6 +78,16 @@ class FakeEngine implements WgEngine {
 
   @override
   Future<void> stop(WgSession session) async => calls.add('stop');
+}
+
+/// Jitter at its top, so that each wait is the whole of its step.
+class TopJitter implements Random {
+  @override
+  double nextDouble() => 1;
+  @override
+  bool nextBool() => true;
+  @override
+  int nextInt(int max) => max - 1;
 }
 
 void main() {
@@ -356,6 +367,7 @@ void main() {
       Duration retryBase = const Duration(hours: 1),
       Duration retryCap = const Duration(hours: 2),
       int Function()? nowMs,
+      Random? random,
     }) =>
         WgController(
           engine: p,
@@ -371,6 +383,7 @@ void main() {
           retryBase: retryBase,
           retryCap: retryCap,
           nowMs: nowMs ?? () => now,
+          random: random,
         );
 
     setUp(() {
@@ -681,6 +694,122 @@ void main() {
         expect(routes.map((r) => r.state),
             [WgState.up, WgState.direct, WgState.up]);
         await c.dispose();
+      });
+
+      // The tunnel comes up, and no relay connection is made through it. The
+      // app goes direct and tries the tunnel again, which comes up as before:
+      // if that alone started the wait over, each direct link would be closed
+      // for it a few seconds after it was made, for as long as the exit is in
+      // that state.
+      group('up, but the relay is not reached through it', () {
+        int starts() => p.calls.where((x) => x == 'start').length;
+
+        /// Fails relay attempts until the tunnel falls back to direct.
+        Future<void> fallBack(WidgetTester tester, WgController c) async {
+          for (var i = 0; c.status.viaExit; i++) {
+            expect(i, lessThan(6), reason: 'three, a new session, three more');
+            unawaited(c.reportRelayAttempt(ok: false));
+            await tester.pump(const Duration(milliseconds: 1));
+          }
+          expect(c.status.reason, WgDirectReason.proxyError);
+        }
+
+        /// Falls back to direct, and returns how long it is then before the
+        /// tunnel is tried again.
+        Future<Duration> waitAfterFallback(
+          WidgetTester tester,
+          WgController c,
+        ) async {
+          await fallBack(tester, c);
+          final before = starts();
+          var waited = Duration.zero;
+          while (starts() == before) {
+            expect(waited, lessThan(const Duration(minutes: 10)));
+            await tester.pump(const Duration(seconds: 1));
+            waited += const Duration(seconds: 1);
+          }
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(c.status.state, WgState.up, reason: 'the exit still answers');
+          return waited;
+        }
+
+        Future<WgController> up(WidgetTester tester) async {
+          final c = make(
+            retryBase: const Duration(seconds: 5),
+            retryCap: const Duration(minutes: 5),
+            random: TopJitter(),
+          );
+          unawaited(c.start());
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(c.status.state, WgState.up);
+          return c;
+        }
+
+        for (final (name, keepalive, answers) in [
+          ('the exit answers handshakes', 25, true),
+          ('keepalive 0, and the exit is down', 0, false),
+        ]) {
+          testWidgets('$name: the wait doubles up to the cap', (tester) async {
+            configJson = jsonEncode(
+              _json(over: {'persistentKeepalive': keepalive}),
+            );
+            if (!answers) p.handshakeMs = 0;
+            final c = await up(tester);
+            final waits = [
+              for (var i = 0; i < 8; i++)
+                (await waitAfterFallback(tester, c)).inSeconds,
+            ];
+            expect(waits, [5, 10, 20, 40, 80, 160, 300, 300]);
+            unawaited(c.dispose());
+            await tester.pump();
+          });
+        }
+
+        testWidgets('one relay link made through it starts the wait over',
+            (tester) async {
+          final c = await up(tester);
+          for (var i = 0; i < 4; i++) {
+            await waitAfterFallback(tester, c);
+          }
+          unawaited(c.reportRelayAttempt(ok: true));
+          final waits = [
+            for (var i = 0; i < 3; i++)
+              (await waitAfterFallback(tester, c)).inSeconds,
+          ];
+          expect(waits, [5, 10, 20]);
+          unawaited(c.dispose());
+          await tester.pump();
+        });
+
+        testWidgets('so does a network change, or the app back in front',
+            (tester) async {
+          final c = await up(tester);
+          for (var i = 0; i < 4; i++) {
+            await waitAfterFallback(tester, c);
+          }
+          await fallBack(tester, c);
+          unawaited(c.recover());
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(c.status.state, WgState.up, reason: 'tried at once');
+          expect((await waitAfterFallback(tester, c)).inSeconds, 5);
+          unawaited(c.dispose());
+          await tester.pump();
+        });
+
+        testWidgets('so does turning the tunnel off and on', (tester) async {
+          final c = await up(tester);
+          for (var i = 0; i < 4; i++) {
+            await waitAfterFallback(tester, c);
+          }
+          unawaited(c.stop());
+          await tester.pump(const Duration(milliseconds: 1));
+          unawaited(c.start());
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(c.status.state, WgState.up);
+          expect((await waitAfterFallback(tester, c)).inSeconds, 5);
+          unawaited(c.dispose());
+          await tester.pump();
+        });
       });
 
       test('no retry when direct was chosen: flag off, no config, stop',
